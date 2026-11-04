@@ -1,0 +1,4 @@
+
+# Enforce clean LF checkout for YAML files (prevents CRLF parse errors on GitHub)
+*.yml text=auto eol=lf
+*.yaml text=auto eol=lf
