@@ -8,11 +8,15 @@ node_modules/
 dist/
 web-build/
 expo-env.d.ts
+# Local export/check bundles (.expo-export-check, .expo-web-check, ...)
+.expo-*/
 
 # Native
 .kotlin/
 *.orig.*
+# Signing material — never commit keystores or provisioning profiles
 *.jks
+*.keystore
 *.p8
 *.p12
 *.key
@@ -21,17 +25,40 @@ expo-env.d.ts
 # Metro
 .metro-health-check*
 
-# debug
+# debug / local build logs and caches
 npm-debug.*
 yarn-debug.*
 yarn-error.*
+*.log
+.tmp-logs/
+/*.pdf
+KidsPlay/
 
 # macOS
 .DS_Store
 *.pem
 
-# local env files
+# local env files — keep .env.example tracked, ignore the real ones
+.env
 .env*.local
+server/.env
+server/.env*.local
+server/data/
+
+# Vercel local link state
+.vercel/
+
+# local agent/tooling state
+.freebuff/
+
+# Firebase secrets — NEVER commit or bundle these.
+# google-services.json is client config (safe to ship inside the APK) and is
+# intentionally committed because EAS and CI both need it at build time;
+# any *adminsdk*.json service-account key is a server credential and must stay off-device.
+*firebase-adminsdk*.json
+*adminsdk*.json
+serviceAccount*.json
+service-account*.json
 
 # typescript
 *.tsbuildinfo

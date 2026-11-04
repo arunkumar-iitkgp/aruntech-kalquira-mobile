@@ -1,6 +1,6 @@
 {
   "expo": {
-    "name": "KidsPlay",
+    "name": "kalquira",
     "slug": "KidsPlay",
     "version": "1.0.0",
     "orientation": "portrait",
@@ -16,10 +16,40 @@
         "backgroundImage": "./assets/android-icon-background.png",
         "monochromeImage": "./assets/android-icon-monochrome.png"
       },
-      "predictiveBackGestureEnabled": false
+      "predictiveBackGestureEnabled": false,
+      "package": "com.kidsplay.app",
+      "googleServicesFile": "./google-services.json"
     },
     "web": {
-      "favicon": "./assets/favicon.png"
-    }
+      "favicon": "./assets/favicon.png",
+      "bundler": "metro"
+    },
+    "plugins": [
+      "expo-router",
+      "expo-web-browser",
+      "@react-native-google-signin/google-signin",
+      "expo-status-bar",
+      "expo-notifications",
+      [
+        "expo-build-properties",
+        {
+          "android": {
+            "usesCleartextTraffic": true
+          }
+        }
+      ]
+    ],
+    "scheme": "kalquira",
+    "extra": {
+      "router": {
+        "asyncRoutes": {
+          "web": true
+        }
+      },
+      "eas": {
+        "projectId": "8cfc82ad-97d0-4d9b-bb59-0870d77d0de8"
+      }
+    },
+    "owner": "arunkumar-iitkgp"
   }
 }

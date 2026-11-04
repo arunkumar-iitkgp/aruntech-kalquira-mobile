@@ -1,0 +1,79 @@
+name: Android Release APK
+
+# Builds an installable release APK on a GitHub-hosted runner and uploads it as
+# a workflow artifact. Runs on every push to main and can be started by hand
+# from the Actions tab (Run workflow).
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: android-apk-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build-apk:
+    name: Build release APK
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    env:
+      CI: "1"
+      EXPO_NO_TELEMETRY: "1"
+      # Public build-time settings, inlined into the JS bundle at build time.
+      # Keep in sync with eas.json -> build.preview.env. None of these is a secret.
+      EXPO_PUBLIC_PRICE_LABEL: "₹499"
+      EXPO_PUBLIC_PAYMENT_SERVER_URL: "https://kalquira-payments.vercel.app"
+      EXPO_PUBLIC_GOOGLE_WEB_CLIENT_ID: "630725657065-0mvkrgvvrddjg683f691q30bia8gamkg.apps.googleusercontent.com"
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+
+      - name: Set up Gradle cache
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: Install dependencies
+        run: npm ci
+
+      # android/ is generated (Continuous Native Generation) and is gitignored,
+      # so the native project is created here from app.json + config plugins.
+      # google-services.json is committed as it is required by the google-services
+      # Gradle plugin and is client config, not a secret.
+      - name: Generate native Android project
+        run: npx expo prebuild --platform android --no-install
+
+      - name: Build release APK
+        working-directory: android
+        run: |
+          chmod +x ./gradlew
+          ./gradlew assembleRelease --no-daemon
+
+      - name: Stage APK for upload
+        run: |
+          mkdir -p artifacts
+          cp android/app/build/outputs/apk/release/*.apk \
+            "artifacts/kalquira-${GITHUB_RUN_NUMBER}.apk"
+          ls -lh artifacts
+
+      - name: Upload APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: kalquira-release-apk
+          path: artifacts/*.apk
+          if-no-files-found: error
+          retention-days: 30

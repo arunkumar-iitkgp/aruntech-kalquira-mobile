@@ -1,0 +1,457 @@
+import { useLocalSearchParams, useRouter } from 'expo-router';
+import { useState } from 'react';
+import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { ACTIVITIES } from '@/data/activities';
+import { LockedView } from '@/components/LockedView';
+import { useEntitlement } from '@/lib/entitlement';
+import { parseActivity, parseGrade } from '@/lib/params';
+import { buildQuiz, starsForScore, type Question } from '@/lib/questions';
+import { useProgress } from '@/lib/progress';
+import { PageWrap, ProgressBar, Screen, TopBar } from '@/components/ui';
+import { Confetti } from '@/components/Confetti';
+import { colors, shadow } from '@/theme';
+
+const TOTAL_QUESTIONS = 10;
+
+export default function QuizScreen() {
+  const router = useRouter();
+  const params = useLocalSearchParams<{ grade?: string; activity?: string }>();
+  const grade = parseGrade(params.grade);
+  const activity = parseActivity(params.activity);
+  const meta = ACTIVITIES[activity];
+  const { record } = useProgress();
+  const { isUnlocked, markTrialPlayed } = useEntitlement();
+
+  // Decided once when the screen opens: finishing the second free game must not
+  // swap the results screen for the paywall.
+  const [allowed] = useState(() => isUnlocked(grade, activity));
+
+  const [questions, setQuestions] = useState<Question[]>(() =>
+    buildQuiz(grade, activity, TOTAL_QUESTIONS),
+  );
+  const [index, setIndex] = useState(0);
+  const [score, setScore] = useState(0);
+  const [selected, setSelected] = useState<string | null>(null);
+  const [finished, setFinished] = useState(false);
+
+  const current = questions[Math.min(index, questions.length - 1)];
+  const total = questions.length;
+
+  const choose = (choice: string) => {
+    if (selected !== null || finished) return;
+    setSelected(choice);
+    if (choice === current.answer) setScore((value) => value + 1);
+  };
+
+  const next = () => {
+    if (selected === null) return;
+
+    if (index < total - 1) {
+      setIndex((value) => value + 1);
+      setSelected(null);
+      return;
+    }
+
+    const stars = starsForScore(score, total);
+    record(grade, activity, stars, total ? score / total : 0);
+    markTrialPlayed(grade, activity);
+    setFinished(true);
+  };
+
+  const playAgain = () => {
+    setQuestions(buildQuiz(grade, activity, TOTAL_QUESTIONS));
+    setIndex(0);
+    setScore(0);
+    setSelected(null);
+    setFinished(false);
+  };
+
+  const backToActivities = () => {
+    router.replace(`/class/${grade}`);
+  };
+
+  // Deep links and back-stack restores must not skip the paywall either.
+  if (!allowed) {
+    return <LockedView grade={grade} activity={activity} />;
+  }
+
+  if (finished) {
+    const stars = starsForScore(score, total);
+    const message =
+      stars === 3 ? 'Superstar! Almost perfect! 🌟' : stars === 2 ? 'Great work! Keep going! 💪' : 'Good try! Practise again! 🌱';
+
+    let celebrationComponent = null;
+    if (stars === 3) {
+      celebrationComponent = (
+        <Confetti
+          count={50}
+          colors={['#FF6B6B', '#F59F00', '#2F9E44', '#1C7ED6', '#7048E8']}
+        />
+      );
+    }
+
+    return (
+      <Screen>
+        <TopBar title={meta.title} subtitle={`Class ${grade}`} accent={meta.color} />
+        <ScrollView contentContainerStyle={styles.scroll}>
+          <PageWrap>
+            <View style={styles.resultCard}>
+              <Text style={styles.resultEmoji}>{stars === 3 ? '🏆' : stars === 2 ? '🎉' : '🌱'}</Text>
+              <Text style={styles.resultTitle}>Game complete!</Text>
+              <View style={styles.resultStars}>
+                {[1, 2, 3].map((value) => (
+                  <Text
+                    key={value}
+                    style={[styles.bigStar, value > stars && styles.bigStarEmpty]}
+                  >
+                    ⭐
+                  </Text>
+                ))}
+              </View>
+              <Text style={styles.resultScore}>
+                {score} / {total} correct
+              </Text>
+              <Text style={styles.resultMessage}>{message}</Text>
+              {celebrationComponent}
+
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel="Play again"
+                onPress={playAgain}
+                style={({ pressed }) => [
+                  styles.primaryButton,
+                  { backgroundColor: meta.color },
+                  pressed && styles.pressed,
+                ]}
+              >
+                <Text style={styles.primaryButtonText}>Play again 🔁</Text>
+              </Pressable>
+
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel="Back to activities"
+                onPress={backToActivities}
+                style={({ pressed }) => [styles.secondaryButton, pressed && styles.pressed]}
+              >
+                <Text style={styles.secondaryButtonText}>Back to activities</Text>
+              </Pressable>
+            </View>
+          </PageWrap>
+        </ScrollView>
+      </Screen>
+    );
+  }
+
+  const displaySize =
+    current.display.length > 60 ? 19 : current.display.length > 28 ? 24 : current.display.length > 14 ? 30 : 38;
+  const hasLongChoices = current.choices.some((choice) => choice.length > 10);
+
+  return (
+    <Screen>
+      <TopBar
+        title={meta.title}
+        subtitle={`Class ${grade} · ${meta.description}`}
+        accent={meta.color}
+        right={
+          <View style={[styles.scoreChip, { backgroundColor: meta.soft }]}>
+            <Text style={[styles.scoreChipText, { color: meta.color }]}>⭐ {score}</Text>
+          </View>
+        }
+      />
+
+      <ScrollView contentContainerStyle={styles.scroll} showsVerticalScrollIndicator={false}>
+        <PageWrap>
+          <View style={styles.progressRow}>
+            <Text style={styles.progressLabel}>
+              Question {index + 1} of {total}
+            </Text>
+            <Text style={styles.progressLabel}>{Math.round((index / total) * 100)}%</Text>
+          </View>
+          <ProgressBar value={index / total} color={meta.color} />
+
+          <View style={styles.questionCard}>
+            <Text style={styles.prompt}>{current.prompt}</Text>
+            <Text
+              style={[
+                styles.display,
+                { fontSize: displaySize, lineHeight: Math.round(displaySize * 1.35) },
+                activity === 'word' && styles.wordDisplay,
+              ]}
+            >
+              {current.display}
+            </Text>
+          </View>
+
+          <View style={[styles.choices, activity === 'compare' && styles.choicesRow]}>
+            {current.choices.map((choice) => {
+              const isCorrect = choice === current.answer;
+              const isPicked = choice === selected;
+              const revealed = selected !== null;
+
+              let backgroundColor = colors.card;
+              let borderColor = colors.line;
+              let textColor = colors.ink;
+
+              if (revealed && isCorrect) {
+                backgroundColor = colors.goodSoft;
+                borderColor = colors.good;
+                textColor = colors.good;
+              } else if (revealed && isPicked) {
+                backgroundColor = colors.badSoft;
+                borderColor = colors.bad;
+                textColor = colors.bad;
+              } else if (revealed) {
+                textColor = colors.muted;
+              }
+
+              return (
+                <Pressable
+                  key={choice}
+                  accessibilityRole="button"
+                  accessibilityLabel={`Answer ${choice}`}
+                  disabled={revealed}
+                  onPress={() => choose(choice)}
+                  style={({ pressed }) => [
+                    styles.choice,
+                    activity === 'compare' && styles.choiceWide,
+                    { backgroundColor, borderColor },
+                    pressed && !revealed && styles.pressed,
+                  ]}
+                >
+                  <Text
+                    style={[
+                      styles.choiceText,
+                      { color: textColor },
+                      hasLongChoices && styles.longChoiceText,
+                      activity === 'compare' && styles.compareText,
+                    ]}
+                  >
+                    {choice}
+                  </Text>
+                  {revealed && isCorrect ? <Text style={styles.choiceMark}>✓</Text> : null}
+                  {revealed && isPicked && !isCorrect ? (
+                    <Text style={styles.choiceMark}>✕</Text>
+                  ) : null}
+                </Pressable>
+              );
+            })}
+          </View>
+
+          {selected !== null ? (
+            <View style={styles.feedbackWrap}>
+              <Text
+                style={[
+                  styles.feedback,
+                  {
+                    color: selected === current.answer ? colors.good : colors.bad,
+                  },
+                ]}
+              >
+                {selected === current.answer
+                  ? '🎉 Correct! Well done.'
+                  : `Not quite. The answer is ${current.answer}.`}
+              </Text>
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel="Next question"
+                onPress={next}
+                style={({ pressed }) => [
+                  styles.primaryButton,
+                  { backgroundColor: meta.color },
+                  pressed && styles.pressed,
+                ]}
+              >
+                <Text style={styles.primaryButtonText}>
+                  {index < total - 1 ? 'Next question →' : 'See my score 🏁'}
+                </Text>
+              </Pressable>
+            </View>
+          ) : (
+            <Text style={styles.hint}>Tap the answer you think is right.</Text>
+          )}
+        </PageWrap>
+      </ScrollView>
+    </Screen>
+  );
+}
+
+const styles = StyleSheet.create({
+  scroll: {
+    paddingBottom: 30,
+    paddingTop: 4,
+  },
+  progressRow: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    marginBottom: 8,
+  },
+  progressLabel: {
+    fontSize: 12,
+    fontWeight: '700',
+    color: colors.muted,
+  },
+  scoreChip: {
+    paddingHorizontal: 12,
+    paddingVertical: 8,
+    borderRadius: 999,
+  },
+  scoreChipText: {
+    fontSize: 13,
+    fontWeight: '800',
+  },
+  questionCard: {
+    backgroundColor: colors.card,
+    borderRadius: 26,
+    borderWidth: 1,
+    borderColor: colors.line,
+    paddingVertical: 34,
+    paddingHorizontal: 20,
+    marginTop: 16,
+    marginBottom: 18,
+    alignItems: 'center',
+    justifyContent: 'center',
+    minHeight: 190,
+    ...shadow,
+  },
+  prompt: {
+    fontSize: 13,
+    fontWeight: '700',
+    color: colors.muted,
+    textAlign: 'center',
+    marginBottom: 12,
+  },
+  display: {
+    fontWeight: '900',
+    color: colors.ink,
+    textAlign: 'center',
+  },
+  wordDisplay: {
+    fontWeight: '700',
+  },
+  choices: {
+    gap: 10,
+  },
+  choicesRow: {
+    flexDirection: 'row',
+  },
+  choice: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: colors.card,
+    borderWidth: 2,
+    borderRadius: 18,
+    paddingVertical: 16,
+    paddingHorizontal: 20,
+    minHeight: 62,
+    ...shadow,
+  },
+  choiceWide: {
+    flex: 1,
+  },
+  choiceText: {
+    fontSize: 24,
+    fontWeight: '800',
+  },
+  compareText: {
+    fontSize: 32,
+  },
+  longChoiceText: {
+    fontSize: 18,
+    lineHeight: 24,
+    textAlign: 'center',
+  },
+  choiceMark: {
+    position: 'absolute',
+    right: 14,
+    fontSize: 18,
+    fontWeight: '900',
+    color: colors.ink,
+    opacity: 0.5,
+  },
+  feedbackWrap: {
+    marginTop: 18,
+  },
+  feedback: {
+    fontSize: 15,
+    fontWeight: '800',
+    textAlign: 'center',
+    marginBottom: 12,
+  },
+  primaryButton: {
+    borderRadius: 18,
+    paddingVertical: 16,
+    alignItems: 'center',
+  },
+  primaryButtonText: {
+    color: '#FFFFFF',
+    fontSize: 16,
+    fontWeight: '800',
+  },
+  secondaryButton: {
+    borderRadius: 18,
+    paddingVertical: 15,
+    alignItems: 'center',
+    marginTop: 10,
+    backgroundColor: colors.card,
+    borderWidth: 2,
+    borderColor: colors.line,
+  },
+  secondaryButtonText: {
+    color: colors.ink,
+    fontSize: 15,
+    fontWeight: '800',
+  },
+  hint: {
+    textAlign: 'center',
+    fontSize: 12,
+    color: colors.muted,
+    marginTop: 18,
+  },
+  pressed: {
+    opacity: 0.7,
+  },
+  resultCard: {
+    backgroundColor: colors.card,
+    borderRadius: 28,
+    borderWidth: 1,
+    borderColor: colors.line,
+    padding: 26,
+    alignItems: 'center',
+    marginTop: 20,
+    ...shadow,
+  },
+  resultEmoji: {
+    fontSize: 64,
+  },
+  resultTitle: {
+    fontSize: 24,
+    fontWeight: '900',
+    color: colors.ink,
+    marginTop: 6,
+  },
+  resultStars: {
+    flexDirection: 'row',
+    gap: 6,
+    marginTop: 12,
+  },
+  bigStar: {
+    fontSize: 38,
+  },
+  bigStarEmpty: {
+    opacity: 0.2,
+  },
+  resultScore: {
+    fontSize: 18,
+    fontWeight: '800',
+    color: colors.ink,
+    marginTop: 10,
+  },
+  resultMessage: {
+    fontSize: 14,
+    color: colors.muted,
+    textAlign: 'center',
+    marginTop: 6,
+    marginBottom: 22,
+  },
+});

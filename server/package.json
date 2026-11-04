@@ -1,0 +1,23 @@
+{
+  "name": "kalquira-payments",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Razorpay checkout + Firebase entitlement server for the kalquira app",
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "start": "node index.mjs",
+    "dev": "node --watch index.mjs",
+    "grant": "node scripts/admin.mjs grant",
+    "revoke": "node scripts/admin.mjs revoke",
+    "show": "node scripts/admin.mjs show",
+    "list": "node scripts/admin.mjs list"
+  },
+  "dependencies": {
+    "dotenv": "^17.2.2",
+    "express": "^5.1.0",
+    "firebase-admin": "^13.5.0"
+  }
+}
