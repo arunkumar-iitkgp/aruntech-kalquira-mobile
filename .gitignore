@@ -51,6 +51,9 @@ server/data/
 # local agent/tooling state
 .freebuff/
 
+# Android release signing material (keystore, base64 copy, passwords)
+/keys/
+
 # Firebase secrets — NEVER commit or bundle these.
 # google-services.json is client config (safe to ship inside the APK) and is
 # intentionally committed because EAS and CI both need it at build time;
