@@ -179,9 +179,9 @@ jobs:
           }
           GRADLE
           cat >> android/gradle.properties <<'PROP'
-android.useAdditionalJsonImportRoot=true
-gradle.extra.source.setting.file=${project.projectDir.path}/app/sign.gradle
-PROP
+          android.useAdditionalJsonImportRoot=true
+          gradle.extra.source.setting.file=${project.projectDir.path}/app/sign.gradle
+          PROP
 
       - name: Build release APK
         working-directory: android
