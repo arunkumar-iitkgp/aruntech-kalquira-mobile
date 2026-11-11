@@ -26,9 +26,9 @@ export async function openNativeCheckout(
       amount: order.amount,
       currency: order.currency,
       name: 'kalquira',
-      description: `Class ${order.grade} — one year of games`,
+      description: 'Full access — every class, one year',
       prefill: email ? { email } : {},
-      notes: { grade: String(order.grade) },
+      notes: { plan: 'full' },
       theme: { color: '#7048E8' },
       modal: { confirm_close: true },
     });

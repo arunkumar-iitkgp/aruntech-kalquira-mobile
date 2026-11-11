@@ -13,7 +13,8 @@
     "grant": "node scripts/admin.mjs grant",
     "revoke": "node scripts/admin.mjs revoke",
     "show": "node scripts/admin.mjs show",
-    "list": "node scripts/admin.mjs list"
+    "list": "node scripts/admin.mjs list",
+    "seed": "node scripts/seed-content.mjs"
   },
   "dependencies": {
     "dotenv": "^17.2.2",

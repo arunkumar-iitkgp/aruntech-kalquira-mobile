@@ -4,8 +4,11 @@ import * as Notifications from 'expo-notifications';
 import { useEffect } from 'react';
 import { ActivityIndicator, Platform, StyleSheet, Text, View } from 'react-native';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
+import { MaintenanceScreen } from '@/components/MaintenanceScreen';
+import { isOwnerEmail } from '@/config/owner';
 import { AuthProvider, useAuth } from '@/lib/auth';
 import { EntitlementProvider } from '@/lib/entitlement';
+import { MaintenanceProvider, useMaintenance } from '@/lib/maintenance';
 import { ProgressProvider } from '@/lib/progress';
 import { registerOwnerPush } from '@/lib/push';
 import { colors } from '@/theme';
@@ -63,10 +66,26 @@ function Splash() {
 }
 
 function RootNavigator() {
-  const { user, initializing } = useAuth();
+  const { user, initializing, signOut } = useAuth();
+  const { enabled: maintenanceMode, message, checking, refresh } = useMaintenance();
   useOwnerNotificationTaps();
 
   if (initializing) return <Splash />;
+
+  // The kill switch replaces the navigator itself, so no screen or game can be
+  // opened by a normal account. The owner's address always passes through, and
+  // the login screen stays reachable while signed out so the owner can sign in
+  // (a non-owner who signs in is blocked before any screen appears).
+  if (maintenanceMode && user && !isOwnerEmail(user.email)) {
+    return (
+      <MaintenanceScreen
+        message={message}
+        checking={checking}
+        onRetry={() => void refresh()}
+        onSignOut={() => void signOut()}
+      />
+    );
+  }
 
   return (
     <>
@@ -80,6 +99,8 @@ function RootNavigator() {
         <Stack.Protected guard={Boolean(user)}>
           <Stack.Screen name="index" />
           <Stack.Screen name="class/[grade]" />
+          <Stack.Screen name="tests/[grade]" />
+          <Stack.Screen name="test/[id]" />
           <Stack.Screen name="quiz/[grade]/[activity]" />
           <Stack.Screen name="match/[grade]" />
           <Stack.Screen name="picture-match/[grade]" />
@@ -87,6 +108,7 @@ function RootNavigator() {
           <Stack.Screen name="access" />
           <Stack.Screen name="requests" />
           <Stack.Screen name="admin" />
+          <Stack.Screen name="tracing" />
         </Stack.Protected>
 
         <Stack.Protected guard={!user}>
@@ -101,12 +123,14 @@ export default function RootLayout() {
   return (
     <SafeAreaProvider>
       <AuthProvider>
-        <EntitlementProvider>
-          <ProgressProvider>
-            <OwnerPushRegistrar />
-            <RootNavigator />
-          </ProgressProvider>
-        </EntitlementProvider>
+        <MaintenanceProvider>
+          <EntitlementProvider>
+            <ProgressProvider>
+              <OwnerPushRegistrar />
+              <RootNavigator />
+            </ProgressProvider>
+          </EntitlementProvider>
+        </MaintenanceProvider>
       </AuthProvider>
     </SafeAreaProvider>
   );

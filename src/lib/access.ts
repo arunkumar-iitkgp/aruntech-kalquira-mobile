@@ -1,15 +1,14 @@
 import { paymentServerUrl } from '@/config/firebase';
 import { firebaseAuth } from '@/lib/firebase';
-import type { Grade } from '@/theme';
 
 /**
- * A normal account can ask the owner for one class. The alert lives as an
- * `accessRequest` custom claim that only the server can write, so the app cannot
- * approve itself; the owner decides from the Manage users screen.
+ * A normal account can ask the owner for the full-access plan. The alert lives
+ * as an `accessRequest` custom claim that only the server can write, so the app
+ * cannot approve itself; the owner decides from the Manage users screen.
  */
 export const requestsConfigured = paymentServerUrl.length > 0;
 
-export async function requestClassAccess(grade: Grade): Promise<void> {
+export async function requestFullAccess(): Promise<void> {
   if (!requestsConfigured) {
     throw new Error('Ask the app owner to activate this account.');
   }
@@ -24,7 +23,7 @@ export async function requestClassAccess(grade: Grade): Promise<void> {
       'Content-Type': 'application/json',
       Authorization: `Bearer ${idToken}`,
     },
-    body: JSON.stringify({ grade }),
+    body: JSON.stringify({}),
   });
 
   if (!response.ok) {

@@ -1,4 +1,4 @@
-import { useLocalSearchParams, useRouter } from 'expo-router';
+import { useRouter } from 'expo-router';
 import { useState } from 'react';
 import {
   ActivityIndicator,
@@ -11,13 +11,11 @@ import {
 } from 'react-native';
 import { PageWrap, Screen, TopBar } from '@/components/ui';
 import { freeActivitiesPerClass, priceLabel } from '@/config/firebase';
-import { CLASS_ACTIVITIES } from '@/data/activities';
 import { requestsConfigured } from '@/lib/access';
 import { describeAuthError, useAuth } from '@/lib/auth';
 import { CLASS_GRADES, useEntitlement } from '@/lib/entitlement';
-import { parseGrade } from '@/lib/params';
 import { CheckoutError, paymentsConfigured, startCheckout } from '@/lib/purchase';
-import { classInfo, colors, shadow, type Grade } from '@/theme';
+import { classInfo, colors, shadow } from '@/theme';
 
 const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
@@ -26,68 +24,62 @@ const formatUntil = (value: number | null) =>
 
 export default function PaywallScreen() {
   const router = useRouter();
-  const params = useLocalSearchParams<{ grade?: string }>();
   const { user, signOut, deleteAccount } = useAuth();
-  const { owner, refresh, checking, classUntil, isClassUnlocked, requestStatus, requestedGrade } =
-    useEntitlement();
-  const [selected, setSelected] = useState<Grade>(() => parseGrade(params.grade));
-  const [linkedGrade, setLinkedGrade] = useState<Grade>(() => parseGrade(params.grade));
+  const {
+    owner,
+    refresh,
+    checking,
+    fullAccess,
+    fullAccessUntil,
+    requestStatus,
+  } = useEntitlement();
 
-  // A route param change (`/paywall?grade=3`) updates the picker without an
-  // effect, which would otherwise re-render the screen a second time.
-  const paramGrade = parseGrade(params.grade);
-  if (paramGrade !== linkedGrade) {
-    setLinkedGrade(paramGrade);
-    setSelected(paramGrade);
-  }
   const [busy, setBusy] = useState<'pay' | 'check' | null>(null);
+  const [signingOut, setSigningOut] = useState(false);
   const [message, setMessage] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [confirmingDelete, setConfirmingDelete] = useState(false);
   const [deleting, setDeleting] = useState(false);
   const [deleteError, setDeleteError] = useState<string | null>(null);
 
-  const info = classInfo[selected];
-  const games = CLASS_ACTIVITIES[selected].length;
-  const selectedActive = isClassUnlocked(selected);
-  const selectedUntil = classUntil(selected);
   const working = busy !== null || checking;
 
   const perks = [
-    `All ${games} games in ${info.name}`,
+    `Every game in Classes 1 to 5 (${CLASS_GRADES.length} classes)`,
+    'All cloud test papers, including offline downloads',
     'Access for one full year',
-    `Other classes are bought separately for ${priceLabel}`,
+    'No subscription and no ads',
     `${freeActivitiesPerClass} free games stay free in every class`,
     'Stars and progress stay on the device',
   ];
 
   /** Claims are updated by the server; give it a few seconds to land. */
-  const checkUntilUnlocked = async (grade: Grade, attempts: number) => {
+  const checkUntilUnlocked = async (attempts: number) => {
     for (let attempt = 0; attempt < attempts; attempt += 1) {
       const unlocked = await refresh(true);
-      if (unlocked.includes(grade)) return true;
+      if (unlocked.length === CLASS_GRADES.length) return true;
       await wait(2000);
     }
     return false;
   };
 
   const pay = async () => {
-    if (selectedActive) return;
+    if (fullAccess) return;
     setError(null);
     setMessage(null);
     setBusy('pay');
     try {
-      const outcome = await startCheckout(selected);
+      const outcome = await startCheckout();
       if (outcome === 'cancelled') {
         setMessage('Checkout closed. If the payment went through, tap “I have paid”.');
         return;
       }
 
-      setMessage(`Payment received. Confirming ${info.name}…`);
-      if (await checkUntilUnlocked(selected, 8)) {
+      setMessage('Payment received. Confirming your full access…');
+      if (await checkUntilUnlocked(8)) {
         Alert.alert(
-          `${info.name} unlocked 🎉`,
-          `You now have one year of access to every game in ${info.name}.`,
+          'Full access unlocked 🎉',
+          'Every class, every game and every test paper is open for one year.',
         );
         router.replace('/');
       } else {
@@ -111,8 +103,8 @@ export default function PaywallScreen() {
     setMessage(null);
     setBusy('check');
     try {
-      if (await checkUntilUnlocked(selected, 3)) {
-        Alert.alert(`${info.name} unlocked 🎉`, `Enjoy one year of ${info.name}.`);
+      if (await checkUntilUnlocked(3)) {
+        Alert.alert('Full access unlocked 🎉', 'Enjoy every class for one year.');
         router.replace('/');
       } else {
         setMessage(
@@ -124,8 +116,14 @@ export default function PaywallScreen() {
     }
   };
 
-  const askOwner = () => {
-    router.push(`/access?grade=${selected}`);
+  const logOut = async () => {
+    setSigningOut(true);
+    try {
+      await signOut();
+    } catch (signOutError) {
+      setSigningOut(false);
+      Alert.alert('Could not sign out', describeAuthError(signOutError));
+    }
   };
 
   const confirmDelete = async () => {
@@ -142,7 +140,11 @@ export default function PaywallScreen() {
 
   return (
     <Screen>
-      <TopBar title="Choose your class" subtitle={`${priceLabel} per class · one year`} accent="#7048E8" />
+      <TopBar
+        title="Full access"
+        subtitle={`${priceLabel} · all classes · one year`}
+        accent="#7048E8"
+      />
 
       <ScrollView contentContainerStyle={styles.scroll} showsVerticalScrollIndicator={false}>
         <PageWrap>
@@ -166,56 +168,38 @@ export default function PaywallScreen() {
             <>
               <View style={styles.card}>
                 <Text style={styles.emoji}>🎁</Text>
-                <Text style={styles.kicker}>ONE CLASS · ONE YEAR</Text>
-                <Text style={styles.title}>Pick a class</Text>
+                <Text style={styles.kicker}>ONE PLAN · EVERY CLASS · ONE YEAR</Text>
+                <Text style={styles.title}>Unlock everything</Text>
                 <Text style={styles.body}>
-                  {`${priceLabel} unlocks every game in one class for a full year. Each class is paid for separately, and the first ${freeActivitiesPerClass} games in every class stay free.`}
+                  {`One payment of ${priceLabel} opens every game and every test paper in Classes 1 to 5 for a full year. The first ${freeActivitiesPerClass} games in every class stay free.`}
                 </Text>
 
                 <View style={styles.classGrid}>
                   {CLASS_GRADES.map((grade) => {
-                    const gradeInfo = classInfo[grade];
-                    const active = isClassUnlocked(grade);
-                    const until = classUntil(grade);
-                    const isSelected = grade === selected;
-
+                    const info = classInfo[grade];
                     return (
-                      <Pressable
+                      <View
                         key={grade}
-                        accessibilityRole="button"
-                        accessibilityLabel={
-                          active
-                            ? `Class ${grade}, active until ${formatUntil(until)}`
-                            : `Choose Class ${grade} for ${priceLabel} a year`
-                        }
-                        onPress={() => setSelected(grade)}
-                        style={({ pressed }) => [
+                        style={[
                           styles.classChip,
-                          { borderColor: gradeInfo.color, backgroundColor: gradeInfo.soft },
-                          isSelected && styles.classChipSelected,
-                          pressed && styles.pressed,
+                          { borderColor: info.color, backgroundColor: info.soft },
                         ]}
                       >
-                        <Text style={styles.classChipEmoji}>{gradeInfo.emoji}</Text>
-                        <Text style={[styles.classChipTitle, { color: gradeInfo.color }]}>
-                          {gradeInfo.name}
+                        <Text style={styles.classChipEmoji}>{info.emoji}</Text>
+                        <Text style={[styles.classChipTitle, { color: info.color }]}>
+                          {info.name}
                         </Text>
                         <Text style={styles.classChipSub}>
-                          {active
-                            ? until
-                              ? `Until ${formatUntil(until)}`
-                              : 'Active'
-                            : `${CLASS_ACTIVITIES[grade].length} games · ${priceLabel}`}
+                          {fullAccess ? 'Unlocked ✓' : 'Included'}
                         </Text>
-                        {active ? <Text style={styles.classChipCheck}>✓</Text> : null}
-                      </Pressable>
+                      </View>
                     );
                   })}
                 </View>
 
                 <View style={styles.priceRow}>
                   <Text style={styles.price}>{priceLabel}</Text>
-                  <Text style={styles.priceNote}>per class, one year</Text>
+                  <Text style={styles.priceNote}>all classes, one year</Text>
                 </View>
 
                 <View style={styles.perks}>
@@ -227,21 +211,19 @@ export default function PaywallScreen() {
                   ))}
                 </View>
 
-                {selectedActive ? (
+                {fullAccess ? (
                   <View style={styles.activeNote}>
-                    <Text style={styles.activeNoteTitle}>
-                      {info.name} is already active
-                    </Text>
+                    <Text style={styles.activeNoteTitle}>Full access is active</Text>
                     <Text style={styles.activeNoteText}>
-                      {selectedUntil
-                        ? `Every game in ${info.name} is open until ${formatUntil(selectedUntil)}. Pick another class above to buy it too.`
-                        : `Every game in ${info.name} is open on this account.`}
+                      {fullAccessUntil
+                        ? `Every class is open until ${formatUntil(fullAccessUntil)}.`
+                        : 'Every class is open on this account.'}
                     </Text>
                   </View>
                 ) : (
                   <Pressable
                     accessibilityRole="button"
-                    accessibilityLabel={`Pay ${priceLabel} for one year of Class ${selected}`}
+                    accessibilityLabel={`Pay ${priceLabel} for every class for one year`}
                     disabled={working}
                     onPress={pay}
                     style={({ pressed }) => [
@@ -254,7 +236,7 @@ export default function PaywallScreen() {
                     ) : (
                       <Text style={styles.primaryText}>
                         {paymentsConfigured
-                          ? `Pay ${priceLabel} for Class ${selected} & unlock`
+                          ? `Pay ${priceLabel} & unlock every class`
                           : 'Pay & unlock'}
                       </Text>
                     )}
@@ -270,7 +252,7 @@ export default function PaywallScreen() {
                   </View>
                 ) : null}
 
-                {!selectedActive ? (
+                {!fullAccess ? (
                   <Pressable
                     accessibilityRole="button"
                     accessibilityLabel="I have paid, check again"
@@ -298,17 +280,17 @@ export default function PaywallScreen() {
                   </Pressable>
                 )}
 
-                {requestsConfigured && !selectedActive ? (
+                {requestsConfigured && !fullAccess ? (
                   <Pressable
                     accessibilityRole="button"
-                    accessibilityLabel={`Ask the owner for Class ${selected}`}
-                    onPress={askOwner}
+                    accessibilityLabel="Ask the owner for full access"
+                    onPress={() => router.push('/access')}
                     style={({ pressed }) => [styles.askLink, pressed && styles.pressed]}
                   >
                     <Text style={styles.askLinkText}>
-                      {requestStatus === 'pending' && requestedGrade === selected
+                      {requestStatus === 'pending'
                         ? 'Request sent ✓ · check owner approval'
-                        : `No payment? Ask the owner for Class ${selected}`}
+                        : 'No payment? Ask the owner for full access'}
                     </Text>
                   </Pressable>
                 ) : null}
@@ -320,7 +302,7 @@ export default function PaywallScreen() {
               <View style={styles.freeBox}>
                 <Text style={styles.freeTitle}>What stays free</Text>
                 <Text style={styles.freeText}>
-                  {`The first ${freeActivitiesPerClass} games in each class are always free. Buying a class for a year opens every remaining game in that class.`}
+                  {`The first ${freeActivitiesPerClass} games in each class are always free. Full access opens every remaining game and all test papers in Classes 1 to 5.`}
                 </Text>
               </View>
             </>
@@ -337,10 +319,18 @@ export default function PaywallScreen() {
               <Pressable
                 accessibilityRole="button"
                 accessibilityLabel="Sign out"
-                onPress={() => void signOut()}
-                style={({ pressed }) => [styles.signOut, pressed && styles.pressed]}
+                disabled={signingOut}
+                onPress={logOut}
+                style={({ pressed }) => [
+                  styles.signOut,
+                  (pressed || signingOut) && styles.pressed,
+                ]}
               >
-                <Text style={styles.signOutText}>Sign out</Text>
+                {signingOut ? (
+                  <ActivityIndicator color={colors.ink} size="small" />
+                ) : (
+                  <Text style={styles.signOutText}>Sign out</Text>
+                )}
               </Pressable>
             </View>
 
@@ -348,7 +338,7 @@ export default function PaywallScreen() {
               <View style={styles.dangerBox}>
                 <Text style={styles.dangerTitle}>Delete your account permanently?</Text>
                 <Text style={styles.dangerText}>
-                  {`The sign-in for ${user?.email ?? 'this account'} and every class unlocked on it will be removed for good. Stars saved on this device stay. This cannot be undone.`}
+                  {`The sign-in for ${user?.email ?? 'this account'} and the full-access plan on it will be removed for good. Stars saved on this device stay. This cannot be undone.`}
                 </Text>
                 {deleteError ? <Text style={styles.dangerError}>{deleteError}</Text> : null}
                 <Pressable
@@ -396,12 +386,13 @@ export default function PaywallScreen() {
             <Text style={styles.privacyTitle}>Your data</Text>
             <Text style={styles.privacyText}>
               Signing in shares your Google name and email. Your account stores that sign-in, the
-              classes unlocked on it and any request you send to the owner. There are no ads and
-              no analytics.
+              plan unlocked on it and any request you send to the owner. There are no ads and no
+              analytics.
             </Text>
             <Text style={styles.privacyText}>
-              Deleting your account removes your sign-in, your email and every class unlocked on it
-              for good.
+              Downloaded test papers are stored on this device with an expiry date, so they can be
+              used offline without a connection. Deleting your account removes your email and the
+              plan unlocked on it for good.
             </Text>
             <Text style={styles.privacyText}>
               Stars, best scores and the free games you have played are saved only on this device,
@@ -467,16 +458,7 @@ const styles = StyleSheet.create({
     minWidth: 96,
     borderRadius: 18,
     borderWidth: 2,
-    borderColor: colors.line,
     padding: 12,
-  },
-  classChipSelected: {
-    borderWidth: 3,
-    shadowColor: '#3B2F5A',
-    shadowOpacity: 0.12,
-    shadowRadius: 8,
-    shadowOffset: { width: 0, height: 3 },
-    elevation: 2,
   },
   classChipEmoji: {
     fontSize: 22,
@@ -491,14 +473,6 @@ const styles = StyleSheet.create({
     fontWeight: '700',
     color: colors.muted,
     marginTop: 2,
-  },
-  classChipCheck: {
-    position: 'absolute',
-    top: 8,
-    right: 10,
-    fontSize: 14,
-    fontWeight: '900',
-    color: colors.good,
   },
   priceRow: {
     flexDirection: 'row',

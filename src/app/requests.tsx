@@ -103,12 +103,15 @@ export default function RequestsScreen() {
     setMessage(null);
     setError(null);
     try {
-      const grade = (account.requestedGrade ?? 1) as Grade;
+      const wantedClass = account.requestedPlan === 'class';
+      const grade = wantedClass ? ((account.requestedGrade ?? 1) as Grade) : undefined;
       if (decision === 'approve') await grantAccess(target, grade);
       else await denyRequest(target);
       setMessage(
         decision === 'approve'
-          ? `${target} now has Class ${grade} for one year.`
+          ? wantedClass
+            ? `${target} now has Class ${grade} for one year.`
+            : `${target} now has full access to every class for one year.`
           : `${target} keeps only the free preview.`,
       );
       await sync();
@@ -126,8 +129,8 @@ export default function RequestsScreen() {
           {requests.length} request{requests.length === 1 ? '' : 's'} waiting
         </Text>
         <Text style={styles.introText}>
-          Approve to unlock the class they asked for for one year, or deny to keep only the free two
-          games per class. The list refreshes automatically.
+          Approve to unlock full access (every class) for one year, or deny to keep only the free
+          two games per class. The list refreshes automatically.
         </Text>
       </View>
 
@@ -189,7 +192,10 @@ export default function RequestsScreen() {
                     {target}
                   </Text>
                   <Text style={styles.rowMeta}>
-                    Asked for Class {item.requestedGrade ?? '—'} · {formatDate(item.requestedAt)}
+                    {item.requestedPlan === 'class'
+                      ? `Asked for Class ${item.requestedGrade ?? '—'}`
+                      : 'Asked for full access'}{' '}
+                    · {formatDate(item.requestedAt)}
                     {item.lastSignInAt ? ` · last sign-in ${formatDate(item.lastSignInAt)}` : ''}
                   </Text>
                 </View>
@@ -233,8 +239,8 @@ export default function RequestsScreen() {
                 <Text style={styles.emoji}>🎉</Text>
                 <Text style={styles.cardTitle}>No requests waiting</Text>
                 <Text style={styles.cardSub}>
-                  When someone asks for a class from their app, they appear here and the owner
-                  phone gets an alert.
+                  When someone asks for full access from their app, they appear here and the
+                  owner phone gets an alert.
                 </Text>
                 <Pressable
                   accessibilityRole="button"

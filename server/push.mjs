@@ -70,14 +70,15 @@ export function pushTokenCount() {
  * Tells every registered owner device that someone asked for a class.
  * Never throws: a push failure must not fail the user's request.
  */
-export async function notifyOwnersOfRequest({ email, grade, requestedAt }) {
+export async function notifyOwnersOfRequest({ email, grade, plan = 'class', requestedAt }) {
   const all = load();
   if (all.size === 0) return { sent: 0, devices: 0 };
 
+  const label = plan === 'full' || !grade ? 'full access' : `Class ${grade} access`;
   const message = {
     notification: {
-      title: `New Class ${grade ?? ''} request`.trim(),
-      body: `${email ?? 'A user'} asked for Class ${grade ?? ''} access. Tap to review.`,
+      title: `New ${label} request`,
+      body: `${email ?? 'A user'} asked for ${label}. Tap to review.`,
     },
     data: { url: '/requests' },
     android: {

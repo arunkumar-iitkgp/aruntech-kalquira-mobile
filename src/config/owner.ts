@@ -5,11 +5,13 @@
  * the device (first launch, offline, freshly reset token). This list is the
  * instant, offline fallback: every class is open for these addresses.
  *
- * To give a parent one class for a year, run (with the service-account key):
+ * To give a parent the full-access plan (every class, one year), run (with the
+ * service-account key):
  *
- *   npm --prefix server run grant -- someone@example.com --class 2
+ *   npm --prefix server run grant -- someone@example.com
  *
- * which works for any account without touching the code.
+ * Add `--class 2` for a single-class courtesy. This works for any account
+ * without touching the code.
  */
 export const ownerEmails = [
   // Owner: Arun Kumar (M20, IIT Kharagpur)

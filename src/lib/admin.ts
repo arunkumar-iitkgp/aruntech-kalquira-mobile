@@ -1,5 +1,6 @@
 import { paymentServerUrl } from '@/config/firebase';
 import { firebaseAuth } from '@/lib/firebase';
+import type { MaintenanceConfig } from '@/lib/maintenance';
 import type { Grade } from '@/theme';
 
 /**
@@ -14,8 +15,10 @@ export type AdminUser = {
   disabled: boolean;
   createdAt: string | null;
   lastSignInAt: string | null;
-  /** Legacy full pack, kept for older accounts. */
+  /** The ₹499 full-access plan: every class, one year. */
   premium: boolean;
+  fullAccess: boolean;
+  fullAccessUntil: number | null;
   premiumUntil: number | null;
   premiumSince: number | null;
   premiumVia: string | null;
@@ -25,6 +28,7 @@ export type AdminUser = {
   requestStatus: 'none' | 'pending' | 'denied';
   requestedAt: number | null;
   requestedGrade: number | null;
+  requestedPlan: 'full' | 'class' | null;
 };
 
 export const adminConfigured = paymentServerUrl.length > 0;
@@ -73,10 +77,11 @@ export async function listUsers(): Promise<AdminUser[]> {
   return data.users ?? [];
 }
 
-export async function grantAccess(email: string, grade: Grade, days = 365): Promise<void> {
+/** Unlocks every class (the ₹499 plan) when no class is passed. */
+export async function grantAccess(email: string, grade?: Grade, days = 365): Promise<void> {
   await adminRequest('/api/admin/grant', {
     method: 'POST',
-    body: JSON.stringify({ email, grade, days }),
+    body: JSON.stringify(grade ? { email, grade, days } : { email, plan: 'full', days }),
   });
 }
 
@@ -93,4 +98,33 @@ export async function denyRequest(email: string): Promise<void> {
     method: 'POST',
     body: JSON.stringify({ email }),
   });
+}
+
+/**
+ * Global kill switch. The server checks the signed-in owner email again before
+ * storing the flag, so a normal account can never take the app down.
+ */
+export async function setMaintenanceMode(
+  enabled: boolean,
+  message?: string,
+): Promise<MaintenanceConfig> {
+  try {
+    const data = await adminRequest<{ maintenance: MaintenanceConfig }>(
+      '/api/admin/maintenance',
+      {
+        method: 'POST',
+        body: JSON.stringify({ enabled, message }),
+      },
+    );
+    return data.maintenance;
+  } catch (error) {
+    // An old deployment has no maintenance route, so Express answers 404.
+    // "Server error (404)" is not something an owner can act on.
+    if (error instanceof Error && error.message.includes('(404)')) {
+      throw new Error(
+        'The connected server is out of date and has no maintenance endpoint (404). Deploy the latest server/ code, then try again.',
+      );
+    }
+    throw error;
+  }
 }

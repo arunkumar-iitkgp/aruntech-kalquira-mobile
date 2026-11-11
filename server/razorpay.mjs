@@ -54,14 +54,19 @@ export function pricePaise() {
   return Math.round(value);
 }
 
-export async function createOrder({ uid, email, grade }) {
+/**
+ * One order for the ₹499 full-access plan: every class for a year. The order is
+ * bound to the account in its notes, so a payment can never be replayed onto
+ * another login.
+ */
+export async function createOrder({ uid, email }) {
   return call('/orders', {
     method: 'POST',
     body: JSON.stringify({
       amount: pricePaise(),
       currency: 'INR',
-    receipt: `kalquira_c${grade}_${uid.slice(0, 18)}_${Date.now()}`,
-    notes: { uid, email: email ?? '', grade: String(grade) },
+      receipt: `kalquira_full_${uid.slice(0, 18)}_${Date.now()}`,
+      notes: { uid, email: email ?? '', plan: 'full' },
     }),
   });
 }

@@ -3,12 +3,28 @@ import express from 'express';
 import { adminAuth, findUser } from './firebase.mjs';
 import {
   activeClassAccess,
+  fullAccessUntil,
   grantClassAccess,
+  grantFullAccess,
+  hasFullAccess,
   isPremium,
   parseGrade,
   revokeClassAccess,
   setAccessRequest,
 } from './premium.mjs';
+import {
+  buildOfflinePack,
+  getPaper,
+  listPapers,
+  offlineDays,
+  publishPaper,
+  verifyOfflinePack,
+} from './content.mjs';
+import {
+  DEFAULT_MAINTENANCE_MESSAGE,
+  readMaintenance,
+  writeMaintenance,
+} from './config.mjs';
 import { addPushToken, notifyOwnersOfRequest, pushTokenCount, removePushToken } from './push.mjs';
 import {
   capturePayment,
@@ -32,6 +48,9 @@ const firebaseWebConfig = {
   projectId: process.env.FIREBASE_PROJECT_ID ?? 'kidsplay-a7433',
   appId: process.env.FIREBASE_APP_ID ?? '1:630725657065:android:541a1181a066c208b1cb78',
 };export const app = express();
+
+/** Firestore may not be enabled yet; say so once instead of on every poll. */
+let maintenanceWarningLogged = false;
 
 app.use(
   express.json({
@@ -142,8 +161,10 @@ function publicUser(user) {
     disabled: Boolean(user.disabled),
     createdAt: user.metadata?.creationTime ?? null,
     lastSignInAt: user.metadata?.lastSignInTime ?? null,
-    /** Legacy lifetime full pack, kept for accounts granted before per-class sales. */
+    /** The ₹499 full-access plan: every class, one year. */
     premium: isPremium(user),
+    fullAccess: hasFullAccess(user),
+    fullAccessUntil: fullAccessUntil(user),
     premiumUntil: typeof claims.premiumUntil === 'number' ? claims.premiumUntil : null,
     premiumSince: typeof claims.premiumSince === 'number' ? claims.premiumSince : null,
     premiumVia: claims.premiumVia ?? null,
@@ -155,6 +176,8 @@ function publicUser(user) {
       typeof claims.accessRequest?.at === 'number' ? claims.accessRequest.at : null,
     requestedGrade:
       typeof claims.accessRequest?.grade === 'number' ? claims.accessRequest.grade : null,
+    requestedPlan:
+      claims.accessRequest?.plan ?? (claims.accessRequest?.grade ? 'class' : null),
   };
 }
 
@@ -184,29 +207,39 @@ app.get('/api/admin/users', requireOwner, async (_req, res) => {
 });
 
 /**
- * A signed-in user asks the owner for one class. A class that is already paid
- * for is left alone, and a pending ask for the same class is not duplicated.
+ * A signed-in user asks the owner for the full-access plan. A request may name
+ * a single class (the older owner tool still supports that), but the app always
+ * asks for full access. Duplicate pending asks are not created twice.
  */
 app.post('/api/access/request', requireUser, async (req, res) => {
-  let grade;
-  try {
-    grade = parseGrade(req.body?.grade);
-  } catch (error) {
-    return res.status(400).json({ error: error.message });
+  let grade = null;
+  const rawGrade = req.body?.grade;
+  if (rawGrade !== undefined && rawGrade !== null && rawGrade !== '') {
+    try {
+      grade = parseGrade(rawGrade);
+    } catch (error) {
+      return res.status(400).json({ error: error.message });
+    }
   }
+  const wantsFull = grade === null;
 
   try {
     const auth = adminAuth();
     const user = await auth.getUser(req.firebaseUser.uid);
-    if (activeClassAccess(user)[grade]) {
-      return res.json({ ok: true, status: 'approved', grade });
+    if (wantsFull && hasFullAccess(user)) {
+      return res.json({ ok: true, status: 'approved', plan: 'full' });
+    }
+    if (!wantsFull && activeClassAccess(user)[grade]) {
+      return res.json({ ok: true, status: 'approved', plan: 'class', grade });
     }
 
     const existing = user.customClaims?.accessRequest;
-    if (existing?.status === 'pending' && existing.grade === grade) {
+    const sameTarget = wantsFull ? existing?.plan === 'full' : existing?.grade === grade;
+    if (existing?.status === 'pending' && sameTarget) {
       return res.json({
         ok: true,
         status: 'pending',
+        plan: wantsFull ? 'full' : 'class',
         grade,
         requestedAt: existing.at ?? null,
       });
@@ -219,13 +252,26 @@ app.post('/api/access/request', requireUser, async (req, res) => {
 
     const requestedAt = Date.now();
     const email = user.email ?? req.firebaseUser.email ?? null;
-    await setAccessRequest(user.uid, { status: 'pending', at: requestedAt, grade, email });
+    const request = {
+      status: 'pending',
+      at: requestedAt,
+      plan: wantsFull ? 'full' : 'class',
+      email,
+    };
+    if (!wantsFull) request.grade = grade;
+    await setAccessRequest(user.uid, request);
 
     // Best effort: the request is already saved, so a push failure only means
     // the owner sees it on the next refresh instead of instantly.
-    void notifyOwnersOfRequest({ email, grade, requestedAt });
+    void notifyOwnersOfRequest({ email, grade, plan: wantsFull ? 'full' : 'class', requestedAt });
 
-    res.json({ ok: true, status: 'pending', grade, requestedAt });
+    res.json({
+      ok: true,
+      status: 'pending',
+      plan: wantsFull ? 'full' : 'class',
+      grade,
+      requestedAt,
+    });
   } catch (error) {
     console.error('access request failed', error);
     res.status(500).json({ error: error.message ?? 'Could not send the request.' });
@@ -270,19 +316,55 @@ app.post('/api/push/unregister', requireOwner, (req, res) => {
   res.json({ ok: true, devices: removePushToken(token) });
 });
 
-/** Owner approves a pending request, which unlocks the requested class for a year. */
+/**
+ * Owner-only global kill switch. Same OWNER_EMAILS guard as the access tools, so
+ * a normal parent account can never take the app down.
+ */
+app.post('/api/admin/maintenance', requireOwner, async (req, res) => {
+  const { enabled, message } = req.body ?? {};
+  if (typeof enabled !== 'boolean') {
+    return res.status(400).json({ error: 'Pass enabled: true to block users, or false to reopen the app.' });
+  }
+  if (message !== undefined && typeof message !== 'string') {
+    return res.status(400).json({ error: 'The maintenance message must be text.' });
+  }
+
+  try {
+    const maintenance = await writeMaintenance({
+      enabled,
+      message,
+      by: req.firebaseUser.email ?? req.firebaseUser.uid,
+    });
+    console.log(
+      `maintenance ${maintenance.enabled ? 'ON' : 'OFF'} by ${req.firebaseUser.email ?? req.firebaseUser.uid}`,
+    );
+    res.json({ ok: true, maintenance });
+  } catch (error) {
+    console.error('maintenance write failed', error);
+    res.status(500).json({
+      error:
+        'Could not save the maintenance switch. Enable Firestore in the Firebase project, then try again.',
+    });
+  }
+});
+
+/**
+ * Owner approves a pending request: full access (the ₹499 plan) by default, or
+ * one class when the request named one.
+ */
 app.post('/api/admin/approve', requireOwner, async (req, res) => {
-  const { email, uid, grade } = req.body ?? {};
+  const { email, uid, grade, plan } = req.body ?? {};
   if (!email && !uid) return res.status(400).json({ error: 'Pass the account to approve.' });
 
   try {
     const user = await findUser(email || uid);
-    const requestedGrade = user.customClaims?.accessRequest?.grade;
-    const chosen = grade ?? requestedGrade;
-    if (chosen === undefined || chosen === null) {
-      return res.status(400).json({ error: 'Choose the class to approve.' });
-    }
-    const result = await grantClassAccess(user.uid, { grade: chosen, via: 'owner-approval' });
+    const request = user.customClaims?.accessRequest;
+    const chosen = grade ?? request?.grade;
+    const wantsFull = plan ? plan === 'full' : chosen === undefined || chosen === null;
+
+    const result = wantsFull
+      ? await grantFullAccess(user.uid, { via: 'owner-approval' })
+      : await grantClassAccess(user.uid, { grade: chosen, via: 'owner-approval' });
     res.json({ ok: true, ...result });
   } catch (error) {
     console.error('admin approve failed', error);
@@ -309,25 +391,37 @@ app.post('/api/admin/deny', requireOwner, async (req, res) => {
   }
 });
 
-/** Give one class to any account for a year (or a custom number of days). */
+/**
+ * Give the full-access plan (or one class) to any account for a year. Omit the
+ * class to unlock every class, which is what the ₹499 plan does.
+ */
 app.post('/api/admin/grant', requireOwner, async (req, res) => {
-  const { email, grade, days } = req.body ?? {};
+  const { email, grade, days, plan } = req.body ?? {};
   if (!email) return res.status(400).json({ error: 'Enter the email to unlock.' });
 
-  let gradeNumber;
-  try {
-    gradeNumber = parseGrade(grade);
-  } catch (error) {
-    return res.status(400).json({ error: error.message });
+  const hasGrade = grade !== undefined && grade !== null && grade !== '';
+  let gradeNumber = null;
+  if (hasGrade) {
+    try {
+      gradeNumber = parseGrade(grade);
+    } catch (error) {
+      return res.status(400).json({ error: error.message });
+    }
   }
+  const wantsFull = plan === 'full' || !hasGrade;
 
   try {
     const user = await findUser(email);
-    const result = await grantClassAccess(user.uid, {
-      grade: gradeNumber,
-      days: Number(days) || undefined,
-      via: 'owner-dashboard',
-    });
+    const result = wantsFull
+      ? await grantFullAccess(user.uid, {
+          days: Number(days) || undefined,
+          via: 'owner-dashboard',
+        })
+      : await grantClassAccess(user.uid, {
+          grade: gradeNumber,
+          days: Number(days) || undefined,
+          via: 'owner-dashboard',
+        });
     res.json({ ok: true, ...result });
   } catch (error) {
     console.error('admin grant failed', error);
@@ -359,6 +453,99 @@ app.post('/api/admin/revoke', requireOwner, async (req, res) => {
   }
 });
 
+/** The signed token's claims, read the same way as a Firebase user record. */
+function tokenEntitled(user, grade) {
+  const wrapper = { customClaims: user };
+  return hasFullAccess(wrapper) || Boolean(activeClassAccess(wrapper)[grade]);
+}
+
+/** Test-paper list for one class. Metadata only; questions need entitlement. */
+app.get('/api/content/papers', requireUser, async (req, res) => {
+  let grade;
+  try {
+    grade = parseGrade(req.query.grade);
+  } catch (error) {
+    return res.status(400).json({ error: error.message });
+  }
+
+  try {
+    res.setHeader('Cache-Control', 'no-store');
+    res.json({ grade, offlineDays: offlineDays(), papers: await listPapers(grade) });
+  } catch (error) {
+    console.error('content list failed', error);
+    res.status(500).json({ error: 'Could not load the test papers.' });
+  }
+});
+
+/** One paper with its questions. Paid access only. */
+app.get('/api/content/papers/:id', requireUser, async (req, res) => {
+  try {
+    const paper = await getPaper(req.params.id);
+    if (!paper) return res.status(404).json({ error: 'That test paper was not found.' });
+    if (!tokenEntitled(req.firebaseUser, paper.grade)) {
+      return res.status(403).json({
+        error: 'Test papers are part of the full-access plan. Unlock all classes for ₹499.',
+      });
+    }
+    res.setHeader('Cache-Control', 'no-store');
+    res.json({ paper });
+  } catch (error) {
+    console.error('content paper failed', error);
+    res.status(500).json({ error: 'Could not load that test paper.' });
+  }
+});
+
+/**
+ * A paid account downloads a class's papers for offline use. The response is
+ * bound to this uid, this class and an expiry (OFFLINE_DAYS, default 7).
+ */
+app.post('/api/content/offline', requireUser, async (req, res) => {
+  let grade;
+  try {
+    grade = parseGrade(req.body?.grade);
+  } catch (error) {
+    return res.status(400).json({ error: error.message });
+  }
+  if (!tokenEntitled(req.firebaseUser, grade)) {
+    return res.status(403).json({
+      error: 'Downloading test papers is part of the full-access plan. Unlock all classes for ₹499.',
+    });
+  }
+
+  try {
+    res.setHeader('Cache-Control', 'no-store');
+    res.json(await buildOfflinePack({ uid: req.firebaseUser.uid, grade }));
+  } catch (error) {
+    console.error('offline pack failed', error);
+    res.status(500).json({ error: error.message ?? 'Could not prepare the offline pack.' });
+  }
+});
+
+/** Re-checks the licence of an offline pack held on a device. */
+app.post('/api/content/offline/verify', requireUser, (req, res) => {
+  const result = verifyOfflinePack(req.body ?? {});
+  const ownDevice = result.claim.uid === req.firebaseUser.uid;
+  res.json({
+    ok: Boolean(result.valid && !result.expired && ownDevice),
+    valid: result.valid,
+    expired: result.expired,
+    serverTime: Date.now(),
+    expiresAt: result.claim.expiresAt,
+  });
+});
+
+/** Owner-only: publish or replace one test paper in Firestore. */
+app.post('/api/admin/content/publish', requireOwner, async (req, res) => {
+  try {
+    const body = req.body ?? {};
+    const paper = await publishPaper(body.paper ?? body, body.id ?? body.paper?.id);
+    res.json({ ok: true, paper: { id: paper.id, grade: paper.grade, title: paper.title } });
+  } catch (error) {
+    console.error('content publish failed', error);
+    res.status(400).json({ error: error.message ?? 'Could not publish that paper.' });
+  }
+});
+
 app.get('/admin', (_req, res) => {
   res.setHeader('Content-Type', 'text/html; charset=utf-8');
   res.send(adminPage());
@@ -374,26 +561,48 @@ app.get('/health', (_req, res) => {
   res.json({ ok: true, pricePaise: amount, configured: Boolean(process.env.RAZORPAY_KEY_ID) });
 });
 
-app.post('/api/orders', requireUser, async (req, res) => {
-  let grade;
-  try {
-    grade = parseGrade(req.body?.grade);
-  } catch (error) {
-    return res.status(400).json({ error: error.message });
-  }
+/**
+ * Public app config. The app polls this on launch, every 30 seconds and
+ * whenever it returns to the foreground, so the owner's kill switch reaches
+ * every device without a new build. Never cached by a CDN.
+ */
+app.get('/api/config', async (_req, res) => {
+  res.setHeader('Cache-Control', 'no-store');
 
+  try {
+    res.json({ maintenance: await readMaintenance(), serverTime: Date.now() });
+  } catch (error) {
+    // Without Firestore the switch cannot be read. Keep the app usable and say
+    // so in the log rather than blocking every family by accident.
+    if (!maintenanceWarningLogged) {
+      maintenanceWarningLogged = true;
+      console.error('maintenance read failed (is Firestore enabled?)', error.message);
+    }
+    res.json({
+      maintenance: {
+        enabled: false,
+        message: DEFAULT_MAINTENANCE_MESSAGE,
+        updatedAt: null,
+      },
+      serverTime: Date.now(),
+      warning: 'Maintenance mode is unavailable until Firestore is enabled in the Firebase project.',
+    });
+  }
+});
+
+/** One order for the ₹499 full-access plan (every class, one year). */
+app.post('/api/orders', requireUser, async (req, res) => {
   try {
     const order = await createOrder({
       uid: req.firebaseUser.uid,
       email: req.firebaseUser.email,
-      grade,
     });
 
     const state = createState({
       uid: req.firebaseUser.uid,
       orderId: order.id,
       email: req.firebaseUser.email ?? '',
-      grade,
+      plan: 'full',
       exp: Date.now() + 30 * 60 * 1000,
     });
 
@@ -403,7 +612,7 @@ app.post('/api/orders', requireUser, async (req, res) => {
       currency: order.currency,
       // Publishable key for the native SDK; the secret stays here.
       keyId: publicKeyId(),
-      grade,
+      plan: 'full',
       // Used by the web build, which has no native Checkout.
       checkoutUrl: `${baseUrl(req)}/checkout?t=${encodeURIComponent(state)}`,
     });
@@ -416,9 +625,6 @@ app.post('/api/orders', requireUser, async (req, res) => {
 app.get('/checkout', async (req, res) => {
   const state = readState(req.query.t);
   if (!state) return res.status(400).send(page('Link expired', '<p>This payment link is invalid or has expired. Open the app and try again.</p>'));
-  if (state.grade === undefined || state.grade === null) {
-    return res.status(400).send(page('Link expired', '<p>This payment link does not name a class. Open the app and try again.</p>'));
-  }
 
   try {
     const keyId = process.env.RAZORPAY_KEY_ID;
@@ -485,17 +691,21 @@ app.post('/api/payments/verify', requireUser, async (req, res) => {
   }
 
   try {
-    // The order was created for one account and one class, so a payment can
-    // never be replayed onto another login or another class.
+    // The order was created for one account, so a payment can never be replayed
+    // onto another login.
     if (order?.notes?.uid !== req.firebaseUser.uid) {
       return res.status(403).json({ error: 'This order belongs to another account.' });
     }
 
-    let grade;
-    try {
-      grade = parseGrade(order?.notes?.grade);
-    } catch (error) {
-      return res.status(400).json({ error: error.message });
+    // Orders made before the full-access plan named one class; both still work.
+    const legacyGrade = order?.notes?.grade;
+    let grade = null;
+    if (legacyGrade !== undefined && legacyGrade !== null && legacyGrade !== '') {
+      try {
+        grade = parseGrade(legacyGrade);
+      } catch (error) {
+        return res.status(400).json({ error: error.message });
+      }
     }
 
     if (Number(order.amount) !== pricePaise()) {
@@ -516,11 +726,16 @@ app.post('/api/payments/verify', requireUser, async (req, res) => {
       return res.status(400).json({ error: 'Order amount does not match the price.' });
     }
 
-    const result = await grantClassAccess(req.firebaseUser.uid, {
-      grade,
-      via: 'razorpay-native',
-      payment: { orderId: order.id, paymentId },
-    });
+    const result = grade
+      ? await grantClassAccess(req.firebaseUser.uid, {
+          grade,
+          via: 'razorpay-native',
+          payment: { orderId: order.id, paymentId },
+        })
+      : await grantFullAccess(req.firebaseUser.uid, {
+          via: 'razorpay-native',
+          payment: { orderId: order.id, paymentId },
+        });
     return res.json({ ok: true, ...result });
   } catch (error) {
     console.error('native verify failed', error);
@@ -557,11 +772,18 @@ app.post('/api/verify', async (req, res) => {
       return res.status(400).json({ error: 'Paid amount does not match the price.' });
     }
 
-    await grantClassAccess(state.uid, {
-      grade: state.grade,
-      via: 'razorpay',
-      payment: { orderId: razorpay_order_id, paymentId: razorpay_payment_id },
-    });
+    if (state.plan === 'full' || state.grade === undefined || state.grade === null) {
+      await grantFullAccess(state.uid, {
+        via: 'razorpay',
+        payment: { orderId: razorpay_order_id, paymentId: razorpay_payment_id },
+      });
+    } else {
+      await grantClassAccess(state.uid, {
+        grade: state.grade,
+        via: 'razorpay',
+        payment: { orderId: razorpay_order_id, paymentId: razorpay_payment_id },
+      });
+    }
     return res.json({ ok: true, redirect: 'kidsplay://purchase?status=success' });
   } catch (error) {
     console.error('verify failed', error);
@@ -582,22 +804,18 @@ app.post('/webhooks/razorpay', async (req, res) => {
     const uid = payment?.notes?.uid ?? orderEntity?.notes?.uid;
     const orderId = payment?.order_id ?? orderEntity?.id;
     const grade = payment?.notes?.grade ?? orderEntity?.notes?.grade;
+    const plan =
+      payment?.notes?.plan ?? orderEntity?.notes?.plan ?? (grade ? 'class' : 'full');
 
     // One line per delivery, so the server log shows what Razorpay actually sent.
     console.log(
-      `razorpay webhook ${event?.event ?? 'unknown'} order=${orderId ?? '-'} uid=${uid ?? '-'} grade=${grade ?? '-'}`,
+      `razorpay webhook ${event?.event ?? 'unknown'} order=${orderId ?? '-'} uid=${uid ?? '-'} plan=${plan} grade=${grade ?? '-'}`,
     );
 
     const authorized = payment?.status === 'authorized';
     const paid = payment?.status === 'captured' || event?.event === 'order.paid';
 
-    if (
-      uid &&
-      orderId &&
-      grade !== undefined &&
-      grade !== null &&
-      (paid || authorized)
-    ) {
+    if (uid && orderId && (paid || authorized)) {
       const order = await getOrder(orderId);
       if (Number(order.amount) === pricePaise()) {
         // With manual capture this webhook may be the only thing that ever sees
@@ -615,11 +833,15 @@ app.post('/webhooks/razorpay', async (req, res) => {
 
         // The payment id makes this idempotent, so a webhook that lands after
         // the app's own verify call cannot extend the year a second time.
-        const result = await grantClassAccess(uid, {
-          grade,
-          via: 'razorpay-webhook',
-          payment: { orderId, paymentId: payment?.id ?? null },
-        });
+        const paymentRef = { orderId, paymentId: payment?.id ?? null };
+        const result =
+          plan === 'full' || grade === undefined || grade === null
+            ? await grantFullAccess(uid, { via: 'razorpay-webhook', payment: paymentRef })
+            : await grantClassAccess(uid, {
+                grade,
+                via: 'razorpay-webhook',
+                payment: paymentRef,
+              });
         if (result.duplicate) console.log(`webhook: payment ${payment?.id} already applied`);
       }
     }
@@ -656,10 +878,10 @@ function checkoutPage({ state, token, keyId, amount }) {
     amount,
     currency: 'INR',
     name: 'kalquira',
-    description: `Class ${state.grade} — one year of games`,
+    description: 'Full access — every class, one year',
     order_id: state.orderId,
     prefill: state.email ? { email: state.email } : {},
-    notes: { uid: state.uid, grade: String(state.grade) },
+    notes: { uid: state.uid, plan: 'full' },
     theme: { color: '#7048E8' },
   });
 
@@ -690,14 +912,14 @@ function checkoutPage({ state, token, keyId, amount }) {
 </head>
 <body>
   <div class="card">
-    <p class="kicker">ONE YEAR · ONE CLASS</p>
-    <h1>Unlock Class ${state.grade}</h1>
+    <p class="kicker">ONE YEAR · ALL CLASSES</p>
+    <h1>Unlock everything</h1>
     <div class="price">₹${rupees}</div>
     <p class="sub">${state.email ? escapeHtml(state.email) : 'Your kalquira account'}</p>
     <ul>
-      <li><span>✓</span> All games in Class ${state.grade}</li>
+      <li><span>✓</span> Every game in Classes 1 to 5</li>
+      <li><span>✓</span> All cloud test papers and offline packs</li>
       <li><span>✓</span> Access for one full year</li>
-      <li><span>✓</span> Other classes are bought separately</li>
       <li><span>✓</span> No subscription, no ads</li>
     </ul>
     <button id="pay">Pay ₹${rupees}</button>
@@ -843,12 +1065,13 @@ function adminPage() {
       </div>
       <div class="field" style="margin:0">
         <label for="grantClass">Class</label>
-        <select id="grantClass" style="width:120px">
-          <option value="1">Class 1</option>
-          <option value="2">Class 2</option>
-          <option value="3">Class 3</option>
-          <option value="4">Class 4</option>
-          <option value="5">Class 5</option>
+        <select id="grantClass" style="width:160px">
+          <option value="full">All classes (₹499 plan)</option>
+          <option value="1">Class 1 only</option>
+          <option value="2">Class 2 only</option>
+          <option value="3">Class 3 only</option>
+          <option value="4">Class 4 only</option>
+          <option value="5">Class 5 only</option>
         </select>
       </div>
       <div class="field" style="margin:0">
@@ -959,8 +1182,9 @@ function adminPage() {
       const denied = !hasAccess(user) && user.requestStatus === 'denied';
       const target = user.email || user.uid;
 
-      const classCell = user.premium && classes.length === 0
-        ? '<span class="pill on">All classes (legacy)</span>'
+      const classCell = user.premium
+        ? '<span class="pill on">Full access · all classes</span>' +
+          '<div class="muted">' + escapeHtml(daysText(user.fullAccessUntil)) + '</div>'
         : classes.length
           ? classes.map((grade) =>
               '<div><span class="pill on">Class ' + grade + '</span> ' +
@@ -1033,10 +1257,14 @@ function adminPage() {
     $('actionMsg').textContent = 'Updating ' + email + '…';
     $('actionMsg').className = 'msg';
     try {
-      const body = { email: email, grade: grade };
+      const body = { email: email };
+      if (grade !== 'full') body.grade = grade;
       if (days > 0) body.days = days;
       await api('/api/admin/grant', { method: 'POST', body: body });
-      $('actionMsg').textContent = 'Class ' + grade + ' granted to ' + email + ' for one year.';
+      $('actionMsg').textContent =
+        grade === 'full'
+          ? 'Full access (Classes 1–5) granted to ' + email + ' for one year.'
+          : 'Class ' + grade + ' granted to ' + email + ' for one year.';
       $('actionMsg').className = 'msg ok';
       await loadUsers();
     } catch (error) {
@@ -1106,7 +1334,8 @@ function adminPage() {
       $('actionMsg').className = 'msg err';
       return;
     }
-    grant(email, Number($('grantClass').value) || 1, Number($('grantDays').value) || 0);
+    const chosen = $('grantClass').value;
+    grant(email, chosen === 'full' ? 'full' : Number(chosen) || 1, Number($('grantDays').value) || 0);
   });
 
   $('search').addEventListener('input', render);

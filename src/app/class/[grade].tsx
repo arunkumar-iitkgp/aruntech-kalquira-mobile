@@ -97,6 +97,22 @@ export default function ClassScreen() {
             </View>
           </View>
 
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel={`${info.name} test papers, fetched from the cloud`}
+            onPress={() => router.push(`/tests/${grade}`)}
+            style={({ pressed }) => [styles.testCard, pressed && styles.pressed]}
+          >
+            <View style={styles.testIcon}>
+              <Text style={styles.testEmoji}>📝</Text>
+            </View>
+            <View style={styles.testText}>
+              <Text style={styles.testTitle}>Test papers</Text>
+              <Text style={styles.testSub}>Cloud papers · download for offline</Text>
+            </View>
+            <Text style={styles.testChevron}>›</Text>
+          </Pressable>
+
           {!classUnlocked ? (
             <Pressable
               accessibilityRole="button"
@@ -107,10 +123,10 @@ export default function ClassScreen() {
               <Text style={styles.unlockEmoji}>🔓</Text>
               <Text style={styles.unlockText}>
                 {freeGamesUsed
-                  ? `Your ${freeActivitiesPerClass} free games in ${info.name} are used. Unlock the class for one year — ₹499.`
-                  : `${freeActivitiesPerClass} of ${activities.length} games are free in ${info.name}. Unlock all of them for one year — ₹499.`}
+                  ? `Your ${freeActivitiesPerClass} free games in ${info.name} are used. Unlock every class for one year — ₹499.`
+                  : `${freeActivitiesPerClass} of ${activities.length} games are free in ${info.name}. Unlock every class for one year — ₹499.`}
               </Text>
-              <Text style={styles.unlockAction}>₹499/year</Text>
+              <Text style={styles.unlockAction}>₹499 · all classes</Text>
             </Pressable>
           ) : null}
 
@@ -154,6 +170,48 @@ const styles = StyleSheet.create({
   bannerTitle: {
     fontSize: 19,
     fontWeight: '900',
+  },
+  testCard: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 12,
+    backgroundColor: colors.card,
+    borderRadius: 20,
+    borderWidth: 1.5,
+    borderColor: colors.line,
+    padding: 14,
+    marginBottom: 18,
+    ...shadow,
+  },
+  testIcon: {
+    width: 46,
+    height: 46,
+    borderRadius: 14,
+    backgroundColor: '#EDE7FF',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  testEmoji: {
+    fontSize: 22,
+  },
+  testText: {
+    flex: 1,
+  },
+  testTitle: {
+    fontSize: 16,
+    fontWeight: '900',
+    color: colors.ink,
+  },
+  testSub: {
+    fontSize: 12,
+    color: colors.muted,
+    marginTop: 2,
+  },
+  testChevron: {
+    fontSize: 24,
+    fontWeight: '800',
+    color: colors.muted,
+    marginRight: 4,
   },
 
   sectionTitle: {

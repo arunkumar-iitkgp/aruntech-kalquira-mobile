@@ -5,6 +5,7 @@ import { freeActivitiesPerClass } from '@/config/firebase';
 import { adminConfigured, listUsers } from '@/lib/admin';
 import { CLASS_ACTIVITIES } from '@/data/activities';
 import { classGif } from '@/data/classGifs';
+import { nurseryGif } from '@/data/nurseryGif';
 import { useAuth } from '@/lib/auth';
 import { useEntitlement } from '@/lib/entitlement';
 import { getActivityRecord, useProgress } from '@/lib/progress';
@@ -95,6 +96,27 @@ export default function HomeScreen() {
 
           <Pressable
             accessibilityRole="button"
+            accessibilityLabel="Tracing and writing practice: capital letters, small letters and numbers 1 to 20"
+            onPress={() => router.push('/tracing')}
+            style={({ pressed }) => [styles.traceCard, pressed && styles.cardPressed]}
+          >
+            <View style={styles.traceBubble}>
+              <Image source={nurseryGif} style={styles.traceGif} />
+            </View>
+            <View style={styles.traceText}>
+              <Text style={styles.traceKicker}>NURSERY · BELOW CLASS 1</Text>
+              <Text style={styles.traceTitle}>Trace & write</Text>
+              <Text style={styles.traceSub}>
+                Guided finger tracing for A–Z, a–z and numbers 1–20.
+              </Text>
+            </View>
+            <View style={styles.tracePill}>
+              <Text style={styles.tracePillText}>Start</Text>
+            </View>
+          </Pressable>
+
+          <Pressable
+            accessibilityRole="button"
             accessibilityLabel={
               owner
                 ? 'Owner access'
@@ -126,14 +148,18 @@ export default function HomeScreen() {
                 {owner
                   ? `Every class is unlocked free for ${user?.email ?? 'you'}`
                   : unlockedClasses.length === 1
-                    ? `Access until ${formatUntil(classUntil(activeGrade))} -- Rs.499 per class, one year`
+                    ? `Access until ${formatUntil(classUntil(activeGrade))} -- Rs.499 for all classes, one year`
                     : unlockedClasses.length > 1
-                      ? `Each class lasts one year -- tap to buy another for Rs.499`
+                      ? `Full access is active -- every class for one year`
                       : requestStatus === 'pending' && requestedGrade
                         ? `Class ${requestedGrade} request sent -- waiting for the owner`
-                        : requestStatus === 'denied' && requestedGrade
-                          ? `Class ${requestedGrade} not approved -- pay or ask the owner again`
-                          : `Rs.499 per class for one year -- ${freeActivitiesPerClass} free games in every class`}
+                        : requestStatus === 'pending'
+                          ? 'Full access request sent -- waiting for the owner'
+                          : requestStatus === 'denied' && requestedGrade
+                            ? `Class ${requestedGrade} not approved -- pay or ask the owner again`
+                            : requestStatus === 'denied'
+                              ? 'Request not approved -- pay or ask the owner again'
+                              : `Rs.499 for every class, one year -- ${freeActivitiesPerClass} free games in each class`}
               </Text>
             </View>
             <View style={[styles.planPill, planActive && styles.planPillActive]}>
@@ -164,7 +190,7 @@ export default function HomeScreen() {
                   accessibilityLabel={
                     unlocked
                       ? info.name
-                      : `${info.name}: locked, ${freeActivitiesPerClass} free games, Rs.499 for one year`
+                      : `${info.name}: locked, ${freeActivitiesPerClass} free games, Rs.499 for all classes for one year`
                   }
                   onPress={() => router.push(`/class/${grade}`)}
                   style={({ pressed }) => [
@@ -186,8 +212,8 @@ export default function HomeScreen() {
                     ) : (
                       <Text style={styles.lockedNote}>
                         {trialExhausted(grade)
-                          ? 'Free games used -- Rs.499/year'
-                          : `${freeActivitiesPerClass} free games -- Rs.499/year`}
+                          ? 'Free games used -- Rs.499 all classes'
+                          : `${freeActivitiesPerClass} free games -- Rs.499 all classes`}
                       </Text>
                     )}
                   </View>
@@ -279,10 +305,12 @@ export default function HomeScreen() {
                   : unlockedClasses.length === 1
                     ? `Class ${activeGrade} -- until ${formatUntil(classUntil(activeGrade))}`
                     : unlockedClasses.length > 1
-                      ? `${unlockedClasses.length} classes -- one year each`
+                      ? 'Full access -- every class, one year'
                       : requestStatus === 'pending' && requestedGrade
                         ? `Free preview -- Class ${requestedGrade} requested`
-                        : 'Free preview -- 2 games per class'}
+                        : requestStatus === 'pending'
+                          ? 'Free preview -- full access requested'
+                          : 'Free preview -- 2 games per class'}
               </Text>
             </View>
             <Text style={styles.accountChevron}>›</Text>
@@ -410,6 +438,63 @@ const styles = StyleSheet.create({
     fontSize: 12,
     color: colors.muted,
     marginTop: 6,
+  },
+  traceCard: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 12,
+    backgroundColor: '#F3EEFF',
+    borderRadius: 22,
+    borderWidth: 1.5,
+    borderColor: '#C9B8F5',
+    padding: 14,
+    marginBottom: 18,
+    ...shadow,
+  },
+  traceBubble: {
+    width: 92,
+    height: 58,
+    borderRadius: 16,
+    backgroundColor: '#FFFFFF',
+    alignItems: 'center',
+    justifyContent: 'center',
+    overflow: 'hidden',
+  },
+  traceGif: {
+    width: 92,
+    height: 58,
+  },
+  traceText: {
+    flex: 1,
+  },
+  traceKicker: {
+    fontSize: 9,
+    fontWeight: '900',
+    letterSpacing: 1,
+    color: '#7048E8',
+  },
+  traceTitle: {
+    fontSize: 17,
+    fontWeight: '900',
+    color: colors.ink,
+    marginTop: 1,
+  },
+  traceSub: {
+    fontSize: 12,
+    lineHeight: 17,
+    color: colors.muted,
+    marginTop: 1,
+  },
+  tracePill: {
+    paddingHorizontal: 12,
+    paddingVertical: 7,
+    borderRadius: 999,
+    backgroundColor: '#7048E8',
+  },
+  tracePillText: {
+    fontSize: 12,
+    fontWeight: '900',
+    color: '#FFFFFF',
   },
   planCard: {
     flexDirection: 'row',

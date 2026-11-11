@@ -1,4 +1,4 @@
-import { useFocusEffect, useLocalSearchParams, useRouter } from 'expo-router';
+import { useFocusEffect, useRouter } from 'expo-router';
 import { useCallback, useRef, useState } from 'react';
 import {
   ActivityIndicator,
@@ -11,66 +11,56 @@ import {
 } from 'react-native';
 import { PageWrap, Screen, TopBar } from '@/components/ui';
 import { priceLabel } from '@/config/firebase';
-import { requestClassAccess, requestsConfigured } from '@/lib/access';
+import { requestFullAccess, requestsConfigured } from '@/lib/access';
 import { useAuth } from '@/lib/auth';
-import { CLASS_GRADES, useEntitlement } from '@/lib/entitlement';
-import { parseGrade } from '@/lib/params';
-import { classInfo, colors, shadow, type Grade } from '@/theme';
+import { useEntitlement } from '@/lib/entitlement';
+import { colors, shadow } from '@/theme';
 
 const formatUntil = (value: number | null) =>
   value ? new Date(value).toLocaleDateString() : 'active';
 
 export default function AccessRequestScreen() {
   const router = useRouter();
-  const params = useLocalSearchParams<{ grade?: string }>();
   const { user } = useAuth();
   const {
     owner,
-    isClassUnlocked,
-    classUntil,
+    fullAccess,
+    fullAccessUntil,
     requestStatus,
     requestedAt,
-    requestedGrade,
     refresh,
   } = useEntitlement();
-  const [selected, setSelected] = useState<Grade>(() => parseGrade(params.grade));
   const [busy, setBusy] = useState<'request' | 'check' | null>(null);
   const [message, setMessage] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const approvedRef = useRef(false);
-
-  const info = classInfo[selected];
-  const selectedActive = isClassUnlocked(selected);
-  const selectedUntil = classUntil(selected);
-  const selectedPending = requestStatus === 'pending' && requestedGrade === selected;
-  const selectedDenied = requestStatus === 'denied' && requestedGrade === selected;
   const working = busy !== null;
 
   const celebrate = useCallback(() => {
     if (approvedRef.current) return;
     approvedRef.current = true;
     Alert.alert(
-      `${info.name} unlocked 🎉`,
-      `The owner approved ${info.name}. Every game in this class is open for a year.`,
+      'Full access unlocked 🎉',
+      'The owner approved your request. Every class is open for a year.',
     );
     router.replace('/');
-  }, [info.name, router]);
+  }, [router]);
 
   // While the page is open and a request is pending, check every 30 seconds so
-  // the owner's approval unlocks the class without the user pressing a button.
+  // the owner's approval unlocks everything without the user pressing a button.
   useFocusEffect(
     useCallback(() => {
-      if (owner || selectedActive || !selectedPending) return;
+      if (owner || fullAccess || requestStatus !== 'pending') return;
       let alive = true;
       const timer = setInterval(async () => {
         const unlocked = await refresh(true);
-        if (alive && unlocked.includes(selected)) celebrate();
+        if (alive && unlocked.length === 5) celebrate();
       }, 30000);
       return () => {
         alive = false;
         clearInterval(timer);
       };
-    }, [celebrate, owner, refresh, selected, selectedActive, selectedPending]),
+    }, [celebrate, fullAccess, owner, refresh, requestStatus]),
   );
 
   const ask = async () => {
@@ -78,9 +68,9 @@ export default function AccessRequestScreen() {
     setMessage(null);
     setBusy('request');
     try {
-      await requestClassAccess(selected);
+      await requestFullAccess();
       setMessage(
-        `Class ${selected} request sent. The owner will see it in Manage users and can approve it.`,
+        'Request sent. The owner will see it in Manage users and can approve it for the whole app.',
       );
       await refresh(true);
     } catch (requestError) {
@@ -98,7 +88,7 @@ export default function AccessRequestScreen() {
     setBusy('check');
     try {
       const unlocked = await refresh(true);
-      if (unlocked.includes(selected)) {
+      if (unlocked.length === 5) {
         celebrate();
         return;
       }
@@ -110,77 +100,44 @@ export default function AccessRequestScreen() {
 
   const statusText = owner
     ? 'This is the owner account. Every class is already unlocked, free, forever.'
-    : selectedActive
-      ? selectedUntil
-        ? `Class ${selected} is already active on this account until ${formatUntil(selectedUntil)}.`
-        : `Class ${selected} is already active on this account.`
-      : selectedPending
-        ? `Your Class ${selected} request${requestedAt ? ` from ${new Date(requestedAt).toLocaleDateString()}` : ''} is waiting for the owner. Access opens as soon as they approve it.`
-        : selectedDenied
-          ? `The owner did not approve the Class ${selected} request. You can ask again, or pay ${priceLabel} to unlock it instantly.`
-          : `Class ${selected} is locked. Ask the owner, or pay ${priceLabel} for one year of access.`;
+    : fullAccess
+      ? fullAccessUntil
+        ? `Full access is already active on this account until ${formatUntil(fullAccessUntil)}.`
+        : 'Full access is already active on this account.'
+      : requestStatus === 'pending'
+        ? `Your request${requestedAt ? ` from ${new Date(requestedAt).toLocaleDateString()}` : ''} is waiting for the owner. Every class opens as soon as they approve it.`
+        : requestStatus === 'denied'
+          ? `The owner did not approve the request. You can ask again, or pay ${priceLabel} to unlock every class instantly.`
+          : `Full access is locked. Ask the owner, or pay ${priceLabel} for every class for one year.`;
 
   return (
     <Screen>
-      <TopBar title="Ask for a class" subtitle="Owner approval" accent="#7048E8" />
+      <TopBar title="Ask for full access" subtitle="Owner approval" accent="#7048E8" />
       <ScrollView contentContainerStyle={styles.scroll} showsVerticalScrollIndicator={false}>
         <PageWrap>
           <View style={styles.card}>
             <Text style={styles.emoji}>
-              {owner ? '👑' : selectedActive ? '🏆' : selectedPending ? '⏳' : '🙋'}
+              {owner ? '👑' : fullAccess ? '🏆' : requestStatus === 'pending' ? '⏳' : '🙋'}
             </Text>
             <Text style={styles.title}>
               {owner
                 ? 'Owner access'
-                : selectedActive
-                  ? `${info.name} is active`
-                  : selectedPending
+                : fullAccess
+                  ? 'Full access is active'
+                  : requestStatus === 'pending'
                     ? 'Waiting for the owner'
-                    : selectedDenied
+                    : requestStatus === 'denied'
                       ? 'Request not approved'
-                      : `Ask for ${info.name}`}
+                      : 'Ask the owner'}
             </Text>
             <Text style={styles.body}>{statusText}</Text>
 
-            <Text style={styles.pickerLabel}>Choose the class</Text>
-            <View style={styles.classGrid}>
-              {CLASS_GRADES.map((grade) => {
-                const gradeInfo = classInfo[grade];
-                const active = isClassUnlocked(grade);
-                const isSelected = grade === selected;
-
-                return (
-                  <Pressable
-                    key={grade}
-                    accessibilityRole="button"
-                    accessibilityLabel={`Choose Class ${grade}${active ? ', already active' : ''}`}
-                    onPress={() => {
-                      setSelected(grade);
-                      setMessage(null);
-                      setError(null);
-                    }}
-                    style={({ pressed }) => [
-                      styles.classChip,
-                      { borderColor: gradeInfo.color, backgroundColor: gradeInfo.soft },
-                      isSelected && styles.classChipSelected,
-                      pressed && styles.pressed,
-                    ]}
-                  >
-                    <Text style={styles.classChipEmoji}>{gradeInfo.emoji}</Text>
-                    <Text style={[styles.classChipTitle, { color: gradeInfo.color }]}>
-                      Class {grade}
-                    </Text>
-                    <Text style={styles.classChipSub}>
-                      {active
-                        ? classUntil(grade)
-                          ? `Until ${formatUntil(classUntil(grade))}`
-                          : 'Active'
-                        : `${priceLabel}/year`}
-                    </Text>
-                    {active ? <Text style={styles.classChipCheck}>✓</Text> : null}
-                  </Pressable>
-                );
-              })}
+            <View style={styles.summary}>
+              <Text style={styles.summaryTitle}>Full access includes</Text>
+              <Text style={styles.summaryText}>
+                All games in Classes 1 to 5, all cloud test papers, and offline downloads that last
+                7 days — for a full year.
+              </Text>
             </View>
 
             <View style={styles.accountRow}>
@@ -199,7 +156,7 @@ export default function AccessRequestScreen() {
               </View>
             ) : null}
 
-            {selectedActive || owner ? (
+            {fullAccess || owner ? (
               <Pressable
                 accessibilityRole="button"
                 accessibilityLabel="Back to games"
@@ -213,12 +170,12 @@ export default function AccessRequestScreen() {
                 <Pressable
                   accessibilityRole="button"
                   accessibilityLabel={
-                    selectedPending
-                      ? `Check whether the owner approved Class ${selected}`
-                      : `Ask the owner for Class ${selected}`
+                    requestStatus === 'pending'
+                      ? 'Check whether the owner approved full access'
+                      : 'Ask the owner for full access'
                   }
                   disabled={working || !requestsConfigured}
-                  onPress={selectedPending ? check : ask}
+                  onPress={requestStatus === 'pending' ? check : ask}
                   style={({ pressed }) => [
                     styles.primary,
                     (pressed || working || !requestsConfigured) && styles.pressed,
@@ -228,24 +185,22 @@ export default function AccessRequestScreen() {
                     <ActivityIndicator color="#FFFFFF" />
                   ) : (
                     <Text style={styles.primaryText}>
-                      {selectedPending
+                      {requestStatus === 'pending'
                         ? 'Check for approval'
-                        : selectedDenied
+                        : requestStatus === 'denied'
                           ? 'Ask again'
-                          : `Ask the owner for ${info.name}`}
+                          : 'Ask the owner for full access'}
                     </Text>
                   )}
                 </Pressable>
 
                 <Pressable
                   accessibilityRole="button"
-                  accessibilityLabel={`Pay ${priceLabel} for Class ${selected}`}
-                  onPress={() => router.push(`/paywall?grade=${selected}`)}
+                  accessibilityLabel={`Pay ${priceLabel} for full access`}
+                  onPress={() => router.push('/paywall')}
                   style={({ pressed }) => [styles.secondary, pressed && styles.pressed]}
                 >
-                  <Text style={styles.secondaryText}>
-                    Pay {priceLabel} for {info.name}
-                  </Text>
+                  <Text style={styles.secondaryText}>Pay {priceLabel} instead</Text>
                 </Pressable>
               </>
             )}
@@ -257,9 +212,9 @@ export default function AccessRequestScreen() {
           <View style={styles.noteCard}>
             <Text style={styles.noteEmoji}>🔐</Text>
             <Text style={styles.noteText}>
-              Only the app owner can approve or deny a request. Approval gives this account one year
-              of access to that class; paying on the class page unlocks it immediately without
-              waiting for the owner. Each class is approved and paid for separately.
+              Only the app owner can approve or deny a request. Approval gives this account the
+              full-access plan for one year; paying on the plan page unlocks it immediately without
+              waiting for the owner.
             </Text>
           </View>
         </PageWrap>
@@ -296,56 +251,29 @@ const styles = StyleSheet.create({
     color: colors.muted,
     marginTop: 8,
   },
-  pickerLabel: {
-    fontSize: 11,
-    fontWeight: '800',
-    letterSpacing: 0.6,
-    color: colors.muted,
-    textTransform: 'uppercase',
-    marginTop: 18,
-    marginBottom: 8,
-  },
-  classGrid: {
-    flexDirection: 'row',
-    flexWrap: 'wrap',
-    gap: 10,
-  },
-  classChip: {
-    flexGrow: 1,
-    flexBasis: '30%',
-    minWidth: 96,
-    borderRadius: 18,
-    borderWidth: 2,
+  summary: {
+    backgroundColor: colors.bg,
+    borderRadius: 16,
+    borderWidth: 1,
     borderColor: colors.line,
-    padding: 12,
+    padding: 14,
+    marginTop: 18,
   },
-  classChipSelected: {
-    borderWidth: 3,
-  },
-  classChipEmoji: {
-    fontSize: 22,
-  },
-  classChipTitle: {
-    fontSize: 14,
+  summaryTitle: {
+    fontSize: 12,
     fontWeight: '900',
+    letterSpacing: 0.6,
+    textTransform: 'uppercase',
+    color: colors.muted,
+  },
+  summaryText: {
+    fontSize: 13,
+    lineHeight: 19,
+    color: colors.ink,
     marginTop: 4,
   },
-  classChipSub: {
-    fontSize: 11,
-    fontWeight: '700',
-    color: colors.muted,
-    marginTop: 2,
-  },
-  classChipCheck: {
-    position: 'absolute',
-    top: 8,
-    right: 10,
-    fontSize: 14,
-    fontWeight: '900',
-    color: colors.good,
-  },
   accountRow: {
-    marginTop: 18,
+    marginTop: 16,
     padding: 14,
     borderRadius: 16,
     backgroundColor: colors.bg,

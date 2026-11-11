@@ -1,7 +1,8 @@
 # kalquira server
 
-Tiny Express service that turns a Razorpay payment into a one-year, per-class
-Firebase custom claim (`classAccess`). It is the **only** place the
+Tiny Express service that turns a Razorpay payment into a one-year, full-access
+Firebase custom claim (`premium: true`, `premiumUntil`), serves the cloud test
+series, and signs time-bound offline packs. It is the **only** place the
 service-account key is used. The app itself signs in with Google, so sign-in
 needs no server call.
 
@@ -47,7 +48,7 @@ npm run android   # Android emulator
 Google Sign-In needs native code, so use a development build (`npx expo run:android`)
 or the preview APK instead of Expo Go.
 
-## Accounts, free preview and the full pack
+## Accounts, free preview and full access
 
 - **Every screen is behind a login.** **Continue with Google** is the only sign-in
   method in the app; the first sign-in creates the account, and its classes and
@@ -68,11 +69,12 @@ or the preview APK instead of Expo Go.
   Cloud Messaging, so a new request pops up as a notification even when the app
   is closed. Tapping it opens **Manage users**. See *Owner setup → Push alerts*
   below for the one-time build and Firebase steps.
-- **Full pack:** a one-time payment sets a `premium` custom claim on the Firebase
-  account and unlocks immediately, with no owner approval needed. Approval by
-  the owner sets the same claim. Claims are signed by Google, so they cannot be
-  faked by editing the app or its local storage, and they follow the account to
-  every device.
+- **Full access — ₹499 a year:** one payment sets `premium: true` and
+  `premiumUntil` on the Firebase account and unlocks every class immediately,
+  with no owner approval needed. Owner approval sets the same claim. Claims are
+  signed by Google, so they cannot be faked by editing the app or its local
+  storage, and they follow the account to every device. The older per-class
+  `classAccess` claim is still honoured for accounts bought before this plan.
 
 Entitlement lives in the ID token, so it works offline for the token's lifetime
 and for up to 7 days from the last successful check after that.
@@ -137,7 +139,7 @@ npm run admin -- list
 
 The buyer taps **I have paid — check again** on the paywall and the whole app
 opens. `--days 365` gives a time-limited unlock instead of lifetime. This is the
-same command the owner uses to give the full pack to anyone for free — no payment
+same command the owner uses to give full access to anyone for free — no payment
 and no code change.
 
 A user can instead request access from the separate **Request full access** page
@@ -214,6 +216,27 @@ at the server with `EXPO_PUBLIC_PAYMENT_SERVER_URL` (already set in
 `eas.json → build.preview.env`). Until that URL is set, the paywall falls back
 to manual activation and no payment button is shown.
 
+### 6. Maintenance mode (global kill switch)
+
+The owner can take the whole app offline in one tap from **Manage users →
+Maintenance mode**:
+
+1. Enable **Firestore** in the Firebase project (Native mode; the default rules
+   are fine because the app never reads or writes Firestore directly).
+2. Sign in as the owner, open **Manage users**, flip the switch and confirm.
+3. Every other account is replaced by a full-screen maintenance message within
+   about 30 seconds, or as soon as the app is reopened. The owner keeps playing,
+   testing and managing the app while it is down for everyone else.
+
+The flag is one document, `config/app`, written only by the payment server.
+Devices read it through the public `GET /api/config`; `POST
+/api/admin/maintenance` is owner-only (the same `OWNER_EMAILS` allowlist as the
+rest of the admin API). A device that launches without a network keeps the last
+flag for up to 12 hours, so a stale "down" flag can never lock a family out for
+good. If Firestore itself is unreachable, set `MAINTENANCE_MODE=true` on the
+server host as an emergency override; that override cannot be switched off from
+the app.
+
 ## Secrets — read this once
 
 | File | Where it belongs |
@@ -247,12 +270,12 @@ src/lib/params.ts        Route parameter validation
 src/lib/firebase.ts      Firebase app + auth (AsyncStorage persistence)
 src/lib/auth.tsx         Google sign in / reset / sign out
 src/lib/entitlement.tsx  Premium claim reading, owner access + free-tier rules
-src/config/owner.ts      Owner emails that always get the full pack
+src/config/owner.ts      Owner emails that always get full access
 src/lib/purchase.ts      Razorpay order + checkout (native SDK, web page)
 src/lib/nativeCheckout.ts  Native Razorpay Checkout for Android/iOS
 src/lib/nativeCheckout.web.ts  Web stub; Chrome uses the hosted page
 src/lib/checkoutTypes.ts Order/payment field types shared with the server
-src/lib/access.ts        User's "ask the owner" request for the full pack
+src/lib/access.ts        User's "ask the owner" request for full access
 src/lib/push.ts          Owner push registration and unregistration
 src/config/firebase.ts   Public Firebase config and price/label settings
 src/components/LockedView.tsx  Locked-game screen with unlock CTA
@@ -281,9 +304,10 @@ Either ──▶ HMAC check + captured check ──▶ classAccess claim on the 
 App ──▶ reads the claim from its refreshed ID token ──▶ that class unlocks
 ```
 
-Each class costs `PRICE_PAISE` (₹499) for `ACCESS_DAYS` (365). Classes are sold
-separately: buying Class 2 does not unlock Class 3, and buying Class 3 later
-leaves Class 2's expiry untouched. The first two games in every class stay free.
+The full-access plan costs `PRICE_PAISE` (₹499) for `ACCESS_DAYS` (365) and
+unlocks every class. The first two games in every class stay free. Single-class
+grants remain available to the owner for courtesies and for accounts bought
+before this plan.
 
 ## 1. Local setup
 
@@ -306,10 +330,11 @@ anything.
 # from the repo root
 export GOOGLE_APPLICATION_CREDENTIALS="/absolute/path/to/kidsplay-a7433-firebase-adminsdk-fbsvc-XXXXXX.json"
 npm --prefix server run show  -- parent@example.com
-npm --prefix server run grant -- parent@example.com --class 2              # one year
-npm --prefix server run grant -- parent@example.com --class 3 --days 365
+npm --prefix server run grant -- parent@example.com                        # full access, one year
+npm --prefix server run grant -- parent@example.com --class 2              # one class only
+npm --prefix server run grant -- parent@example.com --days 30              # shorter unlock
 npm --prefix server run revoke -- parent@example.com --class 2            # one class
-npm --prefix server run revoke -- parent@example.com                      # every class
+npm --prefix server run revoke -- parent@example.com                      # everything
 npm --prefix server run list
 ```
 
@@ -330,9 +355,8 @@ sign-in.
   **Requested** pill with **Approve** / **Deny** buttons. Approve gives that
   class one year; Deny leaves the account on the free preview and records the
   decision. The user may ask again after ten minutes.
-- **Grant:** pick an email and a class in the top box, or tap a **Class N** chip
-  on a row. Leave *Days* blank for 365. A row can hold up to five active classes,
-  each with its own expiry.
+- **Grant:** pick an email and **All classes** (the ₹499 plan) or one class in
+  the top box, or tap a **Class N** chip on a row. Leave *Days* blank for 365.
 - **Revoke:** tap a class marked ✓ on a row to remove just that class, tap
   **Free only (2)** to remove every class, or use `POST /api/admin/revoke` with
   `{ email, grade }` / `{ email }`.
@@ -350,18 +374,60 @@ The same operations remain available from the CLI in section 2.
 
 | Route | Who | Purpose |
 | --- | --- | --- |
-| `POST /api/orders` | signed-in user | create a Razorpay order for one class, with the publishable key id |
-| `POST /api/payments/verify` | signed-in user | verify a native-checkout payment, then grant the class |
-| `POST /api/verify` | hosted page | verify a web-checkout payment, then grant the class |
+| `POST /api/orders` | signed-in user | create a Razorpay order for the ₹499 full-access plan |
+| `POST /api/payments/verify` | signed-in user | verify a native-checkout payment, then grant full access |
+| `POST /api/verify` | hosted page | verify a web-checkout payment, then grant full access |
+| `GET /api/content/papers?grade=N` | signed-in user | cloud test-paper list for one class |
+| `GET /api/content/papers/:id` | paid user | one paper with its questions |
+| `POST /api/content/offline` | paid user | signed, expiring offline pack |
+| `POST /api/content/offline/verify` | signed-in user | re-check a stored offline licence |
+| `POST /api/admin/content/publish` | owner only | create or replace one test paper |
 | `POST /api/access/request` | signed-in user | ask the owner for one class |
 | `POST /api/admin/approve` | owner only | grant the requested class for a year |
 | `POST /api/admin/deny` | owner only | deny a pending request |
 | `GET /api/admin/users` | owner only | every account with its classes and request state |
-| `POST /api/admin/grant` | owner only | grant a class for N days (default 365) |
+| `POST /api/admin/grant` | owner only | grant full access, or one class when `grade` is passed |
 | `POST /api/admin/revoke` | owner only | remove one class, or all when no class is passed |
 | `POST /api/push/register` | owner only | register the owner's device for request alerts |
 | `POST /api/push/unregister` | owner only | stop alerts on that device (sign-out) |
 | `GET /api/push/devices` | owner only | number of registered owner devices |
+
+## 2b. Cloud test series
+
+All test papers live on the server. Firestore collection `testSeries` holds one
+document per paper; the app fetches them at open time, so publishing a paper
+needs no new APK.
+
+```bash
+# with a service account configured
+export GOOGLE_APPLICATION_CREDENTIALS="/absolute/path/to/kidsplay-a7433-firebase-adminsdk-fbsvc-XXXXXX.json"
+npm --prefix server run seed            # write the built-in bank to Firestore
+node server/scripts/seed-content.mjs --dry-run   # inspect without writing
+```
+
+The built-in bank is two maths, one English and one EVS paper per class, ten
+questions each (`server/content-bank.mjs`). Until Firestore is enabled the server
+serves that bank directly, so the feature works during setup; `seed` makes the
+database the source of truth. Replace a paper with:
+
+```bash
+curl -X POST https://your-service.example.com/api/admin/content/publish \
+  -H "Authorization: Bearer <owner Firebase ID token>" \
+  -H 'Content-Type: application/json' \
+  -d '{"paper":{"id":"class-3-maths-1","grade":3,"subject":"maths","title":"Maths Practice 1","durationMinutes":15,"questions":[{"id":"q1","prompt":"Add.","display":"12 + 9","choices":["21","20","22","19"],"answer":"21"}]}}'
+```
+
+### Offline packs
+
+`POST /api/content/offline` answers with every paper in a class plus a licence:
+`{ uid, grade, packId, contentHash, issuedAt, serverTime, expiresAt, signature }`.
+The signature is HMAC-SHA256 with `CONTENT_SIGNING_SECRET` (falls back to
+`CHECKOUT_STATE_SECRET`). The app stores it and enforces the expiry, the account
+and a monotonic clock; expired packs are deleted. The server can re-check a
+stored licence with `POST /api/content/offline/verify`. Set `OFFLINE_DAYS` (default
+7) to change how long a download lasts. `CONTENT_SIGNING_SECRET` must be set on
+the host — without it the server refuses to issue a download rather than send an
+unsigned pack.
 
 ## 3. Razorpay
 
@@ -377,7 +443,7 @@ The same operations remain available from the CLI in section 2.
    Nothing goes into the app, `app.json` or any `EXPO_PUBLIC_*` variable. The
    server hands the app its **publishable key id** with each order; the secret
    stays here.
-4. Set `PRICE_PAISE` (49900 = ₹499 per class) and match
+4. Set `PRICE_PAISE` (49900 = ₹499 for the full-access plan) and match
    `EXPO_PUBLIC_PRICE_LABEL` in the app. Set `ACCESS_DAYS` (365) if you change
    the length of access.
 5. Restart the server and check `GET /health` reports `"configured": true`.
@@ -397,14 +463,30 @@ puts the secret in the APK.
 Any host that runs Node 20+ and gives you an HTTPS URL works (Render, Railway,
 Fly.io, a VPS). Vercel also works with the included `api/index.mjs` wrapper.
 
+> **Redeploy after pulling server changes.** The app talks to the deployed build,
+> not this folder. If `/api/config` or `/api/admin/maintenance` answers **404**
+> while `/health` and `/api/admin/users` work, the host is running an older
+> server. Redeploy the `server/` directory:
+>
+> ```bash
+> cd server
+> npx vercel@latest --prod      # once linked to the kalquira-payments project
+> ```
+>
+> Or commit and push the `server/` changes if the Vercel project is connected to
+> the repository. The maintenance switch, cloud test papers and offline
+> downloads only exist in the newer server code.
+
 Set these environment variables on the host:
 
 | Variable | Value |
 | --- | --- |
 | `RAZORPAY_KEY_ID` / `RAZORPAY_KEY_SECRET` | live keys |
 | `RAZORPAY_WEBHOOK_SECRET` | secret from the webhook settings |
-| `PRICE_PAISE` | `49900` or your per-class price |
+| `PRICE_PAISE` | `49900` or your full-access price |
 | `ACCESS_DAYS` | `365` |
+| `OFFLINE_DAYS` | `7` — how long a downloaded paper pack stays usable |
+| `CONTENT_SIGNING_SECRET` | 64 hex chars; signs offline test-paper licences |
 | `PUBLIC_URL` | `https://your-service.example.com` |
 | `CHECKOUT_STATE_SECRET` | 64 hex chars, random |
 | `FIREBASE_SERVICE_ACCOUNT_JSON` | the whole service-account JSON, one line |

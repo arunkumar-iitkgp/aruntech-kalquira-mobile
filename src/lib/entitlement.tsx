@@ -18,14 +18,15 @@ import { ENTITLEMENT_CACHE_KEY as CACHE_KEY } from '@/lib/storageKeys';
 import type { Grade } from '@/theme';
 
 /**
- * Paid access is per class and lasts one year. The server writes a
- * `classAccess` custom claim that maps each class to its expiry timestamp:
+ * The ₹499 plan unlocks every class for a year. The server writes a `premium`
+ * custom claim with an expiry, plus the older per-class `classAccess` claim for
+ * accounts that bought a single class before this plan existed:
  *
+ *   premium: true, premiumUntil: 1830000000000
  *   classAccess: { "2": 1830000000000 }
  *
  * Only the server can write claims, so the app just reads them from its signed
- * ID token. `premium` is still honoured as a legacy full-pack claim for accounts
- * granted before classes were sold separately.
+ * ID token.
  */
 const CACHE_TTL_MS = 7 * 24 * 60 * 60 * 1000;
 const BACKGROUND_RECHECK_MS = 60 * 1000;
@@ -40,8 +41,8 @@ export const freeActivitiesFor = (grade: Grade): ActivityId[] =>
 export type ClassAccess = Partial<Record<Grade, number>>;
 
 /**
- * A user can ask the owner for one class. `pending` awaits a decision and
- * `denied` means the owner said no; the user may ask again later.
+ * A user can ask the owner for full access (or one class). `pending` awaits a
+ * decision and `denied` means the owner said no; the user may ask again later.
  */
 export type AccessRequestStatus = 'none' | 'pending' | 'denied';
 
@@ -50,8 +51,10 @@ type EntitlementState = {
   unlockedClasses: Grade[];
   /** Expiry timestamp for each class the server has granted. */
   classAccess: ClassAccess;
-  /** Legacy full-pack claim: every class is open. */
-  legacyFullAccess: boolean;
+  /** The ₹499 plan: every class is open. */
+  fullAccess: boolean;
+  /** End of the full-access year; `null` while the plan is active with no end. */
+  fullAccessUntil: number | null;
   checking: boolean;
   checkedAt: number | null;
   offline: boolean;
@@ -79,7 +82,8 @@ type EntitlementContextValue = EntitlementState & {
 const EMPTY_STATE: EntitlementState = {
   unlockedClasses: [],
   classAccess: {},
-  legacyFullAccess: false,
+  fullAccess: false,
+  fullAccessUntil: null,
   checking: false,
   checkedAt: null,
   offline: false,
@@ -93,7 +97,8 @@ const EMPTY_STATE: EntitlementState = {
 const OWNER_STATE: EntitlementState = {
   unlockedClasses: CLASS_GRADES,
   classAccess: {},
-  legacyFullAccess: true,
+  fullAccess: true,
+  fullAccessUntil: null,
   checking: false,
   checkedAt: null,
   offline: false,
@@ -106,7 +111,7 @@ const OWNER_STATE: EntitlementState = {
 
 const EntitlementContext = createContext<EntitlementContextValue | null>(null);
 
-const isLegacyActive = (premium: unknown, premiumUntil: number | null) =>
+const isFullActive = (premium: unknown, premiumUntil: number | null) =>
   premium === true && (premiumUntil === null || premiumUntil > Date.now());
 
 const readClassAccess = (raw: unknown): ClassAccess => {
@@ -120,8 +125,8 @@ const readClassAccess = (raw: unknown): ClassAccess => {
   return access;
 };
 
-const unlockedFrom = (access: ClassAccess, legacyFullAccess: boolean): Grade[] =>
-  legacyFullAccess
+const unlockedFrom = (access: ClassAccess, fullAccess: boolean): Grade[] =>
+  fullAccess
     ? [...CLASS_GRADES]
     : CLASS_GRADES.filter((grade) => (access[grade] ?? 0) > Date.now());
 
@@ -209,9 +214,9 @@ export function EntitlementProvider({ children }: { children: ReactNode }) {
         };
         const premiumUntil =
           typeof claims.premiumUntil === 'number' ? claims.premiumUntil : null;
-        const legacyFullAccess = isLegacyActive(claims.premium, premiumUntil);
+        const fullAccess = isFullActive(claims.premium, premiumUntil);
         const classAccess = readClassAccess(claims.classAccess);
-        const unlockedClasses = unlockedFrom(classAccess, legacyFullAccess);
+        const unlockedClasses = unlockedFrom(classAccess, fullAccess);
         const request = readRequest(claims.accessRequest);
 
         lastCheckedRef.current = Date.now();
@@ -219,7 +224,8 @@ export function EntitlementProvider({ children }: { children: ReactNode }) {
         setState({
           unlockedClasses,
           classAccess,
-          legacyFullAccess,
+          fullAccess,
+          fullAccessUntil: fullAccess ? premiumUntil : null,
           checking: false,
           checkedAt: lastCheckedRef.current,
           offline: false,
@@ -234,7 +240,8 @@ export function EntitlementProvider({ children }: { children: ReactNode }) {
           JSON.stringify({
             uid: current.uid,
             classAccess,
-            legacyFullAccess,
+            fullAccess,
+            fullAccessUntil: fullAccess ? premiumUntil : null,
             requestStatus: request.status,
             requestedAt: request.at,
             requestedGrade: request.grade,
@@ -279,7 +286,10 @@ export function EntitlementProvider({ children }: { children: ReactNode }) {
         const cached = JSON.parse(raw) as {
           uid?: string;
           classAccess?: unknown;
+          fullAccess?: boolean;
+          /** Older cache entries used this name for the same full pack. */
           legacyFullAccess?: boolean;
+          fullAccessUntil?: number | null;
           requestStatus?: AccessRequestStatus;
           requestedAt?: number | null;
           requestedGrade?: Grade | null;
@@ -291,13 +301,19 @@ export function EntitlementProvider({ children }: { children: ReactNode }) {
         if (cached.uid !== user.uid || !fresh) return;
 
         const classAccess = readClassAccess(cached.classAccess);
-        const legacyFullAccess = cached.legacyFullAccess === true;
-        const unlockedClasses = unlockedFrom(classAccess, legacyFullAccess);
+        const cachedUntil =
+          typeof cached.fullAccessUntil === 'number' ? cached.fullAccessUntil : null;
+        // A cached plan can expire before the cache itself does.
+        const fullAccess =
+          (cached.fullAccess === true || cached.legacyFullAccess === true) &&
+          (cachedUntil === null || cachedUntil > Date.now());
+        const unlockedClasses = unlockedFrom(classAccess, fullAccess);
         lastUnlockedRef.current = unlockedClasses;
         setState({
           unlockedClasses,
           classAccess,
-          legacyFullAccess,
+          fullAccess,
+          fullAccessUntil: fullAccess ? cachedUntil : null,
           checking: false,
           checkedAt: cached.verifiedAt ?? null,
           offline: false,
@@ -348,10 +364,12 @@ export function EntitlementProvider({ children }: { children: ReactNode }) {
 
   const classUntil = useCallback(
     (grade: Grade) => {
+      // The full-access plan covers every class with a single expiry.
+      if (state.fullAccess) return state.fullAccessUntil;
       const until = state.classAccess[grade];
       return typeof until === 'number' && until > Date.now() ? until : null;
     },
-    [state.classAccess],
+    [state.classAccess, state.fullAccess, state.fullAccessUntil],
   );
 
   const value = useMemo(

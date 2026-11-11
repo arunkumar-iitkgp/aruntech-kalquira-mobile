@@ -50,6 +50,7 @@ server/data/
 
 # local agent/tooling state
 .freebuff/
+.preview/
 
 # Android release signing material (keystore, base64 copy, passwords)
 /keys/

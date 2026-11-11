@@ -28,19 +28,31 @@ if (Platform.OS !== 'web') {
   });
 }
 
-async function post(path: string, body: Record<string, unknown>): Promise<void> {
+async function post(
+  path: string,
+  body: Record<string, unknown>,
+  idToken?: string,
+): Promise<void> {
   const user = firebaseAuth.currentUser;
-  if (!user) return;
+  const token = idToken ?? (user ? await user.getIdToken() : '');
+  if (!token) return;
 
-  const idToken = await user.getIdToken();
-  await fetch(`${paymentServerUrl}${path}`, {
-    method: 'POST',
-    headers: {
-      'Content-Type': 'application/json',
-      Authorization: `Bearer ${idToken}`,
-    },
-    body: JSON.stringify(body),
-  });
+  // Never let a slow or unreachable server hold up sign-out.
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 5000);
+  try {
+    await fetch(`${paymentServerUrl}${path}`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${token}`,
+      },
+      body: JSON.stringify(body),
+      signal: controller.signal,
+    });
+  } finally {
+    clearTimeout(timer);
+  }
 }
 
 /**
@@ -79,14 +91,18 @@ export async function registerOwnerPush(): Promise<void> {
   }
 }
 
-/** Stops alerts for this device when the owner signs out. */
-export async function unregisterOwnerPush(): Promise<void> {
+/**
+ * Stops alerts for this device when the owner signs out. Pass the ID token when
+ * calling this after Firebase has already signed out, so the request can still
+ * authenticate. Always best effort and time-limited.
+ */
+export async function unregisterOwnerPush(idToken?: string): Promise<void> {
   if (!pushSupported) return;
 
   try {
     const device = await Notifications.getDevicePushTokenAsync();
     if (!device.data) return;
-    await post('/api/push/unregister', { token: String(device.data) });
+    await post('/api/push/unregister', { token: String(device.data) }, idToken);
   } catch {
     // Best effort: the server drops tokens FCM reports as unregistered.
   }

@@ -4,7 +4,6 @@ import { paymentServerUrl, purchaseReturnUrl } from '@/config/firebase';
 import type { CheckoutOrder, CheckoutPayment } from '@/lib/checkoutTypes';
 import { firebaseAuth } from '@/lib/firebase';
 import { openNativeCheckout } from '@/lib/nativeCheckout';
-import type { Grade } from '@/theme';
 
 export type CheckoutOutcome = 'returned' | 'cancelled';
 
@@ -24,18 +23,18 @@ export const paymentsConfigured = paymentServerUrl.length > 0;
 
 /**
  * The price and the payment itself live on the server; the app only asks for a
- * short-lived order for one class bound to this Firebase account. The server
- * answers with the order and the *publishable* Razorpay key, so no key material
- * is ever shipped in the APK.
+ * short-lived order for the ₹499 full-access plan bound to this Firebase
+ * account. The server answers with the order and the *publishable* Razorpay
+ * key, so no key material is ever shipped in the APK.
  */
-async function requestOrder(idToken: string, grade: Grade, email: string): Promise<CheckoutOrder> {
+async function requestOrder(idToken: string, email: string): Promise<CheckoutOrder> {
   const response = await fetch(`${paymentServerUrl}/api/orders`, {
     method: 'POST',
     headers: {
       'Content-Type': 'application/json',
       Authorization: `Bearer ${idToken}`,
     },
-    body: JSON.stringify({ email, grade }),
+    body: JSON.stringify({ email }),
   });
 
   if (!response.ok) {
@@ -55,7 +54,7 @@ async function requestOrder(idToken: string, grade: Grade, email: string): Promi
     amount: Number(data.amount) || 0,
     currency: data.currency ?? 'INR',
     keyId: data.keyId,
-    grade: Number(data.grade) || grade,
+    plan: 'full',
     checkoutUrl: data.checkoutUrl ?? '',
   };
 }
@@ -63,8 +62,8 @@ async function requestOrder(idToken: string, grade: Grade, email: string): Promi
 /**
  * Sends the fields Razorpay Checkout returned to the server, which stores them,
  * re-builds the signature with the secret and checks the captured status before
- * unlocking the class. A payment that is still settling is left to the webhook,
- * and the paywall keeps polling the claim.
+ * unlocking all classes. A payment that is still settling is left to the
+ * webhook, and the paywall keeps polling the claim.
  */
 async function verifyNativePayment(idToken: string, payment: CheckoutPayment): Promise<void> {
   const response = await fetch(`${paymentServerUrl}/api/payments/verify`, {
@@ -92,11 +91,12 @@ async function verifyNativePayment(idToken: string, payment: CheckoutPayment): P
 }
 
 /**
- * Runs one class purchase. Android and iOS open Razorpay's in-app Checkout and
- * confirm the payment with the server. The web build has no native Checkout, so
- * it opens the server's hosted page and returns through the `kalquira://` link.
+ * Runs one full-access purchase. Android and iOS open Razorpay's in-app
+ * Checkout and confirm the payment with the server. The web build has no native
+ * Checkout, so it opens the server's hosted page and returns through the
+ * `kalquira://` link.
  */
-export async function startCheckout(grade: Grade): Promise<CheckoutOutcome> {
+export async function startCheckout(): Promise<CheckoutOutcome> {
   if (!paymentsConfigured) {
     throw new CheckoutError('Payments are not set up yet.', 'unconfigured');
   }
@@ -106,7 +106,7 @@ export async function startCheckout(grade: Grade): Promise<CheckoutOutcome> {
 
   const idToken = await user.getIdToken();
   const email = user.email ?? '';
-  const order = await requestOrder(idToken, grade, email);
+  const order = await requestOrder(idToken, email);
 
   if (Platform.OS === 'web') {
     const result = await WebBrowser.openAuthSessionAsync(order.checkoutUrl, purchaseReturnUrl);

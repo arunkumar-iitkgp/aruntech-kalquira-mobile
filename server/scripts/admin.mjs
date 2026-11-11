@@ -18,7 +18,9 @@ import { adminAuth, findUser } from '../firebase.mjs';
 import {
   accessDays,
   activeClassAccess,
+  fullAccessUntil,
   grantClassAccess,
+  grantFullAccess,
   isPremium,
   revokeClassAccess,
 } from '../premium.mjs';
@@ -42,7 +44,13 @@ function describe(user) {
         new Date(until).toISOString(),
       ]),
     ),
-    legacyFullPack: isPremium(user),
+    fullAccess: isPremium(user),
+    fullAccessUntil:
+      typeof fullAccessUntil(user) === 'number'
+        ? new Date(fullAccessUntil(user)).toISOString()
+        : isPremium(user)
+          ? 'lifetime'
+          : null,
     request: claims.accessRequest ?? null,
   };
 }
@@ -51,15 +59,24 @@ async function main() {
   switch (command) {
     case 'grant': {
       if (!identifier) {
-        throw new Error('Usage: admin.mjs grant <email|uid> --class <1-5> [--days N]');
+        throw new Error('Usage: admin.mjs grant <email|uid> [--class <1-5>] [--days N]');
       }
       const grade = flag('class');
-      if (!grade) throw new Error('Pass --class 1 to 5 to choose what to unlock.');
       const user = await findUser(identifier);
       const days = Number(flag('days', accessDays())) || accessDays();
-      const result = await grantClassAccess(user.uid, { grade, days });
-      console.log(`✅ Class ${result.grade} ON for ${result.email ?? result.uid}`);
-      console.log(`   Valid until ${new Date(result.until).toISOString()}`);
+      if (grade) {
+        const result = await grantClassAccess(user.uid, { grade, days });
+        console.log(`✅ Class ${result.grade} ON for ${result.email ?? result.uid}`);
+        console.log(`   Valid until ${new Date(result.until).toISOString()}`);
+      } else {
+        const result = await grantFullAccess(user.uid, { days });
+        console.log(`✅ Full access (Classes 1–5) ON for ${result.email ?? result.uid}`);
+        console.log(
+          result.until
+            ? `   Valid until ${new Date(result.until).toISOString()}`
+            : '   Lifetime access',
+        );
+      }
       console.log('   The app picks this up after a refresh (open the paywall and tap “I have paid”).');
       break;
     }
@@ -92,9 +109,9 @@ async function main() {
         for (const user of result.users) {
           const classes = Object.keys(activeClassAccess(user));
           if (classes.length > 0 || isPremium(user)) {
-            const label = classes.length
-              ? `Class ${classes.join(', ')}`
-              : 'legacy full pack';
+            const label = isPremium(user)
+              ? 'Full access (all classes)'
+              : `Class ${classes.join(', ')}`;
             console.log(`${user.email ?? user.uid}  ·  ${label}  ·  ${user.uid}`);
             count += 1;
           }
@@ -108,8 +125,8 @@ async function main() {
     default:
       console.log(`kalquira admin
 
-  grant  <email|uid> --class <1-5> [--days N]  unlock one class (default 365 days)
-  revoke <email|uid> [--class <1-5>]           remove one class, or all when omitted
+  grant  <email|uid> [--class <1-5>] [--days N]  full access by default; --class for one class
+  revoke <email|uid> [--class <1-5>]           remove one class, or everything when omitted
   show   <email|uid>                           print the account's claims
   list                                         list every account with paid access
 

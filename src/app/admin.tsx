@@ -7,6 +7,7 @@ import {
   Pressable,
   RefreshControl,
   StyleSheet,
+  Switch,
   Text,
   TextInput,
   View,
@@ -18,10 +19,12 @@ import {
   grantAccess,
   listUsers,
   revokeAccess,
+  setMaintenanceMode,
   type AdminUser,
 } from '@/lib/admin';
 import { useAuth } from '@/lib/auth';
 import { CLASS_GRADES, useEntitlement } from '@/lib/entitlement';
+import { DEFAULT_MAINTENANCE_MESSAGE, useMaintenance } from '@/lib/maintenance';
 import { colors, shadow, type Grade } from '@/theme';
 
 const formatDate = (value: string | number | null) => {
@@ -58,7 +61,11 @@ const statusLabel = (user: AdminUser) => {
 
 const accessLabel = (user: AdminUser) => {
   const classes = user.unlockedClasses ?? [];
-  if (user.premium && classes.length === 0) return 'All classes · legacy full pack';
+  if (user.premium) {
+    return user.fullAccessUntil
+      ? `All classes · ${daysLabel(user.fullAccessUntil)} · until ${formatDate(user.fullAccessUntil)}`
+      : 'All classes · active with no expiry';
+  }
   if (classes.length > 0) {
     return classes
       .map((grade) => {
@@ -68,9 +75,9 @@ const accessLabel = (user: AdminUser) => {
       .join('  ·  ');
   }
   if (user.requestStatus === 'pending') {
-    return user.requestedGrade
+    return user.requestedPlan === 'class' && user.requestedGrade
       ? `Asked for Class ${user.requestedGrade}`
-      : 'Asked for a class';
+      : 'Asked for full access';
   }
   if (user.requestStatus === 'denied') return 'Free preview · request disapproved';
   return 'Free preview · not approved yet';
@@ -91,6 +98,13 @@ export default function AdminScreen() {
   const router = useRouter();
   const { user } = useAuth();
   const { owner } = useEntitlement();
+  const {
+    enabled: maintenanceEnabled,
+    message: savedMaintenanceMessage,
+    checking: maintenanceChecking,
+    error: maintenanceError,
+    refresh: refreshMaintenance,
+  } = useMaintenance();
 
   const [users, setUsers] = useState<AdminUser[]>([]);
   const [loading, setLoading] = useState(true);
@@ -98,10 +112,20 @@ export default function AdminScreen() {
   const [error, setError] = useState<string | null>(null);
   const [search, setSearch] = useState('');
   const [grantEmail, setGrantEmail] = useState('');
-  const [grantClass, setGrantClass] = useState<Grade>(1);
+  const [grantClass, setGrantClass] = useState<Grade | 'full'>('full');
   const [grantDays, setGrantDays] = useState('');
   const [busy, setBusy] = useState<string | null>(null);
   const [message, setMessage] = useState<string | null>(null);
+  // Null until the owner edits it, so the freshly fetched server message shows
+  // without copying it into state from an effect.
+  const [maintenanceDraft, setMaintenanceDraft] = useState<string | null>(null);
+  const maintenanceNote = maintenanceDraft ?? savedMaintenanceMessage;
+  const [maintenanceBusy, setMaintenanceBusy] = useState(false);
+  const [confirmMaintenance, setConfirmMaintenance] = useState(false);
+  const [maintenanceFeedback, setMaintenanceFeedback] = useState<{
+    kind: 'ok' | 'error';
+    text: string;
+  } | null>(null);
 
   const load = useCallback(async () => {
     try {
@@ -125,6 +149,11 @@ export default function AdminScreen() {
       setRefreshing(false);
     }
   }, []);
+
+  useEffect(() => {
+    if (!owner || !adminConfigured) return;
+    void refreshMaintenance();
+  }, [owner, refreshMaintenance]);
 
   useEffect(() => {
     if (!owner) return;
@@ -180,16 +209,47 @@ export default function AdminScreen() {
     }
   };
 
+  /** Turns the whole app on or off for every account except this one. */
+  const applyMaintenance = async (enabled: boolean) => {
+    setMaintenanceBusy(true);
+    setMaintenanceFeedback(null);
+    try {
+      const config = await setMaintenanceMode(enabled, maintenanceNote.trim());
+      setMaintenanceDraft(config.message);
+      setConfirmMaintenance(false);
+      setMaintenanceFeedback({
+        kind: 'ok',
+        text: config.enabled
+          ? 'Maintenance mode is ON. Every other account is blocked until you switch it off.'
+          : 'Maintenance mode is OFF. The app is open again for everyone.',
+      });
+      await refreshMaintenance();
+    } catch (actionError) {
+      setMaintenanceFeedback({
+        kind: 'error',
+        text:
+          actionError instanceof Error
+            ? actionError.message
+            : 'Could not change maintenance mode.',
+      });
+    } finally {
+      setMaintenanceBusy(false);
+    }
+  };
+
   const onGrant = (email: string) => {
     if (!email.trim()) {
       setError('Enter an email to unlock.');
       return;
     }
     const days = Number(grantDays) || 0;
+    const grade = grantClass === 'full' ? undefined : grantClass;
     void run(
       `grant:${email}`,
-      () => grantAccess(email.trim(), grantClass, days || 365),
-      `Class ${grantClass} granted to ${email} for one year.`,
+      () => grantAccess(email.trim(), grade, days || 365),
+      grantClass === 'full'
+        ? `Full access (every class) granted to ${email} for one year.`
+        : `Class ${grantClass} granted to ${email} for one year.`,
     );
   };
 
@@ -197,7 +257,7 @@ export default function AdminScreen() {
   const onGrantClass = (item: AdminUser, grade: Grade) => {
     const target = item.email ?? item.uid;
     if (item.premium) {
-      setMessage(`${target} already has every class (legacy full pack).`);
+      setMessage(`${target} already has full access to every class.`);
       return;
     }
     if ((item.unlockedClasses ?? []).includes(grade)) {
@@ -282,6 +342,157 @@ export default function AdminScreen() {
         </View>
       </View>
 
+      <View
+        style={[
+          styles.card,
+          styles.maintenanceCard,
+          maintenanceEnabled && styles.maintenanceCardOn,
+        ]}
+      >
+        <View style={styles.maintenanceHead}>
+          <View style={styles.maintenanceHeadText}>
+            <Text style={styles.cardTitle}>Maintenance mode</Text>
+            <Text style={styles.cardSub}>
+              Take the whole app offline for everyone except you. Parents see a friendly
+              &quot;we&apos;ll be right back&quot; screen; the owner keeps full access.
+            </Text>
+          </View>
+          <Switch
+            accessibilityLabel="Maintenance mode"
+            accessibilityHint="Blocks every account except the owner"
+            value={maintenanceEnabled}
+            disabled={maintenanceBusy || Boolean(maintenanceError)}
+            onValueChange={(next) => {
+              if (next) setConfirmMaintenance(true);
+              else void applyMaintenance(false);
+            }}
+            trackColor={{ false: colors.line, true: '#FFC9C9' }}
+            thumbColor={maintenanceEnabled ? colors.bad : '#FFFFFF'}
+          />
+        </View>
+
+        <View style={styles.maintenanceStatus}>
+          <View
+            style={[
+              styles.statusDot,
+              {
+                backgroundColor: maintenanceError
+                  ? colors.bad
+                  : maintenanceEnabled
+                    ? colors.bad
+                    : colors.good,
+              },
+            ]}
+          />
+          <Text
+            style={[
+              styles.maintenanceStatusText,
+              (maintenanceEnabled || maintenanceError) && styles.maintenanceStatusOn,
+            ]}
+          >
+            {maintenanceError
+              ? 'Maintenance service unavailable'
+              : maintenanceEnabled
+                ? 'App is offline for everyone else'
+                : 'App is live'}
+          </Text>
+          {maintenanceChecking ? (
+            <ActivityIndicator size="small" color={colors.muted} />
+          ) : null}
+        </View>
+
+        {maintenanceError ? (
+          <View style={styles.maintenanceErrorBox}>
+            <Text style={styles.maintenanceErrorText}>{maintenanceError}</Text>
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel="Check the maintenance service again"
+              disabled={maintenanceChecking}
+              onPress={() => void refreshMaintenance()}
+              style={({ pressed }) => [styles.maintenanceRetry, pressed && styles.pressed]}
+            >
+              <Text style={styles.maintenanceRetryText}>Try again</Text>
+            </Pressable>
+          </View>
+        ) : null}
+
+        <Text style={styles.label}>Message on the maintenance screen</Text>
+        <TextInput
+          value={maintenanceNote}
+          onChangeText={setMaintenanceDraft}
+          style={[styles.input, styles.maintenanceInput]}
+          placeholder={DEFAULT_MAINTENANCE_MESSAGE}
+          placeholderTextColor={colors.muted}
+          maxLength={280}
+          multiline
+          editable={!maintenanceBusy}
+        />
+
+        {confirmMaintenance ? (
+          <View style={styles.confirmBox}>
+            <Text style={styles.confirmTitle}>Take the app offline now?</Text>
+            <Text style={styles.confirmText}>
+              Every account except {user?.email ?? 'the owner'} will see the maintenance
+              screen until you switch this off.
+            </Text>
+            <View style={styles.confirmRow}>
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel="Cancel maintenance mode"
+                disabled={maintenanceBusy}
+                onPress={() => setConfirmMaintenance(false)}
+                style={({ pressed }) => [styles.chip, pressed && styles.pressed]}
+              >
+                <Text style={styles.chipText}>Cancel</Text>
+              </Pressable>
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel="Turn on maintenance mode for everyone"
+                disabled={maintenanceBusy}
+                onPress={() => void applyMaintenance(true)}
+                style={({ pressed }) => [
+                  styles.chip,
+                  styles.confirmDanger,
+                  (pressed || maintenanceBusy) && styles.pressed,
+                ]}
+              >
+                {maintenanceBusy ? (
+                  <ActivityIndicator color="#FFFFFF" />
+                ) : (
+                  <Text style={[styles.chipText, styles.confirmDangerText]}>
+                    Turn on for everyone
+                  </Text>
+                )}
+              </Pressable>
+            </View>
+          </View>
+        ) : (
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel="Save the maintenance message"
+            disabled={maintenanceBusy}
+            onPress={() => void applyMaintenance(maintenanceEnabled)}
+            style={({ pressed }) => [
+              styles.secondary,
+              (pressed || maintenanceBusy) && styles.pressed,
+            ]}
+          >
+            <Text style={styles.secondaryText}>Save message</Text>
+          </Pressable>
+        )}
+
+        {maintenanceFeedback ? (
+          <Text
+            style={[
+              styles.maintenanceFeedback,
+              maintenanceFeedback.kind === 'error' && styles.maintenanceFeedbackError,
+            ]}
+          >
+            {maintenanceFeedback.text}
+          </Text>
+        ) : null}
+      </View>
+
       {pendingCount > 0 ? (
         <View style={styles.requestBanner}>
           <Text style={styles.requestBannerTitle}>
@@ -303,9 +514,10 @@ export default function AdminScreen() {
       ) : null}
 
       <View style={styles.card}>
-        <Text style={styles.cardTitle}>Give a class</Text>
+        <Text style={styles.cardTitle}>Give access</Text>
         <Text style={styles.cardSub}>
-          Unlock one class for a year. Leave days empty for the full 365 days.
+          Unlock every class (the ₹499 plan) or one class, for a year. Leave days empty for the
+          full 365 days.
         </Text>
 
         <Text style={styles.label}>Email</Text>
@@ -323,6 +535,26 @@ export default function AdminScreen() {
 
         <Text style={styles.label}>Class</Text>
         <View style={styles.classChoices}>
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel="Choose all classes (full access)"
+            disabled={busy !== null}
+            onPress={() => setGrantClass('full')}
+            style={({ pressed }) => [
+              styles.classChoice,
+              grantClass === 'full' && styles.classChoiceActive,
+              pressed && styles.pressed,
+            ]}
+          >
+            <Text
+              style={[
+                styles.classChoiceText,
+                grantClass === 'full' && styles.classChoiceTextActive,
+              ]}
+            >
+              All classes
+            </Text>
+          </Pressable>
           {CLASS_GRADES.map((grade) => (
             <Pressable
               key={grade}
@@ -369,7 +601,9 @@ export default function AdminScreen() {
           {busy === `grant:${grantEmail.trim()}` ? (
             <ActivityIndicator color="#FFFFFF" />
           ) : (
-            <Text style={styles.primaryText}>Grant Class {grantClass}</Text>
+            <Text style={styles.primaryText}>
+              {grantClass === 'full' ? 'Grant full access' : `Grant Class ${grantClass}`}
+            </Text>
           )}
         </Pressable>
       </View>
@@ -475,8 +709,10 @@ export default function AdminScreen() {
                     {item.requestStatus === 'pending' && item.requestedAt
                       ? ` · asked ${formatDate(item.requestedAt)}`
                       : ''}
-                    {item.requestStatus === 'pending' && item.requestedGrade
-                      ? ` for Class ${item.requestedGrade}`
+                    {item.requestStatus === 'pending'
+                      ? item.requestedPlan === 'class' && item.requestedGrade
+                        ? ` for Class ${item.requestedGrade}`
+                        : ' for full access'
                       : ''}
                   </Text>
                 </View>
@@ -796,6 +1032,125 @@ const styles = StyleSheet.create({
     fontSize: 12,
     color: colors.muted,
     marginTop: 2,
+  },
+  maintenanceCard: {
+    borderWidth: 1.5,
+    borderColor: colors.line,
+  },
+  maintenanceCardOn: {
+    borderColor: colors.bad,
+    backgroundColor: colors.badSoft,
+  },
+  maintenanceHead: {
+    flexDirection: 'row',
+    alignItems: 'flex-start',
+    gap: 12,
+  },
+  maintenanceHeadText: {
+    flex: 1,
+  },
+  maintenanceStatus: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    marginBottom: 14,
+  },
+  statusDot: {
+    width: 9,
+    height: 9,
+    borderRadius: 5,
+  },
+  maintenanceStatusText: {
+    fontSize: 12,
+    fontWeight: '800',
+    color: colors.good,
+  },
+  maintenanceStatusOn: {
+    color: colors.bad,
+  },
+  maintenanceErrorBox: {
+    backgroundColor: colors.badSoft,
+    borderRadius: 12,
+    padding: 12,
+    marginBottom: 12,
+  },
+  maintenanceErrorText: {
+    fontSize: 12,
+    lineHeight: 18,
+    fontWeight: '700',
+    color: colors.bad,
+  },
+  maintenanceRetry: {
+    alignSelf: 'flex-start',
+    paddingVertical: 8,
+    marginTop: 2,
+  },
+  maintenanceRetryText: {
+    fontSize: 12,
+    fontWeight: '900',
+    color: colors.bad,
+    textDecorationLine: 'underline',
+  },
+  maintenanceInput: {
+    minHeight: 64,
+    textAlignVertical: 'top',
+    marginBottom: 10,
+  },
+  confirmBox: {
+    backgroundColor: colors.card,
+    borderRadius: 14,
+    borderWidth: 1.5,
+    borderColor: colors.bad,
+    padding: 12,
+  },
+  confirmTitle: {
+    fontSize: 14,
+    fontWeight: '900',
+    color: colors.ink,
+  },
+  confirmText: {
+    fontSize: 12,
+    lineHeight: 18,
+    color: colors.muted,
+    marginTop: 4,
+    marginBottom: 10,
+  },
+  confirmRow: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 8,
+  },
+  confirmDanger: {
+    backgroundColor: colors.bad,
+    borderColor: colors.bad,
+    minHeight: 38,
+  },
+  confirmDangerText: {
+    color: '#FFFFFF',
+  },
+  secondary: {
+    alignSelf: 'flex-start',
+    paddingHorizontal: 14,
+    paddingVertical: 9,
+    borderRadius: 999,
+    backgroundColor: colors.bg,
+    borderWidth: 1.5,
+    borderColor: colors.line,
+  },
+  secondaryText: {
+    fontSize: 12,
+    fontWeight: '800',
+    color: colors.ink,
+  },
+  maintenanceFeedback: {
+    fontSize: 12,
+    lineHeight: 17,
+    fontWeight: '700',
+    color: colors.good,
+    marginTop: 10,
+  },
+  maintenanceFeedbackError: {
+    color: colors.bad,
   },
   requestBanner: {
     backgroundColor: colors.goldSoft,

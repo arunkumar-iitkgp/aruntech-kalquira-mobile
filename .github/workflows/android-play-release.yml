@@ -1,0 +1,206 @@
+name: Android Play Release (AAB)
+
+# Builds a signed Android App Bundle for Google Play and, when the Play service
+# account secret is present, uploads it to the chosen track. The existing
+# android-release-apk.yml still produces the installable APK.
+#
+# Repository secrets (Settings -> Secrets and variables -> Actions):
+#   ANDROID_KEYSTORE_BASE64     base64 of the upload/release .keystore
+#   ANDROID_KEY_ALIAS           key alias inside the keystore
+#   ANDROID_KEYSTORE_PASSWORD   keystore password
+#   ANDROID_KEY_PASSWORD        key password
+#   PLAY_SERVICE_ACCOUNT_JSON   the Play Console service-account JSON (one line)
+#
+# The Play app must already exist under the developer account "ArunTech Labs"
+# with package name com.kidsplay.app (app.json -> expo.android.package). The
+# first upload has to be done by hand in Play Console; later runs can use this
+# workflow. Without the secrets the workflow still builds the AAB as an artifact.
+
+on:
+  workflow_dispatch:
+    inputs:
+      track:
+        description: Play track to upload to
+        type: choice
+        required: true
+        default: internal
+        options:
+          - internal
+          - alpha
+          - beta
+          - production
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: android-play-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  lint:
+    name: Lint
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+      - run: npm ci
+      - run: npm run lint
+
+  typecheck:
+    name: Typecheck
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+      - run: npm ci
+      - run: npx tsc --noEmit
+
+  build-aab:
+    name: Build signed AAB
+    needs: [lint, typecheck]
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    env:
+      CI: "1"
+      EXPO_NO_TELEMETRY: "1"
+      ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+      PLAY_SERVICE_ACCOUNT_JSON: ${{ secrets.PLAY_SERVICE_ACCOUNT_JSON }}
+      # Public build-time settings, inlined into the JS bundle. None is a secret.
+      EXPO_PUBLIC_PRICE_LABEL: "₹499"
+      EXPO_PUBLIC_PAYMENT_SERVER_URL: "https://kalquira-payments.vercel.app"
+      EXPO_PUBLIC_GOOGLE_WEB_CLIENT_ID: "630725657065-0mvkrgvvrddjg683f691q30bia8gamkg.apps.googleusercontent.com"
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+
+      - uses: gradle/actions/setup-gradle@v4
+
+      - run: npm ci
+
+      # android/ is generated from app.json + config plugins (CNG) and is
+      # gitignored. google-services.json is committed client config.
+      - name: Generate native Android project
+        run: npx expo prebuild --platform android --no-install
+
+      - name: Stamp version
+        id: version
+        run: |
+          cd android
+          VERSION_CODE="${GITHUB_RUN_NUMBER}"
+          sed -i -E "s/^versionCode .*/versionCode ${VERSION_CODE}/" app/build.gradle
+
+          if [[ "${GITHUB_REF}" == refs/tags/v* ]]; then
+            TAG_VERSION="${GITHUB_REF_NAME#v}"
+            APP_VERSION="$(node -p "require('../app.json').expo.version")"
+            if [[ "${TAG_VERSION}" != "${APP_VERSION}" ]]; then
+              echo "FATAL: tag v${TAG_VERSION} does not match app.json version ${APP_VERSION}" >&2
+              exit 1
+            fi
+            VERSION_NAME="${TAG_VERSION}"
+          else
+            VERSION_NAME="$(node -p "require('../app.json').expo.version")"
+          fi
+          sed -i -E "s/^versionName \"[^\"]*\"/versionName \"${VERSION_NAME}\"/" app/build.gradle
+          echo "versionCode=${VERSION_CODE} versionName=${VERSION_NAME}"
+          grep -E "versionCode|versionName" app/build.gradle
+          echo "version_code=${VERSION_CODE}" >> "$GITHUB_OUTPUT"
+          echo "version_name=${VERSION_NAME}" >> "$GITHUB_OUTPUT"
+
+      - name: Decode upload keystore
+        if: ${{ env.ANDROID_KEYSTORE_BASE64 != '' }}
+        env:
+          KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+        run: |
+          printf '%s' "$KEYSTORE_BASE64" | base64 --decode > android/app/release.keystore
+          ls -l android/app/release.keystore
+
+      - name: Write signing config
+        if: ${{ env.ANDROID_KEYSTORE_BASE64 != '' }}
+        run: |
+          cat > android/app/sign.gradle <<'GRADLE'
+          // Release signing, injected by GitHub Actions from repository secrets.
+          android {
+              signingConfigs {
+                  release {
+                      storeFile file(System.getenv("ANDROID_KEYSTORE_PATH"))
+                      storePassword System.getenv("ANDROID_KEYSTORE_PASSWORD")
+                      keyAlias System.getenv("ANDROID_KEY_ALIAS")
+                      keyPassword System.getenv("ANDROID_KEY_PASSWORD")
+                  }
+              }
+              buildTypes {
+                  release {
+                      signingConfig signingConfigs.release
+                  }
+              }
+          }
+          GRADLE
+          # Apply the injected config from the app module. This runs before the
+          # release variant is resolved, so bundleRelease is signed with it.
+          printf '\napply from: "sign.gradle"\n' >> android/app/build.gradle
+
+      - name: Build release bundle and APK
+        working-directory: android
+        env:
+          ANDROID_KEYSTORE_PATH: ${{ github.workspace }}/android/app/release.keystore
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          chmod +x ./gradlew
+          ./gradlew bundleRelease assembleRelease --no-daemon
+
+      - name: Stage artifacts
+        env:
+          VERSION_NAME: ${{ steps.version.outputs.version_name }}
+          VERSION_CODE: ${{ steps.version.outputs.version_code }}
+        run: |
+          mkdir -p artifacts
+          cp android/app/build/outputs/bundle/release/*.aab \
+             "artifacts/kalquira-${VERSION_NAME}-${VERSION_CODE}.aab"
+          cp android/app/build/outputs/apk/release/*.apk \
+             "artifacts/kalquira-${VERSION_NAME}-${VERSION_CODE}.apk"
+          ls -lh artifacts
+
+      - name: Upload build artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: kalquira-play-release
+          path: artifacts/*
+          if-no-files-found: error
+          retention-days: 30
+
+      # Play requires the bundle to be signed with the upload key. The service
+      # account is a Play Console API user with "Release to testing tracks" (or
+      # "Admin") permission; its JSON is stored as one secret.
+      - name: Upload to Google Play
+        if: ${{ env.ANDROID_KEYSTORE_BASE64 != '' && env.PLAY_SERVICE_ACCOUNT_JSON != '' }}
+        uses: r0adkll/upload-google-play@v1
+        with:
+          serviceAccountJsonPlainText: ${{ env.PLAY_SERVICE_ACCOUNT_JSON }}
+          packageName: com.kidsplay.app
+          releaseFiles: artifacts/*.aab
+          track: ${{ inputs.track || 'internal' }}
+          status: ${{ (inputs.track == 'production' && 'completed') || 'draft' }}
+          # Uploading to Play is idempotent per versionCode; the console keeps
+          # the listing text and screenshots the owner already filled in.

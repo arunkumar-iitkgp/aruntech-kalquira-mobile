@@ -190,12 +190,31 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     setAccountDeleted(true);
     await forgetGoogleAccount();
     await firebaseSignOut(firebaseAuth);
+    setUser(null);
+    setInitializing(false);
   }, []);
 
   const signOut = useCallback(async () => {
-    await forgetGoogleAccount();
-    await unregisterOwnerPush();
+    const current = firebaseAuth.currentUser;
+
+    // Clean up Google and owner push registration in the background. Signing
+    // out must never wait on a phone with a slow or missing connection, so
+    // Firebase sign-out is the only call this awaits.
+    void forgetGoogleAccount();
+    if (current) {
+      void current
+        .getIdToken()
+        .then((idToken) => unregisterOwnerPush(idToken))
+        .catch(() => {
+          // A push token that lives a little longer only costs one stale alert.
+        });
+    }
+
     await firebaseSignOut(firebaseAuth);
+    // Firebase has cleared the session; update the app state directly too, so
+    // the login screen appears even if a delayed listener event is missed.
+    setUser(null);
+    setInitializing(false);
   }, []);
 
   const value = useMemo(
