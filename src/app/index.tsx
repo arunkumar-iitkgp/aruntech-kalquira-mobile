@@ -142,15 +142,15 @@ export default function HomeScreen() {
                     ? `Class ${activeGrade} active`
                     : unlockedClasses.length > 1
                       ? `${unlockedClasses.length} classes active`
-                      : 'Choose your class'}
+                      : 'Unlock Trace & Write or a class'}
               </Text>
               <Text style={styles.planSub} numberOfLines={2}>
                 {owner
                   ? `Every class is unlocked free for ${user?.email ?? 'you'}`
                   : unlockedClasses.length === 1
-                    ? `Access until ${formatUntil(classUntil(activeGrade))} -- Rs.499 for all classes, one year`
+                    ? `Access until ${formatUntil(classUntil(activeGrade))} -- Rs.499 per class, one year`
                     : unlockedClasses.length > 1
-                      ? `Full access is active -- every class for one year`
+                      ? `${unlockedClasses.length} classes active -- Rs.499 each, one year`
                       : requestStatus === 'pending' && requestedGrade
                         ? `Class ${requestedGrade} request sent -- waiting for the owner`
                         : requestStatus === 'pending'
@@ -159,7 +159,7 @@ export default function HomeScreen() {
                             ? `Class ${requestedGrade} not approved -- pay or ask the owner again`
                             : requestStatus === 'denied'
                               ? 'Request not approved -- pay or ask the owner again'
-                              : `Rs.499 for every class, one year -- ${freeActivitiesPerClass} free games in each class`}
+                              : `Rs.499 per class or Trace & Write, one year -- ${freeActivitiesPerClass} free games in each class`}
               </Text>
             </View>
             <View style={[styles.planPill, planActive && styles.planPillActive]}>
@@ -190,7 +190,7 @@ export default function HomeScreen() {
                   accessibilityLabel={
                     unlocked
                       ? info.name
-                      : `${info.name}: locked, ${freeActivitiesPerClass} free games, Rs.499 for all classes for one year`
+                      : `${info.name}: locked, ${freeActivitiesPerClass} free games, Rs.499 for this class for one year`
                   }
                   onPress={() => router.push(`/class/${grade}`)}
                   style={({ pressed }) => [
@@ -212,8 +212,8 @@ export default function HomeScreen() {
                     ) : (
                       <Text style={styles.lockedNote}>
                         {trialExhausted(grade)
-                          ? 'Free games used -- Rs.499 all classes'
-                          : `${freeActivitiesPerClass} free games -- Rs.499 all classes`}
+                          ? 'Free games used -- Rs.499 this class'
+                          : `${freeActivitiesPerClass} free games -- Rs.499 this class`}
                       </Text>
                     )}
                   </View>

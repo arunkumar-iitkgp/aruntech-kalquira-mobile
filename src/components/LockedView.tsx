@@ -15,16 +15,16 @@ export function LockedView({ grade, activity }: { grade: Grade; activity: Activi
 
   return (
     <Screen>
-      <TopBar title={meta.title} subtitle={`${info.name} · Full pack`} accent={meta.color} />
+      <TopBar title={meta.title} subtitle={`${info.name} · Class pack`} accent={meta.color} />
       <ScrollView contentContainerStyle={styles.scroll} showsVerticalScrollIndicator={false}>
         <PageWrap>
           <View style={styles.card}>
             <Text style={styles.lock}>🔒</Text>
-            <Text style={styles.title}>This game is in the full pack</Text>
+            <Text style={styles.title}>This game is in the class pack</Text>
             <Text style={styles.body}>
               {freeGamesUsed
-                ? `Your free games in ${info.name} have been played. Unlock the full pack to keep playing ${meta.title.toLowerCase()} and every other game.`
-                : `${info.name} includes two free games — ${freeTitles.join(' and ')}. Unlock the full pack to play ${meta.title.toLowerCase()} and every other game.`}
+                ? `Your free games in ${info.name} have been played. Unlock ${info.name} to keep playing ${meta.title.toLowerCase()} and every other game in this class.`
+                : `${info.name} includes two free games — ${freeTitles.join(' and ')}. Unlock ${info.name} to play ${meta.title.toLowerCase()} and every other game in this class.`}
             </Text>
 
             <View style={styles.freeBox}>
@@ -36,15 +36,15 @@ export function LockedView({ grade, activity }: { grade: Grade; activity: Activi
 
             <Pressable
               accessibilityRole="button"
-              accessibilityLabel="Unlock all games"
-              onPress={() => router.push('/paywall')}
+              accessibilityLabel={`Unlock ${info.name}`}
+              onPress={() => router.push(`/paywall?grade=${grade}`)}
               style={({ pressed }) => [
                 styles.primary,
                 { backgroundColor: meta.color },
                 pressed && styles.pressed,
               ]}
             >
-              <Text style={styles.primaryText}>Unlock all games</Text>
+              <Text style={styles.primaryText}>Unlock {info.name} · ₹499</Text>
             </Pressable>
 
             <Pressable

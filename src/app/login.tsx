@@ -96,8 +96,8 @@ export default function LoginScreen() {
           <View style={styles.freeNote}>
             <Text style={styles.freeEmoji}>🎁</Text>
             <Text style={styles.freeText}>
-              Two games in every class are free after you sign in. Unlock the full pack once and
-              every game opens.
+              Two games in every class are free after you sign in. Trace & Write and each class
+              are Rs.499 for a year — unlock only the ones you need.
             </Text>
           </View>
         </PageWrap>

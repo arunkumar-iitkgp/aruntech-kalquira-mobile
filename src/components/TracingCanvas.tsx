@@ -1,10 +1,18 @@
-import { useMemo, useRef, useState } from 'react';
-import { StyleSheet, View, type GestureResponderEvent } from 'react-native';
+import { useEffect, useRef, useState } from 'react';
+import {
+  Animated,
+  StyleSheet,
+  Text,
+  View,
+  type GestureResponderEvent,
+} from 'react-native';
 import Svg, { Circle, Line, Path, Polygon, Text as SvgText } from 'react-native-svg';
-import type { TraceItem, TraceStroke } from '@/data/tracing';
+import type { TraceItem } from '@/data/tracing';
 import {
   advanceAlongPath,
+  arrowPoints,
   directionalArrow,
+  markerPosition,
   pointsToPath,
   type TracePoint,
 } from '@/lib/tracePath';
@@ -12,17 +20,20 @@ import { colors } from '@/theme';
 
 type TracingCanvasProps = {
   item: TraceItem;
-  /** How many strokes of this character are already done. */
-  completed: number;
   accent: string;
-  onStrokeComplete: (index: number) => void;
-  onHint: (text: string) => void;
+  /** Called after each stroke is accepted. */
+  onStroke?: (index: number, total: number) => void;
+  /** Called when the last stroke of the character has been accepted. */
+  onComplete?: () => void;
+  onHint?: (text: string) => void;
+  /** Read out by screen readers, e.g. "Box 2". */
+  label?: string;
 };
 
-/** How close to the green dot a stroke has to begin. */
-const START_TOLERANCE = 20;
 /** How far from the dotted line a finger may wander and still count. */
-const STROKE_TOLERANCE = 10;
+const strokeTolerance = (size: number) => Math.min(16, Math.max(9, 1400 / Math.max(size, 1)));
+/** How close to the green dot a stroke has to begin. */
+const startTolerance = (size: number) => Math.min(28, Math.max(16, 2200 / Math.max(size, 1)));
 /** Share of the stroke that has to be traced before it is accepted. */
 const COMPLETE_AT = 0.8;
 /** How many sampled points ahead the finger may skip in one move. */
@@ -31,56 +42,107 @@ const SAMPLE_WINDOW = 12;
 const clamp = (value: number, min: number, max: number) =>
   Math.min(max, Math.max(min, value));
 
-/** Places the numbered start dot just before the stroke, out of its own way. */
-function markerPosition(stroke: TraceStroke): TracePoint {
-  const ahead = stroke.points[Math.min(stroke.points.length - 1, 4)];
-  let dx = ahead.x - stroke.start.x;
-  let dy = ahead.y - stroke.start.y;
-  const length = Math.hypot(dx, dy) || 1;
-  dx /= length;
-  dy /= length;
+/** Start-dot size, grown a little in the small repetition boxes. */
+const dotRadius = (size: number) => Math.min(7, Math.max(4.6, 720 / Math.max(size, 1)));
 
-  return {
-    x: clamp(stroke.start.x - dx * 8, 7, 93),
-    y: clamp(stroke.start.y - dy * 8, 7, 93),
-  };
-}
+type Burst = { key: number; x: number; y: number };
 
-function arrowPoints(center: TracePoint, angle: number): string {
-  const size = 4.8;
-  const cos = Math.cos(angle);
-  const sin = Math.sin(angle);
-  const tip = { x: center.x + cos * size, y: center.y + sin * size };
-  const base = { x: center.x - cos * size * 0.85, y: center.y - sin * size * 0.85 };
-  const left = { x: base.x - sin * size * 0.7, y: base.y + cos * size * 0.7 };
-  const right = { x: base.x + sin * size * 0.7, y: base.y - cos * size * 0.7 };
+/**
+ * Sparkles that pop where a stroke ended and then fade away.
+ *
+ * Plain React Native animations only: no Skia, no extra native code, and it
+ * behaves the same on phones, tablets and the web.
+ */
+function SparkleBurst({ burst, size }: { burst: Burst; size: number }) {
+  const [progress] = useState(() => new Animated.Value(0));
 
-  return [tip, left, right]
-    .map((point) => `${point.x.toFixed(1)},${point.y.toFixed(1)}`)
-    .join(' ');
+  useEffect(() => {
+    const animation = Animated.timing(progress, {
+      toValue: 1,
+      duration: 700,
+      useNativeDriver: false,
+    });
+    animation.start();
+    return () => animation.stop();
+  }, [progress]);
+
+  const pieces = [
+    { emoji: '✨', dx: -1, dy: -1 },
+    { emoji: '⭐', dx: 1, dy: -1.1 },
+    { emoji: '✨', dx: -0.9, dy: 1 },
+    { emoji: '💫', dx: 1.1, dy: 0.9 },
+  ];
+
+  return (
+    <View pointerEvents="none" style={StyleSheet.absoluteFill}>
+      {pieces.map((piece, index) => {
+        const travel = size * 0.34;
+        return (
+          <Animated.View
+            key={`sparkle-${index}`}
+            style={{
+              position: 'absolute',
+              left: (burst.x / 100) * size - 9,
+              top: (burst.y / 100) * size - 9,
+              opacity: progress.interpolate({
+                inputRange: [0, 0.15, 0.7, 1],
+                outputRange: [0, 1, 1, 0],
+              }),
+              transform: [
+                {
+                  translateX: progress.interpolate({
+                    inputRange: [0, 1],
+                    outputRange: [0, piece.dx * travel * (0.7 + index * 0.1)],
+                  }),
+                },
+                {
+                  translateY: progress.interpolate({
+                    inputRange: [0, 1],
+                    outputRange: [0, piece.dy * travel * (0.7 + index * 0.1)],
+                  }),
+                },
+                {
+                  scale: progress.interpolate({
+                    inputRange: [0, 0.25, 1],
+                    outputRange: [0.4, 1.15, 0.85],
+                  }),
+                },
+              ],
+            }}
+          >
+            <Text style={{ fontSize: Math.max(13, size * 0.11) }}>{piece.emoji}</Text>
+          </Animated.View>
+        );
+      })}
+    </View>
+  );
 }
 
 /**
- * Touch canvas with the dotted guide, numbered start dots, direction arrow and
- * live stroke checking.
+ * One practice box: the dotted character, numbered start dots, a direction
+ * arrow and live stroke checking.
  *
  * The child has to start near dot 1, then travel along the dotted line in the
  * arrow's direction. Progress only moves forward, so tracing a letter backwards
- * is not accepted; wobbling either side of the line is fine.
+ * is not accepted; wobbling either side of the line is fine. Accepted strokes
+ * stay printed in the box, so the character builds up one stroke at a time.
  *
- * The parent gives this component a new `key` for every character, completed
- * stroke and Clear, so a fresh canvas starts from a blank trail.
+ * The parent gives this component a new `key` for every character and every
+ * Clear, so a fresh box starts from a blank sheet.
  */
 export function TracingCanvas({
   item,
-  completed,
   accent,
-  onStrokeComplete,
+  onStroke,
+  onComplete,
   onHint,
+  label,
 }: TracingCanvasProps) {
   const [size, setSize] = useState(0);
   const [trail, setTrail] = useState<TracePoint[]>([]);
   const [progress, setProgress] = useState(0);
+  const [completed, setCompleted] = useState(0);
+  const [burst, setBurst] = useState<Burst | null>(null);
 
   const sizeRef = useRef(0);
   const matchedRef = useRef(0);
@@ -88,7 +150,15 @@ export function TracingCanvas({
   const finishedRef = useRef(false);
   const lastPointRef = useRef<TracePoint | null>(null);
 
-  const activeStroke = completed < item.strokes.length ? item.strokes[completed] : null;
+  const total = item.strokes.length;
+  const activeStroke = completed < total ? item.strokes[completed] : null;
+
+  // Sparkles clean themselves up; nothing to tap.
+  useEffect(() => {
+    if (!burst) return;
+    const timer = setTimeout(() => setBurst(null), 800);
+    return () => clearTimeout(timer);
+  }, [burst]);
 
   const toPoint = (event: GestureResponderEvent): TracePoint => {
     const width = sizeRef.current || 1;
@@ -111,14 +181,14 @@ export function TracingCanvas({
       activeStroke.points,
       point,
       0,
-      START_TOLERANCE,
+      startTolerance(sizeRef.current),
       SAMPLE_WINDOW,
     );
     const lastIndex = activeStroke.points.length - 1;
     const allowedStart = Math.max(2, Math.floor(lastIndex * 0.15));
     wrongStartRef.current = !startStep.matched || startStep.index > allowedStart;
 
-    if (wrongStartRef.current) onHint('Start at the green dot.');
+    if (wrongStartRef.current) onHint?.('Start at the green dot.');
     setTrail([point]);
     setProgress(0);
   };
@@ -138,18 +208,18 @@ export function TracingCanvas({
     if (wrongStartRef.current) {
       const returned =
         Math.hypot(point.x - activeStroke.start.x, point.y - activeStroke.start.y) <=
-        START_TOLERANCE;
+        startTolerance(sizeRef.current);
       if (!returned) return;
       wrongStartRef.current = false;
       matchedRef.current = 0;
-      onHint("That's it! Follow the dotted line.");
+      onHint?.("That's it! Follow the dotted line.");
     }
 
     const step = advanceAlongPath(
       activeStroke.points,
       point,
       matchedRef.current,
-      STROKE_TOLERANCE,
+      strokeTolerance(sizeRef.current),
       SAMPLE_WINDOW,
     );
     if (!step.matched) return;
@@ -168,14 +238,18 @@ export function TracingCanvas({
     }
 
     matchedRef.current = step.index;
-    const total = activeStroke.points.length - 1;
-    const coverage = total > 0 ? step.index / total : 1;
+    const strokeTotal = activeStroke.points.length - 1;
+    const coverage = strokeTotal > 0 ? step.index / strokeTotal : 1;
     setProgress(coverage);
 
     if (coverage >= COMPLETE_AT) {
       finishedRef.current = true;
       setProgress(1);
-      onStrokeComplete(completed);
+      setTrail([]);
+      setCompleted(completed + 1);
+      setBurst({ key: Date.now(), x: point.x, y: point.y });
+      onStroke?.(completed, total);
+      if (completed + 1 >= total) onComplete?.();
     }
   };
 
@@ -185,10 +259,10 @@ export function TracingCanvas({
       return;
     }
 
-    const total = Math.max(1, (activeStroke?.points.length ?? 1) - 1);
-    const covered = matchedRef.current / total;
-    if (covered >= 0.35) onHint('So close! Trace all the way to the end.');
-    else if (covered > 0) onHint('Try again from the green dot.');
+    const strokeTotal = Math.max(1, (activeStroke?.points.length ?? 1) - 1);
+    const covered = matchedRef.current / strokeTotal;
+    if (covered >= 0.35) onHint?.('So close! Trace all the way to the end.');
+    else if (covered > 0) onHint?.('Try again from the green dot.');
 
     matchedRef.current = 0;
     wrongStartRef.current = false;
@@ -197,31 +271,15 @@ export function TracingCanvas({
     setProgress(0);
   };
 
-  const markers = useMemo(
-    () =>
-      item.strokes.map((stroke) => ({
-        position: markerPosition(stroke),
-        start: stroke.start,
-      })),
-    [item],
-  );
-
-  const arrow = useMemo(() => {
-    if (!activeStroke) return null;
-    const guide = directionalArrow(activeStroke.points, 0.18);
-    if (!guide) return null;
-    return arrowPoints(guide.point, guide.angle);
-  }, [activeStroke]);
-
+  const arrow = activeStroke ? directionalArrow(activeStroke.points, 0.18) : null;
   const trailPath = trail.length > 1 ? pointsToPath(trail) : '';
+  const radius = dotRadius(size);
 
   return (
     <View
       accessibilityRole="image"
-      accessibilityLabel={`Tracing canvas for ${item.caption}. ${
-        activeStroke
-          ? `Stroke ${completed + 1} of ${item.strokes.length}.`
-          : 'All strokes traced.'
+      accessibilityLabel={`${label ? `${label}. ` : ''}Tracing box for ${item.caption}. ${
+        activeStroke ? `Stroke ${completed + 1} of ${total}.` : 'All strokes traced.'
       }`}
       style={styles.wrapper}
       onLayout={(event) => {
@@ -253,7 +311,7 @@ export function TracingCanvas({
             />
           ))}
 
-          {/* Dotted guides: green once traced, bright for the stroke in play. */}
+          {/* Dotted guides: printed once accepted, bright for the stroke in play. */}
           {item.strokes.map((stroke, index) => {
             const done = index < completed;
             const active = index === completed;
@@ -262,8 +320,8 @@ export function TracingCanvas({
                 key={`stroke-${index}`}
                 d={stroke.d}
                 fill="none"
-                stroke={done ? colors.good : active ? accent : colors.muted}
-                strokeOpacity={done ? 0.75 : active ? 0.55 : 0.3}
+                stroke={done || active ? accent : colors.muted}
+                strokeOpacity={done ? 0.9 : active ? 0.55 : 0.28}
                 strokeWidth={done ? 8 : 7}
                 strokeLinecap="round"
                 strokeLinejoin="round"
@@ -286,31 +344,35 @@ export function TracingCanvas({
           ) : null}
 
           {/* Numbered start dots, one per stroke. */}
-          {markers.map((marker, index) => {
+          {item.strokes.map((stroke, index) => {
             if (index < completed) return null;
+            const marker = markerPosition(stroke);
             const active = index === completed;
+            const dot = active ? radius * 1.25 : radius;
             return (
               <Circle
                 key={`dot-${index}`}
-                cx={marker.position.x}
-                cy={marker.position.y}
-                r={active ? 6 : 4.6}
+                cx={marker.x}
+                cy={marker.y}
+                r={dot}
                 fill={active ? colors.good : '#FFFFFF'}
                 stroke={active ? '#FFFFFF' : accent}
                 strokeWidth={active ? 1.6 : 1.2}
               />
             );
           })}
-          {markers.map((marker, index) => {
+          {item.strokes.map((stroke, index) => {
             if (index < completed) return null;
+            const marker = markerPosition(stroke);
             const active = index === completed;
+            const dot = active ? radius * 1.25 : radius;
             return (
               <SvgText
                 key={`num-${index}`}
-                x={marker.position.x}
-                y={marker.position.y + 2.2}
+                x={marker.x}
+                y={marker.y + dot * 0.38}
                 fill={active ? '#FFFFFF' : accent}
-                fontSize={active ? 6.4 : 5.6}
+                fontSize={dot * 1.25}
                 fontWeight="800"
                 textAnchor="middle"
               >
@@ -320,7 +382,9 @@ export function TracingCanvas({
           })}
 
           {/* Direction arrow on the stroke being traced. */}
-          {arrow ? <Polygon points={arrow} fill={accent} opacity={0.95} /> : null}
+          {arrow ? (
+            <Polygon points={arrowPoints(arrow.point, arrow.angle)} fill={accent} opacity={0.95} />
+          ) : null}
         </Svg>
       ) : null}
 
@@ -334,6 +398,8 @@ export function TracingCanvas({
           />
         </View>
       ) : null}
+
+      {burst ? <SparkleBurst key={burst.key} burst={burst} size={size} /> : null}
     </View>
   );
 }
@@ -342,7 +408,7 @@ const styles = StyleSheet.create({
   wrapper: {
     width: '100%',
     aspectRatio: 1,
-    borderRadius: 26,
+    borderRadius: 18,
     borderWidth: 2,
     borderColor: colors.line,
     backgroundColor: '#FFFFFF',
@@ -350,10 +416,10 @@ const styles = StyleSheet.create({
   },
   progressTrack: {
     position: 'absolute',
-    left: 14,
-    right: 14,
-    bottom: 10,
-    height: 6,
+    left: 10,
+    right: 10,
+    bottom: 8,
+    height: 5,
     borderRadius: 3,
     backgroundColor: colors.line,
     overflow: 'hidden',

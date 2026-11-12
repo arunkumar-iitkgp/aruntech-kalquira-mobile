@@ -6,11 +6,13 @@ import {
   fullAccessUntil,
   grantClassAccess,
   grantFullAccess,
+  grantTraceAccess,
   hasFullAccess,
   isPremium,
   parseGrade,
   revokeClassAccess,
   setAccessRequest,
+  TRACE_ITEM,
 } from './premium.mjs';
 import {
   buildOfflinePack,
@@ -20,11 +22,6 @@ import {
   publishPaper,
   verifyOfflinePack,
 } from './content.mjs';
-import {
-  DEFAULT_MAINTENANCE_MESSAGE,
-  readMaintenance,
-  writeMaintenance,
-} from './config.mjs';
 import { addPushToken, notifyOwnersOfRequest, pushTokenCount, removePushToken } from './push.mjs';
 import {
   capturePayment,
@@ -33,6 +30,7 @@ import {
   getPayment,
   pricePaise,
   publicKeyId,
+  purchaseTitle,
   verifyPaymentSignature,
   verifyWebhookSignature,
 } from './razorpay.mjs';
@@ -48,9 +46,6 @@ const firebaseWebConfig = {
   projectId: process.env.FIREBASE_PROJECT_ID ?? 'kidsplay-a7433',
   appId: process.env.FIREBASE_APP_ID ?? '1:630725657065:android:541a1181a066c208b1cb78',
 };export const app = express();
-
-/** Firestore may not be enabled yet; say so once instead of on every poll. */
-let maintenanceWarningLogged = false;
 
 app.use(
   express.json({
@@ -317,38 +312,6 @@ app.post('/api/push/unregister', requireOwner, (req, res) => {
 });
 
 /**
- * Owner-only global kill switch. Same OWNER_EMAILS guard as the access tools, so
- * a normal parent account can never take the app down.
- */
-app.post('/api/admin/maintenance', requireOwner, async (req, res) => {
-  const { enabled, message } = req.body ?? {};
-  if (typeof enabled !== 'boolean') {
-    return res.status(400).json({ error: 'Pass enabled: true to block users, or false to reopen the app.' });
-  }
-  if (message !== undefined && typeof message !== 'string') {
-    return res.status(400).json({ error: 'The maintenance message must be text.' });
-  }
-
-  try {
-    const maintenance = await writeMaintenance({
-      enabled,
-      message,
-      by: req.firebaseUser.email ?? req.firebaseUser.uid,
-    });
-    console.log(
-      `maintenance ${maintenance.enabled ? 'ON' : 'OFF'} by ${req.firebaseUser.email ?? req.firebaseUser.uid}`,
-    );
-    res.json({ ok: true, maintenance });
-  } catch (error) {
-    console.error('maintenance write failed', error);
-    res.status(500).json({
-      error:
-        'Could not save the maintenance switch. Enable Firestore in the Firebase project, then try again.',
-    });
-  }
-});
-
-/**
  * Owner approves a pending request: full access (the ₹499 plan) by default, or
  * one class when the request named one.
  */
@@ -484,7 +447,7 @@ app.get('/api/content/papers/:id', requireUser, async (req, res) => {
     if (!paper) return res.status(404).json({ error: 'That test paper was not found.' });
     if (!tokenEntitled(req.firebaseUser, paper.grade)) {
       return res.status(403).json({
-        error: 'Test papers are part of the full-access plan. Unlock all classes for ₹499.',
+        error: 'Test papers are included with class access. Unlock this class to continue.',
       });
     }
     res.setHeader('Cache-Control', 'no-store');
@@ -508,7 +471,7 @@ app.post('/api/content/offline', requireUser, async (req, res) => {
   }
   if (!tokenEntitled(req.firebaseUser, grade)) {
     return res.status(403).json({
-      error: 'Downloading test papers is part of the full-access plan. Unlock all classes for ₹499.',
+      error: 'Test-paper downloads are included with class access. Unlock this class to continue.',
     });
   }
 
@@ -562,47 +525,38 @@ app.get('/health', (_req, res) => {
 });
 
 /**
- * Public app config. The app polls this on launch, every 30 seconds and
- * whenever it returns to the foreground, so the owner's kill switch reaches
- * every device without a new build. Never cached by a CDN.
+ * One ₹499 order for the block the parent tapped — one class, or the Trace &
+ * Write pack — for one year.
  */
-app.get('/api/config', async (_req, res) => {
-  res.setHeader('Cache-Control', 'no-store');
-
-  try {
-    res.json({ maintenance: await readMaintenance(), serverTime: Date.now() });
-  } catch (error) {
-    // Without Firestore the switch cannot be read. Keep the app usable and say
-    // so in the log rather than blocking every family by accident.
-    if (!maintenanceWarningLogged) {
-      maintenanceWarningLogged = true;
-      console.error('maintenance read failed (is Firestore enabled?)', error.message);
-    }
-    res.json({
-      maintenance: {
-        enabled: false,
-        message: DEFAULT_MAINTENANCE_MESSAGE,
-        updatedAt: null,
-      },
-      serverTime: Date.now(),
-      warning: 'Maintenance mode is unavailable until Firestore is enabled in the Firebase project.',
-    });
-  }
-});
-
-/** One order for the ₹499 full-access plan (every class, one year). */
 app.post('/api/orders', requireUser, async (req, res) => {
+  const body = req.body ?? {};
+  const wantsTrace = body.item === TRACE_ITEM || body.plan === 'trace';
+
+  let grade = null;
+  if (!wantsTrace) {
+    try {
+      grade = parseGrade(body.grade);
+    } catch (error) {
+      return res.status(400).json({ error: 'Open a class or Trace & Write to purchase access.' });
+    }
+  }
+
+  const plan = wantsTrace ? 'trace' : 'class';
+
   try {
     const order = await createOrder({
       uid: req.firebaseUser.uid,
       email: req.firebaseUser.email,
+      grade,
+      item: wantsTrace ? TRACE_ITEM : null,
     });
 
     const state = createState({
       uid: req.firebaseUser.uid,
       orderId: order.id,
       email: req.firebaseUser.email ?? '',
-      plan: 'full',
+      plan,
+      ...(wantsTrace ? { item: TRACE_ITEM } : { grade }),
       exp: Date.now() + 30 * 60 * 1000,
     });
 
@@ -612,7 +566,8 @@ app.post('/api/orders', requireUser, async (req, res) => {
       currency: order.currency,
       // Publishable key for the native SDK; the secret stays here.
       keyId: publicKeyId(),
-      plan: 'full',
+      plan,
+      ...(wantsTrace ? { item: TRACE_ITEM } : { grade }),
       // Used by the web build, which has no native Checkout.
       checkoutUrl: `${baseUrl(req)}/checkout?t=${encodeURIComponent(state)}`,
     });
@@ -697,12 +652,15 @@ app.post('/api/payments/verify', requireUser, async (req, res) => {
       return res.status(403).json({ error: 'This order belongs to another account.' });
     }
 
-    // Orders made before the full-access plan named one class; both still work.
-    const legacyGrade = order?.notes?.grade;
+    // The order's notes bind checkout to the single block being purchased:
+    // one class, or the Trace & Write pack.
+    const orderNotes = order?.notes ?? {};
+    const wantsTrace = orderNotes.item === TRACE_ITEM || orderNotes.plan === 'trace';
+    const orderGrade = orderNotes.grade;
     let grade = null;
-    if (legacyGrade !== undefined && legacyGrade !== null && legacyGrade !== '') {
+    if (!wantsTrace && orderGrade !== undefined && orderGrade !== null && orderGrade !== '') {
       try {
-        grade = parseGrade(legacyGrade);
+        grade = parseGrade(orderGrade);
       } catch (error) {
         return res.status(400).json({ error: error.message });
       }
@@ -726,16 +684,19 @@ app.post('/api/payments/verify', requireUser, async (req, res) => {
       return res.status(400).json({ error: 'Order amount does not match the price.' });
     }
 
-    const result = grade
-      ? await grantClassAccess(req.firebaseUser.uid, {
-          grade,
-          via: 'razorpay-native',
-          payment: { orderId: order.id, paymentId },
-        })
-      : await grantFullAccess(req.firebaseUser.uid, {
-          via: 'razorpay-native',
-          payment: { orderId: order.id, paymentId },
-        });
+    const paymentRef = { orderId: order.id, paymentId };
+    const result = wantsTrace
+      ? await grantTraceAccess(req.firebaseUser.uid, { via: 'razorpay-native', payment: paymentRef })
+      : grade
+        ? await grantClassAccess(req.firebaseUser.uid, {
+            grade,
+            via: 'razorpay-native',
+            payment: paymentRef,
+          })
+        : await grantFullAccess(req.firebaseUser.uid, {
+            via: 'razorpay-native',
+            payment: paymentRef,
+          });
     return res.json({ ok: true, ...result });
   } catch (error) {
     console.error('native verify failed', error);
@@ -772,17 +733,13 @@ app.post('/api/verify', async (req, res) => {
       return res.status(400).json({ error: 'Paid amount does not match the price.' });
     }
 
-    if (state.plan === 'full' || state.grade === undefined || state.grade === null) {
-      await grantFullAccess(state.uid, {
-        via: 'razorpay',
-        payment: { orderId: razorpay_order_id, paymentId: razorpay_payment_id },
-      });
+    const paymentRef = { orderId: razorpay_order_id, paymentId: razorpay_payment_id };
+    if (state.plan === TRACE_ITEM || state.item === TRACE_ITEM) {
+      await grantTraceAccess(state.uid, { via: 'razorpay', payment: paymentRef });
+    } else if (state.plan === 'full' || state.grade === undefined || state.grade === null) {
+      await grantFullAccess(state.uid, { via: 'razorpay', payment: paymentRef });
     } else {
-      await grantClassAccess(state.uid, {
-        grade: state.grade,
-        via: 'razorpay',
-        payment: { orderId: razorpay_order_id, paymentId: razorpay_payment_id },
-      });
+      await grantClassAccess(state.uid, { grade: state.grade, via: 'razorpay', payment: paymentRef });
     }
     return res.json({ ok: true, redirect: 'kidsplay://purchase?status=success' });
   } catch (error) {
@@ -804,8 +761,9 @@ app.post('/webhooks/razorpay', async (req, res) => {
     const uid = payment?.notes?.uid ?? orderEntity?.notes?.uid;
     const orderId = payment?.order_id ?? orderEntity?.id;
     const grade = payment?.notes?.grade ?? orderEntity?.notes?.grade;
+    const item = payment?.notes?.item ?? orderEntity?.notes?.item;
     const plan =
-      payment?.notes?.plan ?? orderEntity?.notes?.plan ?? (grade ? 'class' : 'full');
+      payment?.notes?.plan ?? orderEntity?.notes?.plan ?? (item ? item : grade ? 'class' : 'full');
 
     // One line per delivery, so the server log shows what Razorpay actually sent.
     console.log(
@@ -835,13 +793,15 @@ app.post('/webhooks/razorpay', async (req, res) => {
         // the app's own verify call cannot extend the year a second time.
         const paymentRef = { orderId, paymentId: payment?.id ?? null };
         const result =
-          plan === 'full' || grade === undefined || grade === null
-            ? await grantFullAccess(uid, { via: 'razorpay-webhook', payment: paymentRef })
-            : await grantClassAccess(uid, {
-                grade,
-                via: 'razorpay-webhook',
-                payment: paymentRef,
-              });
+          plan === TRACE_ITEM
+            ? await grantTraceAccess(uid, { via: 'razorpay-webhook', payment: paymentRef })
+            : plan === 'full' || grade === undefined || grade === null
+              ? await grantFullAccess(uid, { via: 'razorpay-webhook', payment: paymentRef })
+              : await grantClassAccess(uid, {
+                  grade,
+                  via: 'razorpay-webhook',
+                  payment: paymentRef,
+                });
         if (result.duplicate) console.log(`webhook: payment ${payment?.id} already applied`);
       }
     }
@@ -873,15 +833,32 @@ function page(title, body) {
 
 function checkoutPage({ state, token, keyId, amount }) {
   const rupees = (amount / 100).toLocaleString('en-IN', { maximumFractionDigits: 2 });
+  const isTrace = state.plan === TRACE_ITEM || state.item === TRACE_ITEM;
+  const title = purchaseTitle({ plan: isTrace ? 'trace' : 'class', grade: state.grade });
+  const items = isTrace
+    ? [
+        'Every capital letter, small letter and number in Trace & Write',
+        'A–C, a–c and 1–3 stay free for everyone',
+        'Access for one full year',
+        'No subscription, no ads',
+      ]
+    : [
+        `Every game and test paper in ${title}`,
+        'Cloud test papers and offline packs included',
+        'Access for one full year',
+        'No subscription, no ads',
+      ];
   const options = JSON.stringify({
     key: keyId,
     amount,
     currency: 'INR',
     name: 'kalquira',
-    description: 'Full access — every class, one year',
+    description: `${title} access — one year`,
     order_id: state.orderId,
     prefill: state.email ? { email: state.email } : {},
-    notes: { uid: state.uid, plan: 'full' },
+    notes: isTrace
+      ? { uid: state.uid, plan: 'trace', item: 'trace' }
+      : { uid: state.uid, plan: 'class', grade: String(state.grade) },
     theme: { color: '#7048E8' },
   });
 
@@ -912,15 +889,12 @@ function checkoutPage({ state, token, keyId, amount }) {
 </head>
 <body>
   <div class="card">
-    <p class="kicker">ONE YEAR · ALL CLASSES</p>
-    <h1>Unlock everything</h1>
+    <p class="kicker">ONE YEAR · ${escapeHtml(isTrace ? 'TRACE & WRITE' : `CLASS ${state.grade}`)}</p>
+    <h1>Unlock ${escapeHtml(title)}</h1>
     <div class="price">₹${rupees}</div>
     <p class="sub">${state.email ? escapeHtml(state.email) : 'Your kalquira account'}</p>
     <ul>
-      <li><span>✓</span> Every game in Classes 1 to 5</li>
-      <li><span>✓</span> All cloud test papers and offline packs</li>
-      <li><span>✓</span> Access for one full year</li>
-      <li><span>✓</span> No subscription, no ads</li>
+      ${items.map((item) => `<li><span>✓</span> ${escapeHtml(item)}</li>`).join('\n      ')}
     </ul>
     <button id="pay">Pay ₹${rupees}</button>
     <p class="note" id="status">Secure payment by Razorpay. UPI, cards and netbanking.</p>

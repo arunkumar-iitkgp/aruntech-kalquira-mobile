@@ -1,4 +1,5 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
+import { useRouter } from 'expo-router';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   Image,
@@ -10,38 +11,61 @@ import {
   View,
 } from 'react-native';
 import { Confetti } from '@/components/Confetti';
+import { TraceModel } from '@/components/TraceModel';
 import { TracingCanvas } from '@/components/TracingCanvas';
-import { PageWrap, ProgressBar, Screen, TopBar } from '@/components/ui';
+import { PageWrap, ProgressBar, Screen, StarRow, TopBar } from '@/components/ui';
 import { nurseryGif } from '@/data/nurseryGif';
-import { TRACE_GROUPS } from '@/data/tracing';
+import { isFreeTraceItem, TRACE_GROUPS } from '@/data/tracing';
+import { priceLabel } from '@/config/firebase';
+import { useEntitlement } from '@/lib/entitlement';
 import { useTraceSounds } from '@/lib/sfx';
 import { TRACING_PROGRESS_KEY } from '@/lib/storageKeys';
+import { useVoice } from '@/lib/voice';
 import { colors, shadow } from '@/theme';
 
-const DEFAULT_HINT = 'Start at the green dot, then follow the arrow.';
+/** A practice sheet is the model plus three repetitions, like a workbook line. */
+const REPS = 3;
+
+const DEFAULT_HINT = 'Watch the pen, then trace the same shape in box 1.';
 
 /**
- * Tracing and handwriting practice for children below Class 1.
+ * Trace & write practice for children below Class 1.
  *
- * A child picks capital letters, small letters or numbers 1–20, then traces
- * each dotted stroke on the canvas. Every finished stroke is remembered on this
- * device so the letter rail shows how far they have got.
+ * A child picks capital letters, small letters or numbers 1–20. Every character
+ * opens as a practice sheet: the model at the top draws itself stroke by stroke,
+ * and below it are three trace boxes. Finishing all three earns confetti, a
+ * cheer and a spoken "Great job!". Finished characters get a tick on the rail
+ * and are remembered on this device.
+ *
+ * A, B, C, a, b, c and 1, 2, 3 are free to trace. The Trace & Write pack (its
+ * own ₹499 block) or full access opens the remaining characters.
  */
 export default function TracingScreen() {
+  const router = useRouter();
+  const { traceUnlocked } = useEntitlement();
   const { width, height } = useWindowDimensions();
-  const { stroke: playStroke, cheer: playCheer } = useTraceSounds();
+  const { stroke: playStroke, pop: playPop, cheer: playCheer } = useTraceSounds();
+  const { say } = useVoice();
 
   const [groupIndex, setGroupIndex] = useState(0);
   const [charIndex, setCharIndex] = useState(0);
-  const [completed, setCompleted] = useState(0);
+  const [reps, setReps] = useState<boolean[]>(() => Array(REPS).fill(false));
   const [resetKey, setResetKey] = useState(0);
+  const [modelToken, setModelToken] = useState(0);
+  const [modelDone, setModelDone] = useState(false);
   const [celebrating, setCelebrating] = useState(false);
   const [hint, setHint] = useState<string | null>(null);
   const [traced, setTraced] = useState<Record<string, boolean>>({});
 
   const group = TRACE_GROUPS[groupIndex];
   const item = group.items[charIndex];
-  const totalStrokes = item.strokes.length;
+  // Trace & Write is bought on its own; full access includes it.
+  const traceAccess = traceUnlocked;
+  const locked = !traceAccess && !isFreeTraceItem(item.id);
+  const doneCount = reps.filter(Boolean).length;
+  // The box the child should fill next — the first one still empty.
+  const firstOpen = reps.findIndex((done) => !done);
+  const activeRep = firstOpen === -1 ? REPS - 1 : firstOpen;
 
   useEffect(() => {
     let alive = true;
@@ -75,8 +99,8 @@ export default function TracingScreen() {
     });
   }, []);
 
-  const resetCanvas = useCallback((note: string | null = DEFAULT_HINT) => {
-    setCompleted(0);
+  const resetSheet = useCallback((note: string | null = DEFAULT_HINT) => {
+    setReps(Array(REPS).fill(false));
     setResetKey((value) => value + 1);
     setCelebrating(false);
     setHint(note);
@@ -86,16 +110,18 @@ export default function TracingScreen() {
     if (index === groupIndex) return;
     setGroupIndex(index);
     setCharIndex(0);
-    resetCanvas();
+    setModelDone(false);
+    resetSheet();
   };
 
   const selectCharacter = (index: number) => {
     if (index === charIndex) {
-      resetCanvas();
+      resetSheet();
       return;
     }
     setCharIndex(index);
-    resetCanvas();
+    setModelDone(false);
+    resetSheet();
   };
 
   const goTo = (direction: 1 | -1) => {
@@ -103,63 +129,98 @@ export default function TracingScreen() {
       const next = (current + direction + group.items.length) % group.items.length;
       return next;
     });
-    resetCanvas();
+    setModelDone(false);
+    resetSheet();
   };
 
-  const handleStrokeComplete = (index: number) => {
-    playStroke();
-    const finished = index + 1;
-    setCompleted(finished);
+  const replayModel = () => {
+    setModelDone(false);
+    setModelToken((value) => value + 1);
+  };
 
-    if (finished >= totalStrokes) {
+  const handleModelDrawn = useCallback(() => {
+    setModelDone(true);
+    say(item.voice);
+  }, [item.voice, say]);
+
+  const handleStroke = (rep: number, index: number, total: number) => {
+    playStroke();
+    setHint(
+      index + 1 < total
+        ? `Stroke ${index + 1} done! Now trace dot ${index + 2}.`
+        : `Last stroke in box ${rep + 1} — trace it all the way.`,
+    );
+  };
+
+  const handleRepComplete = (rep: number) => {
+    const nextReps = reps.map((done, index) => (index === rep ? true : done));
+    setReps(nextReps);
+
+    const finished = nextReps.filter(Boolean).length;
+    playPop();
+
+    if (finished >= REPS) {
       setCelebrating(true);
       setHint(null);
-      playCheer();
       rememberTraced(item.id);
+      playCheer();
+      say(`Great job! ${item.voice}.`);
       return;
     }
 
-    setHint(`Stroke ${index + 1} done! Now trace dot ${index + 2}.`);
-  };
+    if (finished === REPS - 1) {
+      setHint(`Box ${rep + 1} done! One more to go.`);
+      say('One more!');
+      return;
+    }
 
-  const instruction = celebrating
-    ? `You wrote ${item.label} all by yourself.`
-    : (hint ??
-      (completed === 0
-        ? DEFAULT_HINT
-        : `Stroke ${completed + 1} of ${totalStrokes}. Keep going!`));
+    setHint(`Box ${rep + 1} done! ${REPS - finished} more to go.`);
+  };
 
   const tracedInGroup = useMemo(
     () => group.items.filter((entry) => traced[entry.id]).length,
     [group, traced],
   );
 
-  // Leave room for the header, milestone banner, character card, rail and
-  // buttons above and below, so the canvas never pushes the controls off a
-  // short phone screen.
-  const compact = height < 700;
-  const bannerHeight = 72;
-  const canvasSize = Math.max(
-    150,
-    Math.min(width - 52, 440, height - (compact ? 400 : 470) - (bannerHeight + 12)),
-  );
+  const instruction = celebrating
+    ? `You practised ${item.label} three times.`
+    : (hint ??
+      (modelDone
+        ? `Trace ${item.label} in box ${activeRep + 1}, then the next two.`
+        : 'Watch the pen draw it, then trace below.'));
+
+  // Room for the model, the three boxes, the rail and the buttons on a short
+  // phone: everything but the model is a fixed height, so the sheet is sized
+  // from the width and the banner is dropped when the screen is short.
+  const pageWidth = Math.min(width, 720) - 36;
+  const innerWidth = pageWidth - 24;
+  const slotSize = Math.max(70, Math.min(158, Math.floor((innerWidth - 18) / 3)));
+  const modelSize = Math.max(96, Math.min(168, Math.round(innerWidth * 0.4)));
+  const showBanner = height >= 760;
 
   return (
     <Screen>
       <TopBar title="Trace & write" subtitle="Nursery · letters and numbers" accent="#7048E8" />
 
-      <View style={styles.body}>
+      <ScrollView
+        style={styles.body}
+        contentContainerStyle={styles.bodyContent}
+        scrollEnabled={height < 700}
+        showsVerticalScrollIndicator={false}
+      >
         <PageWrap>
-          <View style={styles.milestones}>
-            <Image source={nurseryGif} style={styles.milestonesGif} resizeMode="cover" />
-            <View style={styles.milestonesText}>
-              <Text style={styles.milestonesKicker}>NURSERY · FIRST STEPS</Text>
-              <Text style={styles.milestonesTitle}>Cradle, walk, write</Text>
-              <Text style={styles.milestonesSub} numberOfLines={2}>
-                Baby wakes up, walks, then writes letters and numbers.
-              </Text>
+          {showBanner ? (
+            <View style={styles.milestones}>
+              <Image source={nurseryGif} style={styles.milestonesGif} resizeMode="cover" />
+              <View style={styles.milestonesText}>
+                <Text style={styles.milestonesKicker}>NURSERY · FIRST STEPS</Text>
+                <Text style={styles.milestonesTitle}>Cradle, walk, write</Text>
+                <Text style={styles.milestonesSub} numberOfLines={2}>
+                  Watch the model, then write it three times — just like a workbook.
+                </Text>
+              </View>
             </View>
-          </View>
+          ) : null}
 
           <View style={styles.tabs}>
             {TRACE_GROUPS.map((entry, index) => {
@@ -184,6 +245,16 @@ export default function TracingScreen() {
               );
             })}
             <View style={styles.tabSpacer} />
+            {traceAccess ? null : (
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel={`Unlock Trace & Write for ${priceLabel}`}
+                onPress={() => router.push('/paywall')}
+                style={({ pressed }) => [styles.unlockPill, pressed && styles.pressed]}
+              >
+                <Text style={styles.unlockPillText}>🔒 Unlock · {priceLabel}</Text>
+              </Pressable>
+            )}
             <View style={[styles.tracedPill, { backgroundColor: group.soft }]}>
               <Text style={[styles.tracedText, { color: group.accent }]}>
                 ⭐ {tracedInGroup}/{group.items.length}
@@ -191,28 +262,193 @@ export default function TracingScreen() {
             </View>
           </View>
 
-          <View style={[styles.characterCard, { borderColor: group.accent }]}>
-            <View style={[styles.characterBubble, { backgroundColor: group.soft }]}>
-              <Text style={[styles.character, { color: group.accent }]} numberOfLines={1}>
-                {item.label}
-              </Text>
-            </View>
-            <View style={styles.characterText}>
-              <Text style={styles.characterTitle}>
-                {item.caption}
-              </Text>
-              <Text style={styles.characterSub} numberOfLines={2}>
-                {instruction}
-              </Text>
-              <View style={styles.strokeRow}>
-                <Text style={styles.strokeLabel}>
-                  Stroke {Math.min(completed + 1, totalStrokes)} of {totalStrokes}
-                </Text>
-                <View style={styles.strokeBar}>
-                  <ProgressBar value={completed / totalStrokes} color={group.accent} height={8} />
+          <View style={styles.sheetWrap}>
+            <View style={[styles.sheet, { borderColor: group.soft }]}>
+              <View style={styles.sheetHeader}>
+                <Pressable
+                  accessibilityRole="button"
+                  accessibilityLabel="Watch the model being drawn again"
+                  onPress={replayModel}
+                  style={({ pressed }) => [pressed && styles.pressed]}
+                >
+                  <TraceModel
+                    key={`${item.id}-${modelToken}`}
+                    item={item}
+                    accent={group.accent}
+                    size={modelSize}
+                    onDrawn={handleModelDrawn}
+                  />
+                </Pressable>
+
+                <View style={styles.sheetInfo}>
+                  <Text style={[styles.sheetKicker, { color: group.accent }]}>
+                    MODEL · WATCH IT DRAW
+                  </Text>
+                  <Text style={styles.sheetWord} numberOfLines={1}>
+                    {item.emoji} {item.word}
+                  </Text>
+                  <Text style={styles.sheetPhrase} numberOfLines={2}>
+                    {item.group === 'numbers'
+                      ? `Count and write ${item.label}`
+                      : `${item.label} for ${item.word}`}
+                  </Text>
+
+                  <View style={styles.sheetMeter}>
+                    <ProgressBar value={doneCount / REPS} color={group.accent} height={7} />
+                  </View>
+                  <View style={styles.sheetMeterRow}>
+                    <StarRow stars={doneCount} size={13} />
+                    <Text style={[styles.sheetMeterText, { color: group.accent }]}>
+                      {doneCount}/{REPS} traced
+                    </Text>
+                  </View>
+
+                  <Pressable
+                    accessibilityRole="button"
+                    accessibilityLabel="Replay the drawing"
+                    onPress={replayModel}
+                    style={({ pressed }) => [
+                      styles.replay,
+                      { borderColor: group.accent },
+                      pressed && styles.pressed,
+                    ]}
+                  >
+                    <Text style={[styles.replayText, { color: group.accent }]}>▶ Watch again</Text>
+                  </Pressable>
                 </View>
               </View>
+
+              {locked ? (
+                <View style={styles.lockPanel}>
+                  <Text style={styles.lockEmoji}>🔒</Text>
+                  <Text style={styles.lockTitle}>
+                    {item.caption} is in the Trace & Write pack
+                  </Text>
+                  <Text style={styles.lockText}>
+                    A, B, C, a, b, c and 1, 2, 3 are free. Pay {priceLabel} once to
+                    unlock every other capital letter, small letter and number in
+                    Trace & Write for one year.
+                  </Text>
+                  <Pressable
+                    accessibilityRole="button"
+                    accessibilityLabel={`Unlock Trace & Write for ${priceLabel}`}
+                    onPress={() => router.push('/paywall')}
+                    style={({ pressed }) => [
+                      styles.lockButton,
+                      { backgroundColor: group.accent },
+                      pressed && styles.pressed,
+                    ]}
+                  >
+                    <Text style={styles.lockButtonText}>Unlock Trace & Write · {priceLabel}</Text>
+                  </Pressable>
+                </View>
+              ) : (
+                <>
+                  <View style={styles.divider}>
+                    <View style={[styles.dividerLine, { backgroundColor: group.soft }]} />
+                    <Text style={[styles.dividerText, { color: group.accent }]}>
+                      TRACE {REPS} TIMES
+                    </Text>
+                    <View style={[styles.dividerLine, { backgroundColor: group.soft }]} />
+                  </View>
+
+                  <View style={styles.repRow}>
+                    {reps.map((done, rep) => {
+                      const active = !done && rep === activeRep;
+                      return (
+                        <View
+                          key={`rep-${rep}`}
+                          style={[styles.repColumn, { width: slotSize }]}
+                        >
+                          <View
+                            style={[
+                              styles.repBadge,
+                              active && { backgroundColor: group.soft },
+                              done && { backgroundColor: colors.good },
+                            ]}
+                          >
+                            <Text
+                              style={[
+                                styles.repBadgeText,
+                                active && { color: group.accent },
+                                done && styles.repBadgeTextDone,
+                              ]}
+                            >
+                              {done ? '✓' : rep + 1}
+                            </Text>
+                          </View>
+
+                          <View
+                            style={[
+                              styles.repBox,
+                              active && { borderColor: group.accent },
+                              done && { borderColor: colors.good },
+                            ]}
+                          >
+                            <TracingCanvas
+                              key={`${item.id}-${rep}-${resetKey}`}
+                              item={item}
+                              accent={group.accent}
+                              label={`Box ${rep + 1}`}
+                              onStroke={(index, total) =>
+                                handleStroke(rep, index, total)
+                              }
+                              onHint={setHint}
+                              onComplete={() => handleRepComplete(rep)}
+                            />
+                          </View>
+                        </View>
+                      );
+                    })}
+                  </View>
+
+                  <Text style={styles.instruction} numberOfLines={2}>
+                    {instruction}
+                  </Text>
+                </>
+              )}
             </View>
+
+            {celebrating && !locked ? (
+              <View style={styles.celebrate}>
+                <Confetti animated count={26} />
+                <View style={[styles.celebrateCard, { borderColor: group.accent }]}>
+                  <Text style={styles.celebrateEmoji}>🎉</Text>
+                  <Text style={styles.celebrateTitle}>Great job!</Text>
+                  <Text style={styles.celebrateText}>
+                    {item.emoji} {item.group === 'numbers' ? item.word : `${item.label} for ${item.word}`} — written{' '}
+                    {REPS} times.
+                  </Text>
+                  <StarRow stars={3} size={22} />
+                  <View style={styles.celebrateRow}>
+                    <Pressable
+                      accessibilityRole="button"
+                      accessibilityLabel={`Practise ${item.caption} again`}
+                      onPress={() => resetSheet("Let's trace it again!")}
+                      style={({ pressed }) => [
+                        styles.celebrateButton,
+                        styles.celebrateGhost,
+                        pressed && styles.pressed,
+                      ]}
+                    >
+                      <Text style={styles.celebrateGhostText}>Try again</Text>
+                    </Pressable>
+                    <Pressable
+                      accessibilityRole="button"
+                      accessibilityLabel="Next character"
+                      onPress={() => goTo(1)}
+                      style={({ pressed }) => [
+                        styles.celebrateButton,
+                        { backgroundColor: group.accent },
+                        pressed && styles.pressed,
+                      ]}
+                    >
+                      <Text style={styles.celebrateButtonText}>Next →</Text>
+                    </Pressable>
+                  </View>
+                </View>
+              </View>
+            ) : null}
           </View>
 
           <ScrollView
@@ -224,11 +460,14 @@ export default function TracingScreen() {
             {group.items.map((entry, index) => {
               const active = index === charIndex;
               const done = Boolean(traced[entry.id]);
+              const chipLocked = !traceAccess && !isFreeTraceItem(entry.id);
               return (
                 <Pressable
                   key={entry.id}
                   accessibilityRole="button"
-                  accessibilityLabel={`${entry.caption}${done ? ', finished' : ''}`}
+                  accessibilityLabel={`${entry.caption}${
+                    done ? ', finished' : chipLocked ? ', locked' : ''
+                  }`}
                   onPress={() => selectCharacter(index)}
                   style={({ pressed }) => [
                     styles.chip,
@@ -240,65 +479,17 @@ export default function TracingScreen() {
                     style={[
                       styles.chipText,
                       active && { color: group.accent },
+                      chipLocked && styles.chipTextLocked,
                     ]}
                   >
                     {entry.label}
                   </Text>
                   {done ? <Text style={styles.chipTick}>✓</Text> : null}
+                  {chipLocked && !done ? <Text style={styles.chipLock}>🔒</Text> : null}
                 </Pressable>
               );
             })}
           </ScrollView>
-
-          <View style={[styles.canvasWrap, { width: canvasSize, height: canvasSize }]}>
-            <TracingCanvas
-              key={`${item.id}-${completed}-${resetKey}`}
-              item={item}
-              completed={completed}
-              accent={group.accent}
-              onStrokeComplete={handleStrokeComplete}
-              onHint={setHint}
-            />
-
-            {celebrating ? (
-              <View style={styles.success}>
-                {canvasSize > 240 ? <Confetti count={40} /> : null}
-                {canvasSize > 200 ? <Text style={styles.successEmoji}>🎉</Text> : null}
-                <Text style={styles.successTitle}>Great job!</Text>
-                <Text style={styles.successText} numberOfLines={2}>
-                  {item.group === 'numbers'
-                    ? `You wrote number ${item.label}.`
-                    : `You wrote the letter "${item.label}".`}
-                </Text>
-                <View style={styles.successRow}>
-                  <Pressable
-                    accessibilityRole="button"
-                    accessibilityLabel={`Trace ${item.caption} again`}
-                    onPress={() => resetCanvas("Let's trace it again!")}
-                    style={({ pressed }) => [
-                      styles.successButton,
-                      styles.successButtonGhost,
-                      pressed && styles.pressed,
-                    ]}
-                  >
-                    <Text style={styles.successGhostText}>Try again</Text>
-                  </Pressable>
-                  <Pressable
-                    accessibilityRole="button"
-                    accessibilityLabel="Next character"
-                    onPress={() => goTo(1)}
-                    style={({ pressed }) => [
-                      styles.successButton,
-                      { backgroundColor: group.accent },
-                      pressed && styles.pressed,
-                    ]}
-                  >
-                    <Text style={styles.successButtonText}>Next →</Text>
-                  </Pressable>
-                </View>
-              </View>
-            ) : null}
-          </View>
 
           <View style={styles.controls}>
             <Pressable
@@ -312,8 +503,8 @@ export default function TracingScreen() {
 
             <Pressable
               accessibilityRole="button"
-              accessibilityLabel="Clear the canvas and start again"
-              onPress={() => resetCanvas('Canvas cleared. Start at dot 1.')}
+              accessibilityLabel="Clear the three boxes and start again"
+              onPress={() => resetSheet('Boxes cleared. Start in box 1.')}
               style={({ pressed }) => [styles.controlWide, pressed && styles.pressed]}
             >
               <Text style={styles.controlLabel}>↺ Clear</Text>
@@ -334,14 +525,14 @@ export default function TracingScreen() {
             </Pressable>
           </View>
 
-          {compact ? null : (
+          {height < 700 ? null : (
             <Text style={styles.footer}>
-              Lift your finger after each stroke. Grown-ups: tracing works best with a stylus or
-              a gentle finger.
+              Tap the model to watch it drawn again. Trace gently — lift your finger between
+              strokes.
             </Text>
           )}
         </PageWrap>
-      </View>
+      </ScrollView>
     </Screen>
   );
 }
@@ -349,6 +540,10 @@ export default function TracingScreen() {
 const styles = StyleSheet.create({
   body: {
     flex: 1,
+  },
+  bodyContent: {
+    flexGrow: 1,
+    paddingBottom: 12,
   },
   milestones: {
     flexDirection: 'row',
@@ -420,59 +615,243 @@ const styles = StyleSheet.create({
     paddingVertical: 6,
     borderRadius: 999,
   },
+  unlockPill: {
+    paddingHorizontal: 10,
+    paddingVertical: 6,
+    borderRadius: 999,
+    backgroundColor: '#FFF3D6',
+    borderWidth: 1.2,
+    borderColor: '#F5C76B',
+  },
+  unlockPillText: {
+    fontSize: 11,
+    fontWeight: '900',
+    color: '#9C6A00',
+  },
   tracedText: {
     fontSize: 12,
     fontWeight: '900',
   },
-  characterCard: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 14,
-    backgroundColor: colors.card,
-    borderRadius: 22,
-    borderWidth: 1,
+  sheetWrap: {
+    position: 'relative',
+  },
+  sheet: {
+    backgroundColor: '#FFFDF8',
+    borderRadius: 24,
+    borderWidth: 2,
     padding: 12,
     ...shadow,
   },
-  characterBubble: {
-    width: 74,
-    height: 74,
-    borderRadius: 20,
+  sheetHeader: {
+    flexDirection: 'row',
     alignItems: 'center',
-    justifyContent: 'center',
+    gap: 12,
   },
-  character: {
-    fontSize: 60,
-    fontWeight: '900',
-    lineHeight: 72,
-  },
-  characterText: {
+  sheetInfo: {
     flex: 1,
   },
-  characterTitle: {
+  sheetKicker: {
+    fontSize: 8,
+    fontWeight: '900',
+    letterSpacing: 0.9,
+  },
+  sheetWord: {
+    fontSize: 19,
+    fontWeight: '900',
+    color: colors.ink,
+    marginTop: 2,
+  },
+  sheetPhrase: {
+    fontSize: 12,
+    lineHeight: 16,
+    color: colors.muted,
+    marginTop: 1,
+  },
+  sheetMeter: {
+    marginTop: 8,
+  },
+  sheetMeterRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    marginTop: 4,
+  },
+  sheetMeterText: {
+    fontSize: 11,
+    fontWeight: '900',
+  },
+  replay: {
+    alignSelf: 'flex-start',
+    marginTop: 7,
+    paddingHorizontal: 10,
+    paddingVertical: 5,
+    borderRadius: 999,
+    borderWidth: 1.4,
+    backgroundColor: '#FFFFFF',
+  },
+  replayText: {
+    fontSize: 11,
+    fontWeight: '900',
+  },
+  divider: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    marginTop: 10,
+    marginBottom: 8,
+  },
+  dividerLine: {
+    flex: 1,
+    height: 2,
+    borderRadius: 1,
+  },
+  dividerText: {
+    fontSize: 9,
+    fontWeight: '900',
+    letterSpacing: 1.1,
+  },
+  lockPanel: {
+    alignItems: 'center',
+    backgroundColor: '#FFF8E8',
+    borderWidth: 1.5,
+    borderColor: '#F5C76B',
+    borderStyle: 'dashed',
+    borderRadius: 20,
+    paddingVertical: 16,
+    paddingHorizontal: 14,
+    marginTop: 12,
+  },
+  lockEmoji: {
+    fontSize: 26,
+  },
+  lockTitle: {
     fontSize: 15,
     fontWeight: '900',
     color: colors.ink,
+    marginTop: 4,
+    textAlign: 'center',
   },
-  characterSub: {
+  lockText: {
     fontSize: 12,
     lineHeight: 17,
     color: colors.muted,
-    marginTop: 2,
+    marginTop: 3,
+    textAlign: 'center',
   },
-  strokeRow: {
-    marginTop: 8,
+  lockButton: {
+    marginTop: 10,
+    paddingHorizontal: 20,
+    paddingVertical: 10,
+    borderRadius: 999,
   },
-  strokeLabel: {
-    fontSize: 10,
-    fontWeight: '800',
-    letterSpacing: 0.4,
-    textTransform: 'uppercase',
-    color: colors.muted,
+  lockButtonText: {
+    fontSize: 13,
+    fontWeight: '900',
+    color: '#FFFFFF',
+  },
+  repRow: {
+    flexDirection: 'row',
+    justifyContent: 'center',
+    gap: 9,
+  },
+  repColumn: {
+    alignItems: 'center',
+  },
+  repBadge: {
+    width: 22,
+    height: 22,
+    borderRadius: 11,
+    backgroundColor: '#F4EEE2',
+    alignItems: 'center',
+    justifyContent: 'center',
     marginBottom: 4,
   },
-  strokeBar: {
+  repBadgeText: {
+    fontSize: 11,
+    fontWeight: '900',
+    color: colors.muted,
+  },
+  repBadgeTextDone: {
+    color: '#FFFFFF',
+  },
+  repBox: {
     width: '100%',
+    borderRadius: 18,
+    borderWidth: 2,
+    borderColor: 'transparent',
+  },
+  instruction: {
+    textAlign: 'center',
+    fontSize: 12,
+    lineHeight: 16,
+    fontWeight: '700',
+    color: colors.muted,
+    marginTop: 8,
+    minHeight: 16,
+  },
+  celebrate: {
+    position: 'absolute',
+    top: -6,
+    left: -6,
+    right: -6,
+    bottom: -6,
+    borderRadius: 28,
+    backgroundColor: 'rgba(255, 251, 243, 0.94)',
+    alignItems: 'center',
+    justifyContent: 'center',
+    overflow: 'hidden',
+  },
+  celebrateCard: {
+    alignItems: 'center',
+    backgroundColor: '#FFFFFF',
+    borderRadius: 24,
+    borderWidth: 2,
+    paddingHorizontal: 18,
+    paddingVertical: 16,
+    width: '92%',
+    ...shadow,
+  },
+  celebrateEmoji: {
+    fontSize: 30,
+  },
+  celebrateTitle: {
+    fontSize: 24,
+    fontWeight: '900',
+    color: colors.ink,
+    marginTop: 2,
+  },
+  celebrateText: {
+    fontSize: 13,
+    lineHeight: 18,
+    color: colors.muted,
+    marginTop: 3,
+    marginBottom: 6,
+    textAlign: 'center',
+  },
+  celebrateRow: {
+    flexDirection: 'row',
+    gap: 8,
+    marginTop: 12,
+  },
+  celebrateButton: {
+    paddingHorizontal: 18,
+    paddingVertical: 10,
+    borderRadius: 999,
+  },
+  celebrateGhost: {
+    backgroundColor: '#FFFFFF',
+    borderWidth: 1.5,
+    borderColor: colors.line,
+  },
+  celebrateButtonText: {
+    fontSize: 13,
+    fontWeight: '900',
+    color: '#FFFFFF',
+  },
+  celebrateGhostText: {
+    fontSize: 13,
+    fontWeight: '900',
+    color: colors.ink,
   },
   railScroll: {
     marginTop: 10,
@@ -507,68 +886,17 @@ const styles = StyleSheet.create({
     color: colors.good,
     fontWeight: '900',
   },
-  canvasWrap: {
-    alignSelf: 'center',
-    position: 'relative',
+  chipLock: {
+    fontSize: 8,
   },
-  success: {
-    position: 'absolute',
-    top: 0,
-    left: 0,
-    right: 0,
-    bottom: 0,
-    borderRadius: 26,
-    backgroundColor: 'rgba(255, 251, 243, 0.96)',
-    alignItems: 'center',
-    justifyContent: 'center',
-    padding: 12,
-  },
-  successEmoji: {
-    fontSize: 26,
-    marginBottom: 2,
-  },
-  successTitle: {
-    fontSize: 24,
-    fontWeight: '900',
-    color: colors.ink,
-  },
-  successText: {
-    fontSize: 12,
-    lineHeight: 17,
+  chipTextLocked: {
     color: colors.muted,
-    marginTop: 2,
-    marginBottom: 12,
-    textAlign: 'center',
-  },
-  successRow: {
-    flexDirection: 'row',
-    gap: 8,
-  },
-  successButton: {
-    paddingHorizontal: 18,
-    paddingVertical: 11,
-    borderRadius: 999,
-  },
-  successButtonGhost: {
-    backgroundColor: colors.card,
-    borderWidth: 1.5,
-    borderColor: colors.line,
-  },
-  successButtonText: {
-    fontSize: 13,
-    fontWeight: '900',
-    color: '#FFFFFF',
-  },
-  successGhostText: {
-    fontSize: 13,
-    fontWeight: '900',
-    color: colors.ink,
   },
   controls: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 10,
-    marginTop: 12,
+    marginTop: 2,
   },
   control: {
     width: 48,
@@ -614,7 +942,7 @@ const styles = StyleSheet.create({
     fontSize: 11,
     lineHeight: 16,
     color: colors.muted,
-    marginTop: 10,
+    marginTop: 8,
     paddingHorizontal: 8,
   },
 });

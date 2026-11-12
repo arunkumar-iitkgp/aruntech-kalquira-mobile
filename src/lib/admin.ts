@@ -1,6 +1,5 @@
 import { paymentServerUrl } from '@/config/firebase';
 import { firebaseAuth } from '@/lib/firebase';
-import type { MaintenanceConfig } from '@/lib/maintenance';
 import type { Grade } from '@/theme';
 
 /**
@@ -98,33 +97,4 @@ export async function denyRequest(email: string): Promise<void> {
     method: 'POST',
     body: JSON.stringify({ email }),
   });
-}
-
-/**
- * Global kill switch. The server checks the signed-in owner email again before
- * storing the flag, so a normal account can never take the app down.
- */
-export async function setMaintenanceMode(
-  enabled: boolean,
-  message?: string,
-): Promise<MaintenanceConfig> {
-  try {
-    const data = await adminRequest<{ maintenance: MaintenanceConfig }>(
-      '/api/admin/maintenance',
-      {
-        method: 'POST',
-        body: JSON.stringify({ enabled, message }),
-      },
-    );
-    return data.maintenance;
-  } catch (error) {
-    // An old deployment has no maintenance route, so Express answers 404.
-    // "Server error (404)" is not something an owner can act on.
-    if (error instanceof Error && error.message.includes('(404)')) {
-      throw new Error(
-        'The connected server is out of date and has no maintenance endpoint (404). Deploy the latest server/ code, then try again.',
-      );
-    }
-    throw error;
-  }
 }

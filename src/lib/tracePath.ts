@@ -259,3 +259,46 @@ export function directionalArrow(points: TracePoint[], progress = 0.16) {
   const angle = Math.atan2(to.y - from.y, to.x - from.x);
   return { point: from, angle };
 }
+
+/** The first `fraction` of a sampled path, used by the model's pen animation. */
+export function slicePath(points: TracePoint[], fraction: number): TracePoint[] {
+  if (points.length <= 2) return points.slice();
+  const clamped = Math.min(1, Math.max(0, fraction));
+  const count = Math.min(points.length, Math.max(2, Math.ceil(points.length * clamped)));
+  return points.slice(0, count);
+}
+
+/**
+ * Places the numbered start dot just before the stroke, out of its own way, so
+ * the number never sits on top of the dotted line.
+ */
+export function markerPosition(stroke: {
+  points: TracePoint[];
+  start: TracePoint;
+}): TracePoint {
+  const ahead = stroke.points[Math.min(stroke.points.length - 1, 4)] ?? stroke.start;
+  let dx = ahead.x - stroke.start.x;
+  let dy = ahead.y - stroke.start.y;
+  const length = Math.hypot(dx, dy) || 1;
+  dx /= length;
+  dy /= length;
+
+  return {
+    x: Math.min(93, Math.max(7, stroke.start.x - dx * 8)),
+    y: Math.min(93, Math.max(7, stroke.start.y - dy * 8)),
+  };
+}
+
+/** Triangle pointing along the stroke, as SVG polygon points. */
+export function arrowPoints(center: TracePoint, angle: number, size = 4.8): string {
+  const cos = Math.cos(angle);
+  const sin = Math.sin(angle);
+  const tip = { x: center.x + cos * size, y: center.y + sin * size };
+  const base = { x: center.x - cos * size * 0.85, y: center.y - sin * size * 0.85 };
+  const left = { x: base.x - sin * size * 0.7, y: base.y + cos * size * 0.7 };
+  const right = { x: base.x + sin * size * 0.7, y: base.y - cos * size * 0.7 };
+
+  return [tip, left, right]
+    .map((point) => `${point.x.toFixed(1)},${point.y.toFixed(1)}`)
+    .join(' ');
+}

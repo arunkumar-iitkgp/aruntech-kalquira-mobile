@@ -19,6 +19,8 @@ export async function openNativeCheckout(
   order: CheckoutOrder,
   email: string | null,
 ): Promise<CheckoutPayment | null> {
+  const title = order.plan === 'trace' ? 'Trace & Write' : `Class ${order.grade}`;
+
   try {
     const data = await RazorpayCheckout.open({
       key: order.keyId,
@@ -26,9 +28,12 @@ export async function openNativeCheckout(
       amount: order.amount,
       currency: order.currency,
       name: 'kalquira',
-      description: 'Full access — every class, one year',
+      description: `${title} access — one year`,
       prefill: email ? { email } : {},
-      notes: { plan: 'full' },
+      notes:
+        order.plan === 'trace'
+          ? { plan: 'trace', item: 'trace' }
+          : { plan: 'class', grade: String(order.grade) },
       theme: { color: '#7048E8' },
       modal: { confirm_close: true },
     });

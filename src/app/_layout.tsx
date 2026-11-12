@@ -4,11 +4,8 @@ import * as Notifications from 'expo-notifications';
 import { useEffect } from 'react';
 import { ActivityIndicator, Platform, StyleSheet, Text, View } from 'react-native';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
-import { MaintenanceScreen } from '@/components/MaintenanceScreen';
-import { isOwnerEmail } from '@/config/owner';
 import { AuthProvider, useAuth } from '@/lib/auth';
 import { EntitlementProvider } from '@/lib/entitlement';
-import { MaintenanceProvider, useMaintenance } from '@/lib/maintenance';
 import { ProgressProvider } from '@/lib/progress';
 import { registerOwnerPush } from '@/lib/push';
 import { colors } from '@/theme';
@@ -66,26 +63,10 @@ function Splash() {
 }
 
 function RootNavigator() {
-  const { user, initializing, signOut } = useAuth();
-  const { enabled: maintenanceMode, message, checking, refresh } = useMaintenance();
+  const { user, initializing } = useAuth();
   useOwnerNotificationTaps();
 
   if (initializing) return <Splash />;
-
-  // The kill switch replaces the navigator itself, so no screen or game can be
-  // opened by a normal account. The owner's address always passes through, and
-  // the login screen stays reachable while signed out so the owner can sign in
-  // (a non-owner who signs in is blocked before any screen appears).
-  if (maintenanceMode && user && !isOwnerEmail(user.email)) {
-    return (
-      <MaintenanceScreen
-        message={message}
-        checking={checking}
-        onRetry={() => void refresh()}
-        onSignOut={() => void signOut()}
-      />
-    );
-  }
 
   return (
     <>
@@ -123,14 +104,12 @@ export default function RootLayout() {
   return (
     <SafeAreaProvider>
       <AuthProvider>
-        <MaintenanceProvider>
-          <EntitlementProvider>
-            <ProgressProvider>
-              <OwnerPushRegistrar />
-              <RootNavigator />
-            </ProgressProvider>
-          </EntitlementProvider>
-        </MaintenanceProvider>
+        <EntitlementProvider>
+          <ProgressProvider>
+            <OwnerPushRegistrar />
+            <RootNavigator />
+          </ProgressProvider>
+        </EntitlementProvider>
       </AuthProvider>
     </SafeAreaProvider>
   );

@@ -4,6 +4,7 @@ import { paymentServerUrl, purchaseReturnUrl } from '@/config/firebase';
 import type { CheckoutOrder, CheckoutPayment } from '@/lib/checkoutTypes';
 import { firebaseAuth } from '@/lib/firebase';
 import { openNativeCheckout } from '@/lib/nativeCheckout';
+import type { Grade } from '@/theme';
 
 export type CheckoutOutcome = 'returned' | 'cancelled';
 
@@ -21,20 +22,33 @@ export class CheckoutError extends Error {
 
 export const paymentsConfigured = paymentServerUrl.length > 0;
 
+/** One ₹499 block: a single class, or the Trace & Write pack. */
+export type PurchaseTarget = { kind: 'class'; grade: Grade } | { kind: 'trace' };
+
+export const targetName = (target: PurchaseTarget): string =>
+  target.kind === 'trace' ? 'Trace & Write' : `Class ${target.grade}`;
+
+const targetBody = (target: PurchaseTarget) =>
+  target.kind === 'trace' ? { item: 'trace' as const } : { grade: target.grade };
+
 /**
  * The price and the payment itself live on the server; the app only asks for a
- * short-lived order for the ₹499 full-access plan bound to this Firebase
+ * short-lived ₹499 order for the block that was tapped, bound to this Firebase
  * account. The server answers with the order and the *publishable* Razorpay
  * key, so no key material is ever shipped in the APK.
  */
-async function requestOrder(idToken: string, email: string): Promise<CheckoutOrder> {
+async function requestOrder(
+  idToken: string,
+  email: string,
+  target: PurchaseTarget,
+): Promise<CheckoutOrder> {
   const response = await fetch(`${paymentServerUrl}/api/orders`, {
     method: 'POST',
     headers: {
       'Content-Type': 'application/json',
       Authorization: `Bearer ${idToken}`,
     },
-    body: JSON.stringify({ email }),
+    body: JSON.stringify({ email, ...targetBody(target) }),
   });
 
   if (!response.ok) {
@@ -46,15 +60,21 @@ async function requestOrder(idToken: string, email: string): Promise<CheckoutOrd
   }
 
   const data = (await response.json()) as Partial<CheckoutOrder>;
-  if (!data.orderId || !data.keyId) {
+  const matches =
+    target.kind === 'trace'
+      ? data.item === 'trace' || data.plan === 'trace'
+      : data.grade === target.grade;
+  if (!data.orderId || !data.keyId || !matches) {
     throw new CheckoutError('Payment server did not return an order.', 'server');
   }
+
   return {
     orderId: data.orderId,
     amount: Number(data.amount) || 0,
     currency: data.currency ?? 'INR',
     keyId: data.keyId,
-    plan: 'full',
+    plan: target.kind === 'trace' ? 'trace' : 'class',
+    ...(target.kind === 'trace' ? { item: 'trace' as const } : { grade: target.grade }),
     checkoutUrl: data.checkoutUrl ?? '',
   };
 }
@@ -62,8 +82,8 @@ async function requestOrder(idToken: string, email: string): Promise<CheckoutOrd
 /**
  * Sends the fields Razorpay Checkout returned to the server, which stores them,
  * re-builds the signature with the secret and checks the captured status before
- * unlocking all classes. A payment that is still settling is left to the
- * webhook, and the paywall keeps polling the claim.
+ * unlocking the block that was paid for. A payment that is still settling is
+ * left to the webhook, and the paywall keeps polling the claim.
  */
 async function verifyNativePayment(idToken: string, payment: CheckoutPayment): Promise<void> {
   const response = await fetch(`${paymentServerUrl}/api/payments/verify`, {
@@ -91,12 +111,12 @@ async function verifyNativePayment(idToken: string, payment: CheckoutPayment): P
 }
 
 /**
- * Runs one full-access purchase. Android and iOS open Razorpay's in-app
- * Checkout and confirm the payment with the server. The web build has no native
- * Checkout, so it opens the server's hosted page and returns through the
- * `kalquira://` link.
+ * Runs one purchase — one class, or the Trace & Write pack. Android and iOS
+ * open Razorpay's in-app Checkout and confirm the payment with the server. The
+ * web build has no native Checkout, so it opens the server's hosted page and
+ * returns through the `kalquira://` link.
  */
-export async function startCheckout(): Promise<CheckoutOutcome> {
+export async function startCheckout(target: PurchaseTarget): Promise<CheckoutOutcome> {
   if (!paymentsConfigured) {
     throw new CheckoutError('Payments are not set up yet.', 'unconfigured');
   }
@@ -106,7 +126,7 @@ export async function startCheckout(): Promise<CheckoutOutcome> {
 
   const idToken = await user.getIdToken();
   const email = user.email ?? '';
-  const order = await requestOrder(idToken, email);
+  const order = await requestOrder(idToken, email, target);
 
   if (Platform.OS === 'web') {
     const result = await WebBrowser.openAuthSessionAsync(order.checkoutUrl, purchaseReturnUrl);

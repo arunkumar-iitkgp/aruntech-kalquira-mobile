@@ -36,6 +36,12 @@ export type TraceItem = {
   label: string;
   /** Spoken-style name, read out by screen readers. */
   caption: string;
+  /** Picture word the character is taught with, e.g. "Apple" for A. */
+  word: string;
+  /** Picture that goes with the word, shown beside the model. */
+  emoji: string;
+  /** Sentence the app reads out loud when the character is chosen. */
+  voice: string;
   /** Writing lines to print behind this character. */
   guideLines: number[];
   strokes: TraceStroke[];
@@ -163,6 +169,68 @@ const DIGITS: Record<string, string[]> = {
   ],
 };
 
+/**
+ * Picture word for every letter, the way a nursery workbook introduces it.
+ * Small letters share the picture of their capital.
+ */
+const WORDS: Record<string, { word: string; emoji: string }> = {
+  a: { word: 'Apple', emoji: '🍎' },
+  b: { word: 'Ball', emoji: '⚽' },
+  c: { word: 'Cat', emoji: '🐱' },
+  d: { word: 'Dog', emoji: '🐶' },
+  e: { word: 'Elephant', emoji: '🐘' },
+  f: { word: 'Fish', emoji: '🐟' },
+  g: { word: 'Grapes', emoji: '🍇' },
+  h: { word: 'House', emoji: '🏠' },
+  i: { word: 'Ice cream', emoji: '🍦' },
+  j: { word: 'Jug', emoji: '🥛' },
+  k: { word: 'Kite', emoji: '🪁' },
+  l: { word: 'Lion', emoji: '🦁' },
+  m: { word: 'Moon', emoji: '🌙' },
+  n: { word: 'Nest', emoji: '🪺' },
+  o: { word: 'Orange', emoji: '🍊' },
+  p: { word: 'Pencil', emoji: '✏️' },
+  q: { word: 'Queen', emoji: '👑' },
+  r: { word: 'Rabbit', emoji: '🐰' },
+  s: { word: 'Sun', emoji: '☀️' },
+  t: { word: 'Tree', emoji: '🌳' },
+  u: { word: 'Umbrella', emoji: '☂️' },
+  v: { word: 'Van', emoji: '🚐' },
+  w: { word: 'Watch', emoji: '⌚' },
+  x: { word: 'Xylophone', emoji: '🎹' },
+  y: { word: 'Yak', emoji: '🐃' },
+  z: { word: 'Zebra', emoji: '🦓' },
+};
+
+const NUMBER_WORDS = [
+  'zero',
+  'one',
+  'two',
+  'three',
+  'four',
+  'five',
+  'six',
+  'seven',
+  'eight',
+  'nine',
+  'ten',
+  'eleven',
+  'twelve',
+  'thirteen',
+  'fourteen',
+  'fifteen',
+  'sixteen',
+  'seventeen',
+  'eighteen',
+  'nineteen',
+  'twenty',
+];
+
+/** Picture word for a letter; falls back to a star for anything unexpected. */
+function wordFor(letter: string) {
+  return WORDS[letter.toLowerCase()] ?? { word: letter, emoji: '⭐' };
+}
+
 const UPPERCASE_GUIDES = [14, 50, 86];
 const LOWERCASE_GUIDES = [14, 50, 86];
 const DESCENDER_GUIDES = [14, 50, 86, 98];
@@ -206,6 +274,9 @@ function letterItem(letter: string, group: 'uppercase' | 'lowercase'): TraceItem
     caption:
       group === 'uppercase' ? `Capital letter ${letter}` : `Small letter ${letter}`,
     guideLines: guides,
+    word: wordFor(letter).word,
+    emoji: wordFor(letter).emoji,
+    voice: `${letter} for ${wordFor(letter).word}`,
     strokes: (group === 'uppercase' ? UPPERCASE : LOWERCASE)[letter].map(toStroke),
   };
 }
@@ -221,6 +292,9 @@ function numberItem(value: number): TraceItem {
     label: text,
     caption: `Number ${text}`,
     guideLines: NUMBER_GUIDES,
+    word: NUMBER_WORDS[value] ?? text,
+    emoji: '🔢',
+    voice: `Number ${NUMBER_WORDS[value] ?? text}`,
     strokes: digits
       .flatMap((digit, index) => digitStrokes(digit, centers[index] ?? 50))
       .map(toStroke),
@@ -245,6 +319,14 @@ export type TraceGroup = {
   soft: string;
   items: TraceItem[];
 };
+
+/**
+ * Nursery tracing keeps uppercase and lowercase A–C and numbers 1–3 free.
+ * Every other character opens with paid class access or full access.
+ */
+export const FREE_TRACE_IDS: string[] = ['A', 'B', 'C', 'a', 'b', 'c', '1', '2', '3'];
+
+export const isFreeTraceItem = (id: string): boolean => FREE_TRACE_IDS.includes(id);
 
 export const TRACE_GROUPS: TraceGroup[] = [
   {

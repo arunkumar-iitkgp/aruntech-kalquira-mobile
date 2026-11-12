@@ -1,4 +1,4 @@
-import { useRouter } from 'expo-router';
+import { useLocalSearchParams, useRouter } from 'expo-router';
 import { useState } from 'react';
 import {
   ActivityIndicator,
@@ -10,31 +10,156 @@ import {
   View,
 } from 'react-native';
 import { PageWrap, Screen, TopBar } from '@/components/ui';
-import { freeActivitiesPerClass, priceLabel } from '@/config/firebase';
+import { priceLabel } from '@/config/firebase';
 import { requestsConfigured } from '@/lib/access';
 import { describeAuthError, useAuth } from '@/lib/auth';
 import { CLASS_GRADES, useEntitlement } from '@/lib/entitlement';
-import { CheckoutError, paymentsConfigured, startCheckout } from '@/lib/purchase';
-import { classInfo, colors, shadow } from '@/theme';
+import {
+  CheckoutError,
+  paymentsConfigured,
+  startCheckout,
+  targetName,
+  type PurchaseTarget,
+} from '@/lib/purchase';
+import { classInfo, colors, shadow, type Grade } from '@/theme';
 
 const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+
+const TRACE_ACCENT = '#7048E8';
+const TRACE_SOFT = '#EFE9FF';
+const TRACE_EMOJI = '✍️';
 
 const formatUntil = (value: number | null) =>
   value ? new Date(value).toLocaleDateString() : 'active';
 
+const readGrade = (value: string | string[] | undefined): Grade | null => {
+  const parsed = Number(Array.isArray(value) ? value[0] : value);
+  return Number.isInteger(parsed) && parsed >= 1 && parsed <= 5 ? (parsed as Grade) : null;
+};
+
+const targetKey = (target: PurchaseTarget) =>
+  target.kind === 'trace' ? 'trace' : `class-${target.grade}`;
+
+/** One ₹499 block: Trace & Write, or one class. */
+function PurchaseBlock({
+  emoji,
+  title,
+  subtitle,
+  note,
+  accent,
+  soft,
+  open,
+  until,
+  focused,
+  busy,
+  disabled,
+  onPay,
+  onOpen,
+}: {
+  emoji: string;
+  title: string;
+  subtitle: string;
+  note?: string;
+  accent: string;
+  soft: string;
+  open: boolean;
+  until: number | null;
+  focused?: boolean;
+  busy: boolean;
+  disabled: boolean;
+  onPay: () => void;
+  onOpen: () => void;
+}) {
+  return (
+    <Pressable
+      accessibilityRole="button"
+      accessibilityLabel={
+        open ? `Open ${title}` : `Pay ${priceLabel} for ${title}, one year`
+      }
+      accessibilityState={{ disabled: !open && disabled }}
+      disabled={!open && disabled}
+      onPress={open ? onOpen : onPay}
+      style={({ pressed }) => [
+        styles.block,
+        focused && { borderColor: accent, borderWidth: 2.5 },
+        pressed && styles.pressed,
+      ]}
+    >
+      <View style={styles.blockHead}>
+        <View style={[styles.blockBadge, { backgroundColor: soft }]}>
+          <Text style={styles.blockEmoji}>{emoji}</Text>
+        </View>
+        <View style={styles.blockText}>
+          <Text style={styles.blockTitle}>{title}</Text>
+          <Text style={styles.blockSub}>{subtitle}</Text>
+        </View>
+        <View
+          style={[
+            styles.statePill,
+            open ? styles.statePillOpen : { backgroundColor: soft },
+          ]}
+        >
+          <Text
+            style={[
+              styles.statePillText,
+              open ? styles.statePillTextOpen : { color: accent },
+            ]}
+          >
+            {open ? '✓ Open' : priceLabel}
+          </Text>
+        </View>
+      </View>
+
+      {note ? <Text style={styles.blockNote}>{note}</Text> : null}
+
+      {open ? (
+        <>
+          <Text style={styles.blockUntil}>
+            {until ? `Paid until ${formatUntil(until)}` : 'Open on this account'}
+          </Text>
+          <View style={[styles.blockButton, { backgroundColor: soft }]}>
+            <Text style={[styles.blockButtonText, { color: accent }]}>Open</Text>
+          </View>
+        </>
+      ) : (
+        <View
+          style={[
+            styles.blockButton,
+            { backgroundColor: accent },
+            disabled && styles.pressed,
+          ]}
+        >
+          {busy ? (
+            <ActivityIndicator color="#FFFFFF" />
+          ) : (
+            <Text style={[styles.blockButtonText, styles.blockPayText]}>
+              {paymentsConfigured ? `Pay ${priceLabel} · one year` : 'Pay & unlock'}
+            </Text>
+          )}
+        </View>
+      )}
+    </Pressable>
+  );
+}
+
 export default function PaywallScreen() {
+  const params = useLocalSearchParams<{ grade?: string | string[] }>();
   const router = useRouter();
+  const focusedGrade = readGrade(params.grade);
   const { user, signOut, deleteAccount } = useAuth();
   const {
     owner,
     refresh,
     checking,
-    fullAccess,
-    fullAccessUntil,
+    isClassUnlocked,
+    classUntil,
+    traceUnlocked,
+    traceUntil,
     requestStatus,
   } = useEntitlement();
 
-  const [busy, setBusy] = useState<'pay' | 'check' | null>(null);
+  const [busyKey, setBusyKey] = useState<string | null>(null);
+  const [checkingPaid, setCheckingPaid] = useState(false);
   const [signingOut, setSigningOut] = useState(false);
   const [message, setMessage] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -42,44 +167,38 @@ export default function PaywallScreen() {
   const [deleting, setDeleting] = useState(false);
   const [deleteError, setDeleteError] = useState<string | null>(null);
 
-  const working = busy !== null || checking;
-
-  const perks = [
-    `Every game in Classes 1 to 5 (${CLASS_GRADES.length} classes)`,
-    'All cloud test papers, including offline downloads',
-    'Access for one full year',
-    'No subscription and no ads',
-    `${freeActivitiesPerClass} free games stay free in every class`,
-    'Stars and progress stay on the device',
-  ];
+  const working = busyKey !== null || checkingPaid || checking;
+  const stillLocked = !traceUnlocked || CLASS_GRADES.some((grade) => !isClassUnlocked(grade));
 
   /** Claims are updated by the server; give it a few seconds to land. */
-  const checkUntilUnlocked = async (attempts: number) => {
+  const checkUntilUnlocked = async (target: PurchaseTarget, attempts: number) => {
     for (let attempt = 0; attempt < attempts; attempt += 1) {
-      const unlocked = await refresh(true);
-      if (unlocked.length === CLASS_GRADES.length) return true;
+      const snapshot = await refresh(true);
+      const opened =
+        target.kind === 'trace' ? snapshot.trace : snapshot.classes.includes(target.grade);
+      if (opened) return true;
       await wait(2000);
     }
     return false;
   };
 
-  const pay = async () => {
-    if (fullAccess) return;
+  const pay = async (target: PurchaseTarget) => {
+    if (busyKey !== null) return;
     setError(null);
     setMessage(null);
-    setBusy('pay');
+    setBusyKey(targetKey(target));
     try {
-      const outcome = await startCheckout();
+      const outcome = await startCheckout(target);
       if (outcome === 'cancelled') {
         setMessage('Checkout closed. If the payment went through, tap “I have paid”.');
         return;
       }
 
-      setMessage('Payment received. Confirming your full access…');
-      if (await checkUntilUnlocked(8)) {
+      setMessage(`Payment received. Confirming ${targetName(target)} access…`);
+      if (await checkUntilUnlocked(target, 8)) {
         Alert.alert(
-          'Full access unlocked 🎉',
-          'Every class, every game and every test paper is open for one year.',
+          `${targetName(target)} unlocked 🎉`,
+          `${targetName(target)} is open for one year.`,
         );
         router.replace('/');
       } else {
@@ -94,25 +213,25 @@ export default function PaywallScreen() {
           : 'Could not start the payment. Please try again.',
       );
     } finally {
-      setBusy(null);
+      setBusyKey(null);
     }
   };
 
   const checkAgain = async () => {
     setError(null);
     setMessage(null);
-    setBusy('check');
+    setCheckingPaid(true);
     try {
-      if (await checkUntilUnlocked(3)) {
-        Alert.alert('Full access unlocked 🎉', 'Enjoy every class for one year.');
-        router.replace('/');
+      const snapshot = await refresh(true);
+      if (snapshot.trace || snapshot.classes.length > 0) {
+        Alert.alert('Access updated 🎉', 'Every block you paid for is open for one year.');
       } else {
         setMessage(
           'Still locked. Use the same email you paid with, or ask the owner — approvals can take a little while.',
         );
       }
     } finally {
-      setBusy(null);
+      setCheckingPaid(false);
     }
   };
 
@@ -141,9 +260,9 @@ export default function PaywallScreen() {
   return (
     <Screen>
       <TopBar
-        title="Full access"
-        subtitle={`${priceLabel} · all classes · one year`}
-        accent="#7048E8"
+        title="Unlock a block"
+        subtitle={`${priceLabel} each · one year`}
+        accent={focusedGrade === null ? TRACE_ACCENT : classInfo[focusedGrade].color}
       />
 
       <ScrollView contentContainerStyle={styles.scroll} showsVerticalScrollIndicator={false}>
@@ -153,7 +272,7 @@ export default function PaywallScreen() {
               <Text style={styles.emoji}>👑</Text>
               <Text style={styles.title}>Owner access</Text>
               <Text style={styles.body}>
-                {`Every class is unlocked for ${user?.email ?? 'this account'} — free, forever, no payment needed.`}
+                {`Every class and Trace & Write are unlocked for ${user?.email ?? 'this account'} — free, forever, no payment needed.`}
               </Text>
               <Pressable
                 accessibilityRole="button"
@@ -168,143 +287,115 @@ export default function PaywallScreen() {
             <>
               <View style={styles.card}>
                 <Text style={styles.emoji}>🎁</Text>
-                <Text style={styles.kicker}>ONE PLAN · EVERY CLASS · ONE YEAR</Text>
-                <Text style={styles.title}>Unlock everything</Text>
+                <Text style={styles.kicker}>PAY AS YOU GO</Text>
+                <Text style={styles.title}>{priceLabel} per block</Text>
                 <Text style={styles.body}>
-                  {`One payment of ${priceLabel} opens every game and every test paper in Classes 1 to 5 for a full year. The first ${freeActivitiesPerClass} games in every class stay free.`}
+                  Trace & Write and each class are separate one-year blocks. Pay for only the
+                  one your child needs — buying one block does not unlock the others.
                 </Text>
-
-                <View style={styles.classGrid}>
-                  {CLASS_GRADES.map((grade) => {
-                    const info = classInfo[grade];
-                    return (
-                      <View
-                        key={grade}
-                        style={[
-                          styles.classChip,
-                          { borderColor: info.color, backgroundColor: info.soft },
-                        ]}
-                      >
-                        <Text style={styles.classChipEmoji}>{info.emoji}</Text>
-                        <Text style={[styles.classChipTitle, { color: info.color }]}>
-                          {info.name}
-                        </Text>
-                        <Text style={styles.classChipSub}>
-                          {fullAccess ? 'Unlocked ✓' : 'Included'}
-                        </Text>
-                      </View>
-                    );
-                  })}
-                </View>
 
                 <View style={styles.priceRow}>
                   <Text style={styles.price}>{priceLabel}</Text>
-                  <Text style={styles.priceNote}>all classes, one year</Text>
+                  <Text style={styles.priceNote}>each block · one year</Text>
                 </View>
-
-                <View style={styles.perks}>
-                  {perks.map((perk) => (
-                    <View key={perk} style={styles.perkRow}>
-                      <Text style={styles.perkTick}>✓</Text>
-                      <Text style={styles.perkText}>{perk}</Text>
-                    </View>
-                  ))}
-                </View>
-
-                {fullAccess ? (
-                  <View style={styles.activeNote}>
-                    <Text style={styles.activeNoteTitle}>Full access is active</Text>
-                    <Text style={styles.activeNoteText}>
-                      {fullAccessUntil
-                        ? `Every class is open until ${formatUntil(fullAccessUntil)}.`
-                        : 'Every class is open on this account.'}
-                    </Text>
-                  </View>
-                ) : (
-                  <Pressable
-                    accessibilityRole="button"
-                    accessibilityLabel={`Pay ${priceLabel} for every class for one year`}
-                    disabled={working}
-                    onPress={pay}
-                    style={({ pressed }) => [
-                      styles.primary,
-                      (pressed || working) && styles.pressed,
-                    ]}
-                  >
-                    {busy === 'pay' ? (
-                      <ActivityIndicator color="#FFFFFF" />
-                    ) : (
-                      <Text style={styles.primaryText}>
-                        {paymentsConfigured
-                          ? `Pay ${priceLabel} & unlock every class`
-                          : 'Pay & unlock'}
-                      </Text>
-                    )}
-                  </Pressable>
-                )}
-
-                {!paymentsConfigured ? (
-                  <View style={styles.infoBox}>
-                    <Text style={styles.infoText}>
-                      Online payment is not connected yet. Ask the owner to activate this account
-                      ({user?.email ?? 'your email'}), then tap the button below.
-                    </Text>
-                  </View>
-                ) : null}
-
-                {!fullAccess ? (
-                  <Pressable
-                    accessibilityRole="button"
-                    accessibilityLabel="I have paid, check again"
-                    disabled={working}
-                    onPress={checkAgain}
-                    style={({ pressed }) => [
-                      styles.secondary,
-                      (pressed || working) && styles.pressed,
-                    ]}
-                  >
-                    {busy === 'check' ? (
-                      <ActivityIndicator color={colors.ink} />
-                    ) : (
-                      <Text style={styles.secondaryText}>I have paid — check again</Text>
-                    )}
-                  </Pressable>
-                ) : (
-                  <Pressable
-                    accessibilityRole="button"
-                    accessibilityLabel="Back to games"
-                    onPress={() => router.replace('/')}
-                    style={({ pressed }) => [styles.secondary, pressed && styles.pressed]}
-                  >
-                    <Text style={styles.secondaryText}>Back to games</Text>
-                  </Pressable>
-                )}
-
-                {requestsConfigured && !fullAccess ? (
-                  <Pressable
-                    accessibilityRole="button"
-                    accessibilityLabel="Ask the owner for full access"
-                    onPress={() => router.push('/access')}
-                    style={({ pressed }) => [styles.askLink, pressed && styles.pressed]}
-                  >
-                    <Text style={styles.askLinkText}>
-                      {requestStatus === 'pending'
-                        ? 'Request sent ✓ · check owner approval'
-                        : 'No payment? Ask the owner for full access'}
-                    </Text>
-                  </Pressable>
-                ) : null}
-
-                {message ? <Text style={styles.message}>{message}</Text> : null}
-                {error ? <Text style={styles.error}>{error}</Text> : null}
               </View>
 
-              <View style={styles.freeBox}>
-                <Text style={styles.freeTitle}>What stays free</Text>
-                <Text style={styles.freeText}>
-                  {`The first ${freeActivitiesPerClass} games in each class are always free. Full access opens every remaining game and all test papers in Classes 1 to 5.`}
-                </Text>
-              </View>
+              <Text style={styles.sectionTitle}>Choose a block</Text>
+              <Text style={styles.sectionHint}>
+                Tap the block you need — Razorpay opens for that ₹499 payment.
+              </Text>
+
+              {message ? <Text style={styles.message}>{message}</Text> : null}
+              {error ? <Text style={styles.error}>{error}</Text> : null}
+
+              <PurchaseBlock
+                emoji={TRACE_EMOJI}
+                title="Trace & Write"
+                subtitle="Nursery · A–Z, a–z and 1–20"
+                note="A B C, a b c and 1 2 3 are free. Every other letter and number needs this block."
+                accent={TRACE_ACCENT}
+                soft={TRACE_SOFT}
+                open={traceUnlocked}
+                until={traceUntil}
+                busy={busyKey === 'trace'}
+                disabled={working}
+                onPay={() => pay({ kind: 'trace' })}
+                onOpen={() => router.push('/tracing')}
+              />
+
+              {CLASS_GRADES.map((grade) => {
+                const info = classInfo[grade];
+                return (
+                  <PurchaseBlock
+                    key={grade}
+                    emoji={info.emoji}
+                    title={info.name}
+                    subtitle="Every game and test paper · one year"
+                    note="Two games in this class stay free. The block opens all of them."
+                    accent={info.color}
+                    soft={info.soft}
+                    open={isClassUnlocked(grade)}
+                    until={classUntil(grade)}
+                    focused={focusedGrade === grade}
+                    busy={busyKey === `class-${grade}`}
+                    disabled={working}
+                    onPay={() => pay({ kind: 'class', grade })}
+                    onOpen={() => router.push(`/class/${grade}`)}
+                  />
+                );
+              })}
+
+              {!paymentsConfigured ? (
+                <View style={styles.infoBox}>
+                  <Text style={styles.infoText}>
+                    Online payment is not connected yet. Ask the owner to activate this account
+                    ({user?.email ?? 'your email'}), then try again.
+                  </Text>
+                </View>
+              ) : null}
+
+              {stillLocked ? (
+                <Pressable
+                  accessibilityRole="button"
+                  accessibilityLabel="I have paid, check again"
+                  disabled={working}
+                  onPress={checkAgain}
+                  style={({ pressed }) => [
+                    styles.secondary,
+                    (pressed || working) && styles.pressed,
+                  ]}
+                >
+                  {checkingPaid ? (
+                    <ActivityIndicator color={colors.ink} />
+                  ) : (
+                    <Text style={styles.secondaryText}>I have paid — check again</Text>
+                  )}
+                </Pressable>
+              ) : (
+                <Pressable
+                  accessibilityRole="button"
+                  accessibilityLabel="Back to games"
+                  onPress={() => router.replace('/')}
+                  style={({ pressed }) => [styles.secondary, pressed && styles.pressed]}
+                >
+                  <Text style={styles.secondaryText}>Back to games</Text>
+                </Pressable>
+              )}
+
+              {requestsConfigured && stillLocked ? (
+                <Pressable
+                  accessibilityRole="button"
+                  accessibilityLabel="Ask the owner for access"
+                  onPress={() => router.push('/access')}
+                  style={({ pressed }) => [styles.askLink, pressed && styles.pressed]}
+                >
+                  <Text style={styles.askLinkText}>
+                    {requestStatus === 'pending'
+                      ? 'Request sent ✓ · check owner approval'
+                      : 'No payment? Ask the owner for access'}
+                  </Text>
+                </Pressable>
+              ) : null}
             </>
           )}
 
@@ -338,7 +429,7 @@ export default function PaywallScreen() {
               <View style={styles.dangerBox}>
                 <Text style={styles.dangerTitle}>Delete your account permanently?</Text>
                 <Text style={styles.dangerText}>
-                  {`The sign-in for ${user?.email ?? 'this account'} and the full-access plan on it will be removed for good. Stars saved on this device stay. This cannot be undone.`}
+                  {`The sign-in for ${user?.email ?? 'this account'} and any class access on it will be removed for good. Stars saved on this device stay. This cannot be undone.`}
                 </Text>
                 {deleteError ? <Text style={styles.dangerError}>{deleteError}</Text> : null}
                 <Pressable
@@ -386,13 +477,13 @@ export default function PaywallScreen() {
             <Text style={styles.privacyTitle}>Your data</Text>
             <Text style={styles.privacyText}>
               Signing in shares your Google name and email. Your account stores that sign-in, the
-              plan unlocked on it and any request you send to the owner. There are no ads and no
+              blocks unlocked on it and any request you send to the owner. There are no ads and no
               analytics.
             </Text>
             <Text style={styles.privacyText}>
               Downloaded test papers are stored on this device with an expiry date, so they can be
               used offline without a connection. Deleting your account removes your email and the
-              plan unlocked on it for good.
+              blocks unlocked on it for good.
             </Text>
             <Text style={styles.privacyText}>
               Stars, best scores and the free games you have played are saved only on this device,
@@ -446,34 +537,6 @@ const styles = StyleSheet.create({
     color: colors.muted,
     marginTop: 8,
   },
-  classGrid: {
-    flexDirection: 'row',
-    flexWrap: 'wrap',
-    gap: 10,
-    marginTop: 18,
-  },
-  classChip: {
-    flexGrow: 1,
-    flexBasis: '30%',
-    minWidth: 96,
-    borderRadius: 18,
-    borderWidth: 2,
-    padding: 12,
-  },
-  classChipEmoji: {
-    fontSize: 22,
-  },
-  classChipTitle: {
-    fontSize: 15,
-    fontWeight: '900',
-    marginTop: 4,
-  },
-  classChipSub: {
-    fontSize: 11,
-    fontWeight: '700',
-    color: colors.muted,
-    marginTop: 2,
-  },
   priceRow: {
     flexDirection: 'row',
     alignItems: 'flex-end',
@@ -483,7 +546,7 @@ const styles = StyleSheet.create({
   price: {
     fontSize: 40,
     fontWeight: '900',
-    color: '#7048E8',
+    color: TRACE_ACCENT,
     lineHeight: 44,
   },
   priceNote: {
@@ -492,52 +555,104 @@ const styles = StyleSheet.create({
     color: colors.muted,
     marginBottom: 6,
   },
-  perks: {
-    marginTop: 18,
-    marginBottom: 20,
-    gap: 10,
-  },
-  perkRow: {
-    flexDirection: 'row',
-    gap: 10,
-    alignItems: 'flex-start',
-  },
-  perkTick: {
+  sectionTitle: {
     fontSize: 15,
     fontWeight: '900',
-    color: colors.good,
-    lineHeight: 21,
-  },
-  perkText: {
-    flex: 1,
-    fontSize: 14,
-    lineHeight: 21,
-    fontWeight: '600',
     color: colors.ink,
+    marginTop: 22,
+    marginBottom: 4,
   },
-  activeNote: {
-    backgroundColor: colors.goodSoft,
-    borderRadius: 16,
+  sectionHint: {
+    fontSize: 12,
+    lineHeight: 18,
+    color: colors.muted,
+    marginBottom: 12,
+  },
+  block: {
+    backgroundColor: colors.card,
+    borderRadius: 22,
     borderWidth: 1.5,
-    borderColor: colors.good,
-    padding: 14,
+    borderColor: colors.line,
+    padding: 16,
+    marginBottom: 12,
+    ...shadow,
   },
-  activeNoteTitle: {
-    fontSize: 15,
+  blockHead: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 12,
+  },
+  blockBadge: {
+    width: 46,
+    height: 46,
+    borderRadius: 15,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  blockEmoji: {
+    fontSize: 24,
+  },
+  blockText: {
+    flex: 1,
+  },
+  blockTitle: {
+    fontSize: 17,
     fontWeight: '900',
+    color: colors.ink,
+  },
+  blockSub: {
+    fontSize: 12,
+    fontWeight: '600',
+    color: colors.muted,
+    marginTop: 2,
+  },
+  statePill: {
+    paddingHorizontal: 10,
+    paddingVertical: 6,
+    borderRadius: 999,
+  },
+  statePillOpen: {
+    backgroundColor: colors.goodSoft,
+  },
+  statePillText: {
+    fontSize: 13,
+    fontWeight: '900',
+  },
+  statePillTextOpen: {
     color: colors.good,
   },
-  activeNoteText: {
-    fontSize: 13,
-    lineHeight: 19,
-    color: colors.ink,
-    marginTop: 3,
+  blockNote: {
+    fontSize: 12,
+    lineHeight: 18,
+    color: colors.muted,
+    marginTop: 12,
+  },
+  blockUntil: {
+    fontSize: 12,
+    fontWeight: '700',
+    color: colors.good,
+    marginTop: 12,
+  },
+  blockButton: {
+    borderRadius: 16,
+    paddingVertical: 14,
+    alignItems: 'center',
+    marginTop: 12,
+  },
+  blockButtonText: {
+    fontSize: 15,
+    fontWeight: '800',
+  },
+  blockPayText: {
+    color: '#FFFFFF',
   },
   primary: {
-    backgroundColor: '#7048E8',
+    backgroundColor: TRACE_ACCENT,
     borderRadius: 18,
     paddingVertical: 16,
     alignItems: 'center',
+    alignSelf: 'stretch',
+    marginTop: 16,
   },
   primaryText: {
     color: '#FFFFFF',
@@ -548,7 +663,7 @@ const styles = StyleSheet.create({
     borderRadius: 18,
     paddingVertical: 15,
     alignItems: 'center',
-    marginTop: 10,
+    marginTop: 6,
     backgroundColor: colors.bg,
     borderWidth: 2,
     borderColor: colors.line,
@@ -567,7 +682,8 @@ const styles = StyleSheet.create({
     fontWeight: '700',
     color: colors.ink,
     textAlign: 'center',
-    marginTop: 14,
+    marginTop: 6,
+    marginBottom: 6,
   },
   error: {
     fontSize: 13,
@@ -575,13 +691,15 @@ const styles = StyleSheet.create({
     fontWeight: '700',
     color: colors.bad,
     textAlign: 'center',
-    marginTop: 14,
+    marginTop: 6,
+    marginBottom: 6,
   },
   infoBox: {
     backgroundColor: colors.goldSoft,
     borderRadius: 14,
     padding: 12,
-    marginTop: 12,
+    marginTop: 4,
+    marginBottom: 6,
   },
   infoText: {
     fontSize: 12,
@@ -598,26 +716,7 @@ const styles = StyleSheet.create({
   askLinkText: {
     fontSize: 13,
     fontWeight: '800',
-    color: '#7048E8',
-  },
-  freeBox: {
-    backgroundColor: colors.card,
-    borderRadius: 20,
-    borderWidth: 1,
-    borderColor: colors.line,
-    padding: 16,
-    marginTop: 16,
-  },
-  freeTitle: {
-    fontSize: 14,
-    fontWeight: '800',
-    color: colors.ink,
-  },
-  freeText: {
-    fontSize: 13,
-    lineHeight: 19,
-    color: colors.muted,
-    marginTop: 4,
+    color: TRACE_ACCENT,
   },
   account: {
     marginTop: 20,

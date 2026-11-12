@@ -54,19 +54,30 @@ export function pricePaise() {
   return Math.round(value);
 }
 
+/** The name of one ₹499 block, as shown in Razorpay Checkout. */
+export function purchaseTitle({ plan, grade }) {
+  if (plan === 'trace') return 'Trace & Write';
+  return grade ? `Class ${grade}` : 'All classes';
+}
+
 /**
- * One order for the ₹499 full-access plan: every class for a year. The order is
- * bound to the account in its notes, so a payment can never be replayed onto
- * another login.
+ * One ₹499 order for one block (a class or the Trace & Write pack) for one
+ * year. The order is bound to the account and the block in its notes, so a
+ * payment cannot be replayed onto another login or applied to another class.
  */
-export async function createOrder({ uid, email }) {
+export async function createOrder({ uid, email, grade = null, item = null }) {
+  const plan = item === 'trace' ? 'trace' : 'class';
+  const notes = { uid, email: email ?? '', plan };
+  if (plan === 'trace') notes.item = 'trace';
+  else notes.grade = String(grade);
+
   return call('/orders', {
     method: 'POST',
     body: JSON.stringify({
       amount: pricePaise(),
       currency: 'INR',
-      receipt: `kalquira_full_${uid.slice(0, 18)}_${Date.now()}`,
-      notes: { uid, email: email ?? '', plan: 'full' },
+      receipt: `kalquira_${plan}${grade ?? ''}_${uid.slice(0, 18)}_${Date.now()}`,
+      notes,
     }),
   });
 }

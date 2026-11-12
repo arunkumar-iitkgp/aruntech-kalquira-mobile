@@ -30,7 +30,7 @@ Pick a class, then pick a game. Every game has **10 questions** and awards **up 
 - **Spelling** — missing letters with picture hints, choosing the correct spelling, unscrambling, letter counts and first/last letters.
 - **Picture Match** — its own tap-to-pair board: tap an emoji picture, then tap the letter it starts with. 4 pairs in Class 1, 5 in Classes 2–3 and 6 in Classes 4–5.
 - **Word Games** — dictionary order (first/second/third/last), sorted lists and letter-position puzzles.
-- **Trace & Write** — the nursery module for children below Class 1: dotted, numbered stroke guides for A–Z, a–z and 1–20, a touch canvas that checks order and direction, and a cheer when a character is finished.
+- **Trace & Write** — the nursery module for children below Class 1: a practice sheet for every character in A–Z, a–z and 1–20. The model at the top draws itself stroke by stroke with a moving pen, then three trace boxes below it check order and direction. Each finished box sparkles and pops, and finishing all three earns confetti, a cheer and a spoken "Great job!". A, B, C, a, b, c and 1, 2, 3 are free; every other character shows the animated model but opens with a paid class pack or full access.
 
 Class screens are split into **Maths games** and **Alphabet games**, and all stars feed the same per-class progress. Worded questions use short sentences with big tap targets, and each round mixes several question types for the class.
 
@@ -54,9 +54,12 @@ or the preview APK instead of Expo Go.
   stars follow the Google account to every device.
 - **Free after login:** the first **2 games of every class** (10 games total).
   Everything else shows a 🔒 and opens the paywall.
-- **Full access — ₹499:** one plan unlocks every game and every test paper in
-  Classes 1–5 for a full year. There is no per-class purchase any more; older
-  single-class grants keep working.
+- **Per-block access — ₹499 each:** the paywall lists Trace & Write and
+  Classes 1–5 as separate one-year blocks, so a family pays only for what it
+  needs. A class block unlocks that class's games and test papers; the Trace &
+  Write block unlocks every character except the free A–C, a–c and 1–3. The
+  paywall shows no class picker. Previously issued full-access claims remain
+  supported.
 - **Ask the owner instead of paying:** the paywall only links to a separate
   **Request full access** page, keeping payment and account actions simple. That
   page records a `pending` access request on the account. The owner's home
@@ -71,11 +74,9 @@ or the preview APK instead of Expo Go.
   Cloud Messaging, so a new request pops up as a notification even when the app
   is closed. Tapping it opens **Manage users**. See *Owner setup → Push alerts*
   below for the one-time build and Firebase steps.
-- **Full access — ₹499 a year:** paying sets a `premium` custom claim with a
-  `premiumUntil` expiry and unlocks immediately, with no owner approval needed.
-  Owner approval sets the same claim. Claims are signed by Google, so they
-  cannot be faked by editing the app or its local storage, and they follow the
-  account to every device.
+- **Paid class access:** payment sets a signed `classAccess` claim for the class
+  opened from the app. Owner approval can still grant full access or an
+  individual class. Claims follow the account to every device.
 
 Entitlement lives in the ID token, so it works offline for the token's lifetime
 and for up to 7 days from the last successful check after that. Test papers
@@ -105,8 +106,7 @@ time, so the owner can publish new papers without shipping a new build.
   downloaded again. Opening the test-papers screen online re-checks the licence
   with `POST /api/content/offline/verify` and drops a rejected pack.
 - **Entitlement:** lists are visible to any signed-in account; questions and
-  downloads require the ₹499 full-access plan (or a legacy single-class grant
-  that covers that class).
+  downloads require class access for that grade (or full access).
 
 The server routes are:
 
@@ -212,9 +212,9 @@ password.
    `npm run fingerprints` prints the SHA-1 and SHA-256 of the local keystores to
    paste there (EAS-built APKs are signed with a key on Expo's servers, which the
    command names a way to read off the phone).
-3. Enable **Firestore** (Native mode). The server uses it for the maintenance
-   flag and the test papers; the app only reads through the server, so there are
-   no security rules to maintain.
+3. Enable **Firestore** (Native mode). The server uses it for the test
+   papers; the app only reads through the server, so there are no security rules
+   to maintain.
 
 ### 2. Unlock a buyer — or anyone you choose
 
@@ -303,42 +303,9 @@ RAZORPAY_KEY_SECRET=xxxxxxxxxxxxxxxxxxxxxxxx
 The server hands the app its publishable key id with each order, so no key is
 compiled into the APK and the secret never leaves the server. Then point the app
 at the server with `EXPO_PUBLIC_PAYMENT_SERVER_URL` (already set in
-`eas.json → build.preview.env`). Until that URL is set, the paywall falls back
-to manual activation and no payment button is shown. One order buys the ₹499
-full-access plan (`PRICE_PAISE=49900`, `ACCESS_DAYS=365`).
-
-### 6. Maintenance mode (global kill switch)
-
-The owner can take the whole app offline in one tap from **Manage users →
-Maintenance mode**:
-
-1. Enable **Firestore** in the Firebase project (Native mode; the default rules
-   are fine because the app never reads or writes Firestore directly).
-2. Sign in as the owner, open **Manage users**, flip the switch and confirm.
-3. Every other account is replaced by a full-screen maintenance message within
-   about 30 seconds, or as soon as the app is reopened. The owner keeps playing,
-   testing and managing the app while it is down for everyone else.
-
-The flag is one document, `config/app`, written only by the payment server. If
-the switch reports **404**, the deployed server is older than this code —
-redeploy the `server/` directory (see [`server/README.md`](server/README.md#4-deploy)).
-It looks like this:
-
-```
-maintenanceEnabled: true
-maintenanceMessage: "kalquira is taking a short break…"
-maintenanceUpdatedAt: 1760000000000
-maintenanceUpdatedBy: "arunkumar.m20.iitkgp@gmail.com"
-```
-
-Devices read it through the public `GET /api/config`; `POST
-/api/admin/maintenance` is owner-only (the same `OWNER_EMAILS` allowlist as the
-rest of the admin API). A device that launches without a network keeps the last
-flag for up to 12 hours, so a stale "down" flag can never lock a family out for
-good. If Firestore itself is unreachable, set `MAINTENANCE_MODE=true` on the
-server host as an emergency override; that override cannot be switched off from
-the app. The owner is recognised by `src/config/owner.ts`, so the bypass works
-before any network round-trip.
+`eas.json → build.preview.env`). Each order buys one year of access to the class
+opened before the paywall (`PRICE_PAISE=49900`, `ACCESS_DAYS=365`); the paywall
+does not show a class picker.
 
 ## Secrets — read this once
 
@@ -386,18 +353,17 @@ src/lib/push.ts          Owner push registration and unregistration
 src/config/firebase.ts   Public Firebase config and price/label settings
 src/components/LockedView.tsx  Locked-game screen with unlock CTA
 src/app/login.tsx        Sign-in screen
-src/app/paywall.tsx      ₹499 full-access plan (price and payment only)
+src/app/paywall.tsx      ₹499 per-class checkout (class comes from its entry route)
 src/app/access.tsx       Separate page to ask the owner for full access
 src/app/  requests.tsx     Owner-only queue of pending access requests
   tracing.tsx      Nursery trace & write module (A–Z, a–z, 1–20)
 src/data/tracing.ts      Stroke guides and character groups for tracing
 src/lib/tracePath.ts     SVG path sampling and direction-aware stroke checker
-src/components/TracingCanvas.tsx  Touch canvas with guides, dots and arrows
-src/lib/sfx.ts           Short stroke and cheer chimes (expo-audio)
-src/lib/maintenance.tsx  Kill-switch polling, cache and owner bypass
-src/components/MaintenanceScreen.tsx  Full-screen maintenance block
+src/components/TraceModel.tsx    Animated model character that draws itself with a pen
+src/components/TracingCanvas.tsx  One trace box: guides, dots, arrows and stroke checking
+src/lib/sfx.ts           Stroke, pop and cheer chimes (expo-audio)
+src/lib/voice.ts         Spoken cues such as "A for Apple" (expo-speech)
 server/                  Razorpay + Firebase Admin payment/content service
-server/config.mjs        Firestore-backed maintenance flag
 server/content.mjs       Firestore test papers + signed offline packs
 server/content-bank.mjs Built-in test bank (seeded into Firestore)
 server/scripts/admin.mjs Owner CLI: grant / revoke / show / list
@@ -414,7 +380,7 @@ scripts/make-baby-animation.mjs  Draws that loop from code: node scripts/make-ba
 
 - Games are offline; only sign-in, plan checks, payments and test papers need
   the network. Downloaded test papers work offline until their licence expires.
-- Tracing uses `react-native-svg` and `expo-audio`, which add native code: make a new development or release build once after pulling this change. Both modules are included in Expo Go.
+- Tracing uses `react-native-svg`, `expo-audio` and `expo-speech`, which add native code: make a new development or release build once after pulling this change. All three modules are included in Expo Go.
 - Questions are generated randomly on each round, so games can be replayed.
 - Tested on Chrome (bundled and served by Expo) and type-checked with `npx tsc --noEmit`.
 - Generators were sampled over 66,000 questions/boards to check that every answer appears in its choices, choices are unique, and maths/time/fraction/alphabet answers are correct (including clock arithmetic, vowel counts, spelling blanks, dictionary order and picture first letters).

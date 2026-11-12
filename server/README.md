@@ -1,10 +1,10 @@
 # kalquira server
 
-Tiny Express service that turns a Razorpay payment into a one-year, full-access
-Firebase custom claim (`premium: true`, `premiumUntil`), serves the cloud test
-series, and signs time-bound offline packs. It is the **only** place the
-service-account key is used. The app itself signs in with Google, so sign-in
-needs no server call.
+Tiny Express service that turns a Razorpay payment into one-year class access
+(`classAccess`), preserves full-access claims for owner grants and existing
+accounts, serves the cloud test series, and signs time-bound offline packs. It
+is the **only** place the service-account key is used. The app itself signs in
+with Google, so sign-in needs no server call.
 
 ## What is inside
 
@@ -69,12 +69,13 @@ or the preview APK instead of Expo Go.
   Cloud Messaging, so a new request pops up as a notification even when the app
   is closed. Tapping it opens **Manage users**. See *Owner setup → Push alerts*
   below for the one-time build and Firebase steps.
-- **Full access — ₹499 a year:** one payment sets `premium: true` and
-  `premiumUntil` on the Firebase account and unlocks every class immediately,
-  with no owner approval needed. Owner approval sets the same claim. Claims are
-  signed by Google, so they cannot be faked by editing the app or its local
-  storage, and they follow the account to every device. The older per-class
-  `classAccess` claim is still honoured for accounts bought before this plan.
+- **Per-block access — ₹499 each for one year:** the app's paywall lists Trace
+  & Write and Classes 1–5 as separate blocks; no class picker is shown. Paying
+  for a class writes its `classAccess` entry, paying for Trace & Write writes
+  `traceAccess`, and both unlock immediately with no owner approval. The claims
+  are signed by Google, so they cannot be faked by editing the app or local
+  storage, and they follow the account to every device. Existing full-access
+  `premium` claims remain honoured.
 
 Entitlement lives in the ID token, so it works offline for the token's lifetime
 and for up to 7 days from the last successful check after that.
@@ -216,27 +217,6 @@ at the server with `EXPO_PUBLIC_PAYMENT_SERVER_URL` (already set in
 `eas.json → build.preview.env`). Until that URL is set, the paywall falls back
 to manual activation and no payment button is shown.
 
-### 6. Maintenance mode (global kill switch)
-
-The owner can take the whole app offline in one tap from **Manage users →
-Maintenance mode**:
-
-1. Enable **Firestore** in the Firebase project (Native mode; the default rules
-   are fine because the app never reads or writes Firestore directly).
-2. Sign in as the owner, open **Manage users**, flip the switch and confirm.
-3. Every other account is replaced by a full-screen maintenance message within
-   about 30 seconds, or as soon as the app is reopened. The owner keeps playing,
-   testing and managing the app while it is down for everyone else.
-
-The flag is one document, `config/app`, written only by the payment server.
-Devices read it through the public `GET /api/config`; `POST
-/api/admin/maintenance` is owner-only (the same `OWNER_EMAILS` allowlist as the
-rest of the admin API). A device that launches without a network keeps the last
-flag for up to 12 hours, so a stale "down" flag can never lock a family out for
-good. If Firestore itself is unreachable, set `MAINTENANCE_MODE=true` on the
-server host as an emergency override; that override cannot be switched off from
-the app.
-
 ## Secrets — read this once
 
 | File | Where it belongs |
@@ -304,10 +284,11 @@ Either ──▶ HMAC check + captured check ──▶ classAccess claim on the 
 App ──▶ reads the claim from its refreshed ID token ──▶ that class unlocks
 ```
 
-The full-access plan costs `PRICE_PAISE` (₹499) for `ACCESS_DAYS` (365) and
-unlocks every class. The first two games in every class stay free. Single-class
-grants remain available to the owner for courtesies and for accounts bought
-before this plan.
+Each class costs `PRICE_PAISE` (₹499) for `ACCESS_DAYS` (365). The app passes the
+class opened by the student to the order endpoint; the paywall has no class
+picker. The class pack also unlocks Trace & Write for the same access year. The
+first two games in every class stay free. Owner tools can still grant full
+access or individual classes.
 
 ## 1. Local setup
 
@@ -374,9 +355,9 @@ The same operations remain available from the CLI in section 2.
 
 | Route | Who | Purpose |
 | --- | --- | --- |
-| `POST /api/orders` | signed-in user | create a Razorpay order for the ₹499 full-access plan |
-| `POST /api/payments/verify` | signed-in user | verify a native-checkout payment, then grant full access |
-| `POST /api/verify` | hosted page | verify a web-checkout payment, then grant full access |
+| `POST /api/orders` | signed-in user | create a ₹499 Razorpay order for the supplied `grade` (1–5) |
+| `POST /api/payments/verify` | signed-in user | verify native checkout, then grant the ordered class |
+| `POST /api/verify` | hosted page | verify web checkout, then grant the ordered class |
 | `GET /api/content/papers?grade=N` | signed-in user | cloud test-paper list for one class |
 | `GET /api/content/papers/:id` | paid user | one paper with its questions |
 | `POST /api/content/offline` | paid user | signed, expiring offline pack |
@@ -443,7 +424,7 @@ unsigned pack.
    Nothing goes into the app, `app.json` or any `EXPO_PUBLIC_*` variable. The
    server hands the app its **publishable key id** with each order; the secret
    stays here.
-4. Set `PRICE_PAISE` (49900 = ₹499 for the full-access plan) and match
+4. Set `PRICE_PAISE` (49900 = ₹499 per class) and match
    `EXPO_PUBLIC_PRICE_LABEL` in the app. Set `ACCESS_DAYS` (365) if you change
    the length of access.
 5. Restart the server and check `GET /health` reports `"configured": true`.
@@ -452,9 +433,10 @@ unsigned pack.
 Android and iOS open the **native `react-native-razorpay` Checkout** in the app
 (`RazorpayCheckout.open`), then post the three returned fields to
 `POST /api/payments/verify`. That route fetches the order from Razorpay, checks
-it belongs to the caller and costs `PRICE_PAISE`, re-builds the HMAC signature
-with the secret, checks the payment is actually captured, and only then writes
-the `classAccess` claim. Chrome has no native Checkout, so the web build uses
+it belongs to the caller, is for the requested class, and costs `PRICE_PAISE`,
+re-builds the HMAC signature with the secret, checks the payment is actually
+captured, and only then writes that class's `classAccess` claim. Chrome has no
+native Checkout, so the web build uses
 the hosted `/checkout` page and `POST /api/verify` instead. Neither path ever
 puts the secret in the APK.
 
@@ -464,9 +446,9 @@ Any host that runs Node 20+ and gives you an HTTPS URL works (Render, Railway,
 Fly.io, a VPS). Vercel also works with the included `api/index.mjs` wrapper.
 
 > **Redeploy after pulling server changes.** The app talks to the deployed build,
-> not this folder. If `/api/config` or `/api/admin/maintenance` answers **404**
-> while `/health` and `/api/admin/users` work, the host is running an older
-> server. Redeploy the `server/` directory:
+> not this folder. If `/health` and `/api/admin/users` work but a newer route
+> answers **404**, the host is running an older server. Redeploy the `server/`
+> directory:
 >
 > ```bash
 > cd server
@@ -474,8 +456,8 @@ Fly.io, a VPS). Vercel also works with the included `api/index.mjs` wrapper.
 > ```
 >
 > Or commit and push the `server/` changes if the Vercel project is connected to
-> the repository. The maintenance switch, cloud test papers and offline
-> downloads only exist in the newer server code.
+> the repository. Cloud test papers and offline downloads only exist in the
+> newer server code.
 
 Set these environment variables on the host:
 
@@ -483,7 +465,7 @@ Set these environment variables on the host:
 | --- | --- |
 | `RAZORPAY_KEY_ID` / `RAZORPAY_KEY_SECRET` | live keys |
 | `RAZORPAY_WEBHOOK_SECRET` | secret from the webhook settings |
-| `PRICE_PAISE` | `49900` or your full-access price |
+| `PRICE_PAISE` | `49900` per class |
 | `ACCESS_DAYS` | `365` |
 | `OFFLINE_DAYS` | `7` — how long a downloaded paper pack stays usable |
 | `CONTENT_SIGNING_SECRET` | 64 hex chars; signs offline test-paper licences |

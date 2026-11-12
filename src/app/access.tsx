@@ -53,8 +53,8 @@ export default function AccessRequestScreen() {
       if (owner || fullAccess || requestStatus !== 'pending') return;
       let alive = true;
       const timer = setInterval(async () => {
-        const unlocked = await refresh(true);
-        if (alive && unlocked.length === 5) celebrate();
+        const { classes } = await refresh(true);
+        if (alive && classes.length === 5) celebrate();
       }, 30000);
       return () => {
         alive = false;
@@ -87,8 +87,8 @@ export default function AccessRequestScreen() {
     setMessage(null);
     setBusy('check');
     try {
-      const unlocked = await refresh(true);
-      if (unlocked.length === 5) {
+      const { classes } = await refresh(true);
+      if (classes.length === 5) {
         celebrate();
         return;
       }
@@ -107,8 +107,8 @@ export default function AccessRequestScreen() {
       : requestStatus === 'pending'
         ? `Your request${requestedAt ? ` from ${new Date(requestedAt).toLocaleDateString()}` : ''} is waiting for the owner. Every class opens as soon as they approve it.`
         : requestStatus === 'denied'
-          ? `The owner did not approve the request. You can ask again, or pay ${priceLabel} to unlock every class instantly.`
-          : `Full access is locked. Ask the owner, or pay ${priceLabel} for every class for one year.`;
+          ? `The owner did not approve the request. You can ask again, or pay ${priceLabel} per class or for Trace & Write.`
+          : `Full access is locked. Ask the owner, or pay ${priceLabel} for one class or Trace & Write for a year.`;
 
   return (
     <Screen>

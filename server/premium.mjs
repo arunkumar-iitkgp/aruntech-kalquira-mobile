@@ -1,22 +1,23 @@
 import { adminAuth } from './firebase.mjs';
 
 /**
- * Paid access is sold as one plan: ₹499 unlocks every class for a year. It is
- * stored as the `premium` custom claim with an expiry, so it works on every
- * device and cannot be faked by editing the app.
+ * Entitlements are stored as custom claims with an expiry. Every ₹499 block is
+ * bought on its own: one class, or the Trace & Write pack. Full access (owner
+ * grants and older accounts) still covers everything.
  *
  *   premium: true
- *   premiumUntil: 1830000000000   // all of Classes 1–5 until that timestamp
+ *   premiumUntil: 1830000000000   // all of Classes 1–5 and Trace & Write
  *
- * The older per-class `classAccess` claim is still honoured (and still written
- * by the owner tools) for accounts bought before the full-access plan:
+ *   classAccess: { "2": 1830000000000 }   // that class only
+ *   traceAccess: 1830000000000            // Trace & Write only
  *
- *   classAccess: { "2": 1830000000000 }
- *
- * Only this module (running with the service-account key) can write either
- * claim. The app reads them from its signed ID token.
+ * Only this module (running with the service-account key) can write these
+ * claims. The app reads them from its signed ID token.
  */
 export const CLASS_GRADES = [1, 2, 3, 4, 5];
+
+/** The one non-class item that can be bought: the Trace & Write pack. */
+export const TRACE_ITEM = 'trace';
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 
@@ -55,17 +56,28 @@ export function fullAccessUntil(user) {
   return typeof claims.premiumUntil === 'number' ? claims.premiumUntil : null;
 }
 
-/** True while the account's ₹499 full-access plan is running. */
+/** True while the account's full-access entitlement is running. */
 export function hasFullAccess(user) {
   const claims = user.customClaims ?? {};
   if (claims.premium !== true) return false;
   return typeof claims.premiumUntil === 'number' ? claims.premiumUntil > Date.now() : true;
 }
 
+/** The moment the paid Trace & Write year ends, or `null` when it isn't running. */
+export function traceAccessUntil(user) {
+  const until = user.customClaims?.traceAccess;
+  return typeof until === 'number' && until > Date.now() ? until : null;
+}
+
+/** True while the Trace & Write pack is paid for. */
+export function hasTraceAccess(user) {
+  return traceAccessUntil(user) !== null;
+}
+
 /**
- * Give every class for one year (the ₹499 plan). Paying again extends from the
- * current expiry, so a renewal never cuts the remaining time short. A lifetime
- * grant (`premiumUntil` absent) is left alone.
+ * Give every class for one year. Renewals extend from the current expiry, so a
+ * renewal never cuts the remaining time short. A lifetime grant (`premiumUntil`
+ * absent) is left alone.
  */
 export async function grantFullAccess(
   uid,
@@ -127,9 +139,8 @@ export async function grantFullAccess(
 }
 
 /**
- * Give one class a year of access (owner tool for a single-class courtesy).
- * Paying again for the same class extends from the current expiry, so a renewal
- * never cuts the remaining time short.
+ * Give one class a year of access. Each class is bought on its own; Trace &
+ * Write is a separate pack. Renewing a class extends its expiry.
  */
 export async function grantClassAccess(
   uid,
@@ -190,8 +201,68 @@ export async function grantClassAccess(
 }
 
 /**
- * Remove one class, or every paid class when `grade` is omitted. Removing the
- * last class returns the account to the two-free-games preview.
+ * Give the Trace & Write pack a year of access. It is its own ₹499 block: it
+ * opens every capital letter, small letter and number except the free A–C,
+ * a–c and 1–3, and includes no class.
+ */
+export async function grantTraceAccess(
+  uid,
+  { days = accessDays(), via = 'manual', payment = null } = {},
+) {
+  const dayCount = Number(days) > 0 ? Math.round(Number(days)) : accessDays();
+  const auth = adminAuth();
+  const user = await auth.getUser(uid);
+  const existing = user.customClaims ?? {};
+
+  // One payment can reach the server twice (app verify + webhook, or a webhook
+  // retry). Each payment id is applied exactly once.
+  const paidPayments = Array.isArray(existing.paidPayments) ? existing.paidPayments : [];
+  if (payment?.paymentId && paidPayments.includes(String(payment.paymentId))) {
+    return {
+      uid,
+      email: user.email ?? null,
+      plan: 'trace',
+      until: typeof existing.traceAccess === 'number' ? existing.traceAccess : null,
+      duplicate: true,
+    };
+  }
+
+  const now = Date.now();
+  const start =
+    typeof existing.traceAccess === 'number' && existing.traceAccess > now
+      ? existing.traceAccess
+      : now;
+  const until = start + dayCount * DAY_MS;
+
+  const claims = {
+    ...existing,
+    traceAccess: until,
+    traceAccessAt: now,
+    traceAccessVia: via,
+  };
+  if (payment?.orderId && payment?.paymentId) {
+    claims.traceAccessPayment = {
+      orderId: String(payment.orderId),
+      paymentId: String(payment.paymentId),
+      plan: 'trace',
+      at: now,
+    };
+  }
+  if (payment?.paymentId) {
+    claims.paidPayments = [...paidPayments, String(payment.paymentId)].slice(-5);
+  }
+  // A granted account no longer has a request waiting on the owner.
+  delete claims.accessRequest;
+  await auth.setCustomUserClaims(uid, claims);
+
+  const updated = await auth.getUser(uid);
+  return { uid, email: updated.email ?? null, plan: 'trace', until };
+}
+
+/**
+ * Remove one class, or every paid class and the Trace & Write pack when
+ * `grade` is omitted. Removing the last class returns the account to the
+ * two-free-games preview.
  */
 export async function revokeClassAccess(uid, { grade } = {}) {
   const auth = adminAuth();
@@ -202,6 +273,9 @@ export async function revokeClassAccess(uid, { grade } = {}) {
     delete claims.classAccess;
     delete claims.classAccessAt;
     delete claims.classAccessVia;
+    delete claims.traceAccess;
+    delete claims.traceAccessAt;
+    delete claims.traceAccessVia;
     // Legacy full-pack claims, if any.
     delete claims.premium;
     delete claims.premiumUntil;

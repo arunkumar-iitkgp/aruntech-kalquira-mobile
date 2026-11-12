@@ -157,17 +157,17 @@ export default function TestPapersScreen() {
           {!unlocked ? (
             <View style={styles.card}>
               <Text style={styles.cardEmoji}>🔒</Text>
-              <Text style={styles.cardTitle}>Full access needed</Text>
+              <Text style={styles.cardTitle}>{info.name} access needed</Text>
               <Text style={styles.cardBody}>
-                {`Test papers are part of the ${priceLabel} full-access plan. The first ${freeActivitiesPerClass} games in every class stay free, but papers and offline downloads need the plan.`}
+                {`Test papers and offline downloads are included with ${info.name} access for ${priceLabel}. The first ${freeActivitiesPerClass} games in every class stay free.`}
               </Text>
               <Pressable
                 accessibilityRole="button"
-                accessibilityLabel={`Unlock full access for ${priceLabel}`}
-                onPress={() => router.push('/paywall')}
+                accessibilityLabel={`Unlock ${info.name} for ${priceLabel}`}
+                onPress={() => router.push(`/paywall?grade=${grade}`)}
                 style={({ pressed }) => [styles.primary, pressed && styles.pressed]}
               >
-                <Text style={styles.primaryText}>See the plan · {priceLabel}</Text>
+                <Text style={styles.primaryText}>Unlock {info.name} · {priceLabel}</Text>
               </Pressable>
             </View>
           ) : (

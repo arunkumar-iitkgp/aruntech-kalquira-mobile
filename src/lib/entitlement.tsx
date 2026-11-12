@@ -18,12 +18,13 @@ import { ENTITLEMENT_CACHE_KEY as CACHE_KEY } from '@/lib/storageKeys';
 import type { Grade } from '@/theme';
 
 /**
- * The ₹499 plan unlocks every class for a year. The server writes a `premium`
- * custom claim with an expiry, plus the older per-class `classAccess` claim for
- * accounts that bought a single class before this plan existed:
+ * Every ₹499 block is bought on its own and stored in a signed claim: one class
+ * in `classAccess`, the Trace & Write pack in `traceAccess`. Existing
+ * full-access `premium` claims still unlock everything:
  *
  *   premium: true, premiumUntil: 1830000000000
  *   classAccess: { "2": 1830000000000 }
+ *   traceAccess: 1830000000000
  *
  * Only the server can write claims, so the app just reads them from its signed
  * ID token.
@@ -47,11 +48,15 @@ export type ClassAccess = Partial<Record<Grade, number>>;
 export type AccessRequestStatus = 'none' | 'pending' | 'denied';
 
 type EntitlementState = {
-  /** Classes with a running paid year; every class for the owner. */
+  /** Classes with a running paid year; every class for full access/owner. */
   unlockedClasses: Grade[];
   /** Expiry timestamp for each class the server has granted. */
   classAccess: ClassAccess;
-  /** The ₹499 plan: every class is open. */
+  /** The Trace & Write pack is paid for, or full access covers it. */
+  traceUnlocked: boolean;
+  /** End of the paid Trace & Write year; `null` when there is none. */
+  traceUntil: number | null;
+  /** A full-access claim is active: every class is open. */
   fullAccess: boolean;
   /** End of the full-access year; `null` while the plan is active with no end. */
   fullAccessUntil: number | null;
@@ -66,9 +71,12 @@ type EntitlementState = {
   requestedGrade: Grade | null;
 };
 
+/** What one token read found: the classes and the Trace & Write pack. */
+export type EntitlementSnapshot = { classes: Grade[]; trace: boolean };
+
 type EntitlementContextValue = EntitlementState & {
-  /** Re-reads the signed token and returns the classes unlocked afterwards. */
-  refresh: (force?: boolean) => Promise<Grade[]>;
+  /** Re-reads the signed token and reports what is unlocked afterwards. */
+  refresh: (force?: boolean) => Promise<EntitlementSnapshot>;
   isUnlocked: (grade: Grade, activity: ActivityId) => boolean;
   isClassUnlocked: (grade: Grade) => boolean;
   classUntil: (grade: Grade) => number | null;
@@ -82,6 +90,8 @@ type EntitlementContextValue = EntitlementState & {
 const EMPTY_STATE: EntitlementState = {
   unlockedClasses: [],
   classAccess: {},
+  traceUnlocked: false,
+  traceUntil: null,
   fullAccess: false,
   fullAccessUntil: null,
   checking: false,
@@ -97,6 +107,8 @@ const EMPTY_STATE: EntitlementState = {
 const OWNER_STATE: EntitlementState = {
   unlockedClasses: CLASS_GRADES,
   classAccess: {},
+  traceUnlocked: true,
+  traceUntil: null,
   fullAccess: true,
   fullAccessUntil: null,
   checking: false,
@@ -152,6 +164,7 @@ export function EntitlementProvider({ children }: { children: ReactNode }) {
   const [trial, setTrial] = useState<Record<string, ActivityId[]>>({});
   const lastCheckedRef = useRef(0);
   const lastUnlockedRef = useRef<Grade[]>([]);
+  const lastTraceRef = useRef(false);
 
   useEffect(() => {
     AsyncStorage.getItem(TRIAL_KEY)
@@ -187,20 +200,22 @@ export function EntitlementProvider({ children }: { children: ReactNode }) {
   );
 
   const refresh = useCallback(
-    async (force = true): Promise<Grade[]> => {
+    async (force = true): Promise<EntitlementSnapshot> => {
       const current = user;
       if (!current) {
         lastUnlockedRef.current = [];
+        lastTraceRef.current = false;
         setState(EMPTY_STATE);
-        return [];
+        return { classes: [], trace: false };
       }
 
       // The owner never pays and never waits on a network round-trip.
       if (owner) {
         lastCheckedRef.current = Date.now();
         lastUnlockedRef.current = [...CLASS_GRADES];
+        lastTraceRef.current = true;
         setState({ ...OWNER_STATE, checkedAt: lastCheckedRef.current });
-        return [...CLASS_GRADES];
+        return { classes: [...CLASS_GRADES], trace: true };
       }
 
       setState((previous) => ({ ...previous, checking: true, error: null }));
@@ -210,6 +225,7 @@ export function EntitlementProvider({ children }: { children: ReactNode }) {
           premium?: unknown;
           premiumUntil?: unknown;
           classAccess?: unknown;
+          traceAccess?: unknown;
           accessRequest?: unknown;
         };
         const premiumUntil =
@@ -217,13 +233,22 @@ export function EntitlementProvider({ children }: { children: ReactNode }) {
         const fullAccess = isFullActive(claims.premium, premiumUntil);
         const classAccess = readClassAccess(claims.classAccess);
         const unlockedClasses = unlockedFrom(classAccess, fullAccess);
+        // The Trace & Write pack has its own claim; full access includes it.
+        const traceUntil =
+          typeof claims.traceAccess === 'number' && claims.traceAccess > Date.now()
+            ? claims.traceAccess
+            : null;
+        const traceUnlocked = fullAccess || traceUntil !== null;
         const request = readRequest(claims.accessRequest);
 
         lastCheckedRef.current = Date.now();
         lastUnlockedRef.current = unlockedClasses;
+        lastTraceRef.current = traceUnlocked;
         setState({
           unlockedClasses,
           classAccess,
+          traceUnlocked,
+          traceUntil,
           fullAccess,
           fullAccessUntil: fullAccess ? premiumUntil : null,
           checking: false,
@@ -240,6 +265,7 @@ export function EntitlementProvider({ children }: { children: ReactNode }) {
           JSON.stringify({
             uid: current.uid,
             classAccess,
+            traceUntil: fullAccess ? null : traceUntil,
             fullAccess,
             fullAccessUntil: fullAccess ? premiumUntil : null,
             requestStatus: request.status,
@@ -248,7 +274,7 @@ export function EntitlementProvider({ children }: { children: ReactNode }) {
             verifiedAt: lastCheckedRef.current,
           }),
         );
-        return unlockedClasses;
+        return { classes: unlockedClasses, trace: traceUnlocked };
       } catch (error) {
         // Offline: keep whatever access we already know about instead of
         // locking a paying family out of a game they opened on a bus.
@@ -258,7 +284,7 @@ export function EntitlementProvider({ children }: { children: ReactNode }) {
           offline: true,
           error: error instanceof Error ? error.message : 'Could not check your classes.',
         }));
-        return lastUnlockedRef.current;
+        return { classes: lastUnlockedRef.current, trace: lastTraceRef.current };
       }
     },
     [owner, user],
@@ -268,6 +294,7 @@ export function EntitlementProvider({ children }: { children: ReactNode }) {
     let alive = true;
     if (!user) {
       lastUnlockedRef.current = [];
+      lastTraceRef.current = false;
       setState(EMPTY_STATE);
       return;
     }
@@ -275,6 +302,7 @@ export function EntitlementProvider({ children }: { children: ReactNode }) {
     if (owner) {
       lastCheckedRef.current = Date.now();
       lastUnlockedRef.current = [...CLASS_GRADES];
+      lastTraceRef.current = true;
       setState({ ...OWNER_STATE, checkedAt: lastCheckedRef.current });
       return;
     }
@@ -286,6 +314,7 @@ export function EntitlementProvider({ children }: { children: ReactNode }) {
         const cached = JSON.parse(raw) as {
           uid?: string;
           classAccess?: unknown;
+          traceUntil?: number | null;
           fullAccess?: boolean;
           /** Older cache entries used this name for the same full pack. */
           legacyFullAccess?: boolean;
@@ -308,10 +337,18 @@ export function EntitlementProvider({ children }: { children: ReactNode }) {
           (cached.fullAccess === true || cached.legacyFullAccess === true) &&
           (cachedUntil === null || cachedUntil > Date.now());
         const unlockedClasses = unlockedFrom(classAccess, fullAccess);
+        const traceUntil =
+          typeof cached.traceUntil === 'number' && cached.traceUntil > Date.now()
+            ? cached.traceUntil
+            : null;
+        const traceUnlocked = fullAccess || traceUntil !== null;
         lastUnlockedRef.current = unlockedClasses;
+        lastTraceRef.current = traceUnlocked;
         setState({
           unlockedClasses,
           classAccess,
+          traceUnlocked,
+          traceUntil,
           fullAccess,
           fullAccessUntil: fullAccess ? cachedUntil : null,
           checking: false,
