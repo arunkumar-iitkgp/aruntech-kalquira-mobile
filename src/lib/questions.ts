@@ -9,6 +9,8 @@ export type Question = {
   prompt: string;
   answer: string;
   choices: string[];
+  /** When set, the quiz screen draws an analog clock instead of the display text. */
+  clock?: { hour: number; minute: number; minuteOnly?: boolean };
 };
 
 export type MatchPair = {

@@ -44,6 +44,8 @@ export default function ClassScreen() {
           }
           if (activity === 'match') router.push(`/match/${grade}`);
           else if (activity === 'pictures') router.push(`/picture-match/${grade}`);
+          else if (activity === 'sides-corners') router.push(`/sides-corners/${grade}`);
+          else if (activity === 'shape-picker') router.push(`/shape-picker/${grade}`);
           else router.push(`/quiz/${grade}/${activity}`);
         }}
         style={({ pressed }) => [

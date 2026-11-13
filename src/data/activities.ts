@@ -18,7 +18,9 @@ export type ActivityId =
   | 'spelling'
   | 'wordplay'
   | 'pictures'
-  | 'match';
+  | 'match'
+  | 'sides-corners'
+  | 'shape-picker';
 
 export const ACTIVITIES: Record<
   ActivityId,
@@ -150,6 +152,20 @@ export const ACTIVITIES: Record<
     color: '#0B7285',
     soft: '#E3F8FA',
   },
+  'sides-corners': {
+    title: 'Sides & Corners',
+    emoji: '📐',
+    description: 'Count the sides and corners of shapes',
+    color: '#3B5BDB',
+    soft: '#E8ECFF',
+  },
+  'shape-picker': {
+    title: 'Find the Shape',
+    emoji: '🔍',
+    description: 'Pick the shape with the right sides or corners',
+    color: '#0CA678',
+    soft: '#E3FAF3',
+  },
 };
 
 export const CLASS_ACTIVITIES: Record<Grade, ActivityId[]> = {
@@ -166,6 +182,8 @@ export const CLASS_ACTIVITIES: Record<Grade, ActivityId[]> = {
     'vowels',
     'spelling',
     'pictures',
+    'sides-corners',
+    'shape-picker',
   ],
   2: [
     'addition',
@@ -182,6 +200,8 @@ export const CLASS_ACTIVITIES: Record<Grade, ActivityId[]> = {
     'vowels',
     'spelling',
     'pictures',
+    'sides-corners',
+    'shape-picker',
   ],
   3: [
     'addition',
@@ -200,6 +220,8 @@ export const CLASS_ACTIVITIES: Record<Grade, ActivityId[]> = {
     'spelling',
     'pictures',
     'wordplay',
+    'sides-corners',
+    'shape-picker',
   ],
   4: [
     'addition',
@@ -219,6 +241,8 @@ export const CLASS_ACTIVITIES: Record<Grade, ActivityId[]> = {
     'spelling',
     'pictures',
     'wordplay',
+    'sides-corners',
+    'shape-picker',
   ],
   5: [
     'addition',
@@ -238,6 +262,8 @@ export const CLASS_ACTIVITIES: Record<Grade, ActivityId[]> = {
     'spelling',
     'pictures',
     'wordplay',
+    'sides-corners',
+    'shape-picker',
   ],
 };
 

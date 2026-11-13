@@ -1,7 +1,8 @@
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import { useState } from 'react';
-import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { Pressable, ScrollView, StyleSheet, Text, useWindowDimensions, View } from 'react-native';
 import { ACTIVITIES } from '@/data/activities';
+import { Clock } from '@/components/Clock';
 import { LockedView } from '@/components/LockedView';
 import { useEntitlement } from '@/lib/entitlement';
 import { parseActivity, parseGrade } from '@/lib/params';
@@ -33,8 +34,11 @@ export default function QuizScreen() {
   const [score, setScore] = useState(0);
   const [selected, setSelected] = useState<string | null>(null);
   const [finished, setFinished] = useState(false);
+  const { width } = useWindowDimensions();
 
   const current = questions[Math.min(index, questions.length - 1)];
+  // Fill the card on phones, capped on tablets so the dial never gets cut off.
+  const clockSize = Math.min(Math.max(Math.min(width, 720) - 76, 220), 340);
   const total = questions.length;
 
   const choose = (choice: string) => {
@@ -171,15 +175,24 @@ export default function QuizScreen() {
 
           <View style={styles.questionCard}>
             <Text style={styles.prompt}>{current.prompt}</Text>
-            <Text
-              style={[
-                styles.display,
-                { fontSize: displaySize, lineHeight: Math.round(displaySize * 1.35) },
-                activity === 'word' && styles.wordDisplay,
-              ]}
-            >
-              {current.display}
-            </Text>
+            {current.clock ? (
+              <Clock
+                hour={current.clock.hour}
+                minute={current.clock.minute}
+                size={clockSize}
+                minuteOnly={current.clock.minuteOnly}
+              />
+            ) : (
+              <Text
+                style={[
+                  styles.display,
+                  { fontSize: displaySize, lineHeight: Math.round(displaySize * 1.35) },
+                  activity === 'word' && styles.wordDisplay,
+                ]}
+              >
+                {current.display}
+              </Text>
+            )}
           </View>
 
           <View style={[styles.choices, activity === 'compare' && styles.choicesRow]}>

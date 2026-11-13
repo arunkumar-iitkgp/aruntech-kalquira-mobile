@@ -85,6 +85,8 @@ function RootNavigator() {
           <Stack.Screen name="quiz/[grade]/[activity]" />
           <Stack.Screen name="match/[grade]" />
           <Stack.Screen name="picture-match/[grade]" />
+          <Stack.Screen name="sides-corners/[grade]" />
+          <Stack.Screen name="shape-picker/[grade]" />
           <Stack.Screen name="paywall" />
           <Stack.Screen name="access" />
           <Stack.Screen name="requests" />

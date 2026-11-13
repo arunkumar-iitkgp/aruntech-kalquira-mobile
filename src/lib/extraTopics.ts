@@ -246,17 +246,38 @@ function clockChoices24(hour: number, minute: number): string[] {
   return shuffleList([...new Set(options)].slice(0, 4));
 }
 
+/**
+ * Minute-hand-only clock question: the hour hand is hidden and the child reads
+ * how many minutes past the hour the minute hand shows.
+ */
+function minuteHandQuestion(marks: number[]): Question {
+  const mark = pickOne(marks);
+  const minutes = mark * 5;
+  return {
+    ...textQuestion(
+      `Minute hand at ${mark}`,
+      'How many minutes past the hour is it?',
+      String(minutes),
+      [minutes + 5, minutes - 5, minutes + 10].map(String),
+    ),
+    clock: { hour: 12, minute: minutes, minuteOnly: true },
+  };
+}
+
 function time(grade: Grade): Question {
   if (grade === 1) {
     const kind = rand(1, 4);
     if (kind === 1) {
       const hour = rand(1, 12);
       const answer = `${hour12(hour)}:00`;
-      return textQuestion(CLOCK_EMOJI[hour % 12], 'What time does this clock show?', answer, [
-        `${hour12(hour + 1)}:00`,
-        `${hour12(hour - 1)}:00`,
-        `${hour12(hour)}:30`,
-      ]);
+      return {
+        ...textQuestion(CLOCK_EMOJI[hour % 12], 'What time does this clock show?', answer, [
+          `${hour12(hour + 1)}:00`,
+          `${hour12(hour - 1)}:00`,
+          `${hour12(hour)}:30`,
+        ]),
+        clock: { hour, minute: 0 },
+      };
     }
     if (kind === 2) {
       return textQuestion('1 week', 'How many days are in a week?', '7', ['5', '6', '10']);
@@ -305,13 +326,7 @@ function time(grade: Grade): Question {
   if (grade === 3) {
     const kind = rand(1, 5);
     if (kind === 1) {
-      const minute = pickOne([3, 4, 6, 9]);
-      const answer = minute * 5;
-      return textQuestion(`Minute hand at ${minute}`, 'How many minutes past the hour is it?', String(answer), [
-        String(answer + 5),
-        String(answer - 5),
-        String(answer + 10),
-      ]);
+      return minuteHandQuestion([3, 4, 6, 9]);
     }
     if (kind === 2) {
       const hour = rand(8, 11);
@@ -340,7 +355,7 @@ function time(grade: Grade): Question {
   }
 
   if (grade === 4) {
-    const kind = rand(1, 6);
+    const kind = rand(1, 7);
     if (kind === 1) {
       const hour = rand(1, 11);
       const minute = pickOne([0, 15, 30, 45]);
@@ -396,6 +411,9 @@ function time(grade: Grade): Question {
         clockChoices12(hour + 2, 30).filter((value) => value !== time12(hour + 2, 30)),
       );
     }
+    if (kind === 7) {
+      return minuteHandQuestion([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11]);
+    }
     const extraMinutes = pickOne([15, 30, 45]);
     return numericQuestion(
       `2 hours and ${extraMinutes} minutes`,
@@ -405,7 +423,7 @@ function time(grade: Grade): Question {
     );
   }
 
-  const kind = rand(1, 6);
+  const kind = rand(1, 7);
   if (kind === 1) {
     const startHour = rand(7, 10);
     const startMinute = pickOne([5, 10, 15, 20, 35, 40, 45, 50]);
@@ -467,6 +485,9 @@ function time(grade: Grade): Question {
   }
   if (kind === 5) {
     return textQuestion('A full day', 'How many hours are there?', '24', ['12', '20', '36']);
+  }
+  if (kind === 7) {
+    return minuteHandQuestion([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11]);
   }
   return textQuestion('A century', 'How many years are there?', '100', ['10', '50', '1000']);
 }
