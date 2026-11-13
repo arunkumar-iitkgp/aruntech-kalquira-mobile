@@ -110,7 +110,7 @@ jobs:
       # google-services.json is committed as it is required by the google-services
       # Gradle plugin and is client config, not a secret.
       - name: Generate native Android project
-        run: npx expo prebuild --platform android --no-install
+        run: npx expo prebuild --platform android --clean
 
       # versionCode has to grow for a device to accept an APK as an upgrade, so
       # every CI build gets a new one. The run number is monotonic per repo; on a
