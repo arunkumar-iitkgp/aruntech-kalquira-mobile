@@ -138,11 +138,33 @@ Android app in `google-services.json`. Copy the APK to the phone and open it; th
 local build is signed with the debug keystore, so allow "install unknown apps"
 once.
 
+### "I installed the new build but nothing changed"
+
+Android silently refuses to replace an app that was signed with a **different
+key**, and the old copy stays on the phone instead — `adb install` and the
+file manager report the failure, but opening the APK once and tapping through
+can look like a no-op. The locally built APK is debug-signed, the CI/EAS and
+Play builds are upload-key-signed, so the two can never upgrade each other.
+
+If a new build does not appear:
+
+1. Run `adb install -r <apk>` (or `adb shell dumpsys package com.kidsplay.app |
+   grep -E "versionCode|signatures"`) and read the error instead of tapping the
+   APK.
+2. Uninstall the old copy first (`adb uninstall com.kidsplay.app`) when switching
+   between a debug-signed and an upload-key-signed build. Uninstalling clears
+   app data, so download any offline packs again.
+3. Prefer the `kalquira-release` **APK + AAB** artifact from the Actions run of
+the commit you expect — `android-release-apk.yml` builds both on every push to
+`main` and stamps a fresh, increasing `versionCode`.
+
 ### Google Play release (AAB)
 
-`.github/workflows/android-play-release.yml` builds a **signed App Bundle** and
-an APK on every `v*` tag or manual run, then uploads the bundle to Google Play
-when the Play service-account secret is configured. The Play app is published
+`.github/workflows/android-release-apk.yml` builds and signs a **release APK and
+a signed App Bundle** on every push to `main` (artifact: `kalquira-release`).
+`.github/workflows/android-play-release.yml` additionally builds a **signed App
+Bundle** and an APK on every `v*` tag or manual run, then uploads the bundle to
+Google Play when the Play service-account secret is configured. The Play app is published
 under the developer account **ArunTech Labs** (set that name in Play Console →
 Account details; it is not an app setting).
 
