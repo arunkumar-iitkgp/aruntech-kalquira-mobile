@@ -37,6 +37,10 @@ jobs:
       CI: "1"
       EXPO_NO_TELEMETRY: "1"
       ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+      # SHA-1 of the upload key Play Console expects for com.kidsplay.app
+      # (my-upload-key.keystore, alias my-key-alias). Google rejects a bundle
+      # signed by any other certificate, so the build fails here instead.
+      PLAY_UPLOAD_KEY_SHA1: "48:65:32:1A:64:43:93:B1:25:0C:D8:40:42:5F:45:B7:7D:89:F8:47"
       # Public build-time settings, inlined into the JS bundle at build time.
       # Keep in sync with eas.json -> build.preview.env. None of these is a secret.
       EXPO_PUBLIC_PRICE_LABEL: "₹499"
@@ -170,18 +174,6 @@ jobs:
             "artifacts/kalquira-${VERSION_NAME}-${VERSION_CODE}.aab"
           ls -lh artifacts
 
-      # Release builds are signed, so lint the finished files rather than the
-      # tree: this catches an accidental debug signature before anyone installs.
-      - name: Verify signature of staged artifacts
-        if: ${{ env.ANDROID_KEYSTORE_BASE64 != '' }}
-        run: |
-          APK="$(ls artifacts/*.apk)"
-          AAB="$(ls artifacts/*.aab)"
-          echo "== $APK =="
-          "${ANDROID_HOME}/build-tools/$(ls "${ANDROID_HOME}/build-tools" | sort -V | tail -1)/apksigner" verify --print-certs "$APK" | grep -E "Signer #1 (certificate DN|SHA-256)"
-          echo "== $AAB =="
-          keytool -printcert -jarfile "$AAB" | grep -E "Owner|SHA256" | head -2
-
       - name: Upload APK and AAB
         uses: actions/upload-artifact@v4
         with:
@@ -189,3 +181,42 @@ jobs:
           path: artifacts/*
           if-no-files-found: error
           retention-days: 30
+
+      # The artifact is uploaded first so a failed check still leaves a copy to
+      # inspect, but the job still fails: an artifact Play or the phone will
+      # reject is worse than no artifact, and silence here is what produced
+      # "This App Bundle is signed with the wrong key".
+      - name: Verify artifacts are signed with the Play upload key
+        run: |-
+          normalize() { tr -d ':[:space:]' | tr '[:lower:]' '[:upper:]'; }
+          EXPECTED="$(printf '%s' "${PLAY_UPLOAD_KEY_SHA1}" | normalize)"
+          APK="$(ls artifacts/*.apk)"
+          AAB="$(ls artifacts/*.aab)"
+          BUILD_TOOLS="${ANDROID_HOME}/build-tools/$(ls "${ANDROID_HOME}/build-tools" | sort -V | tail -1)"
+
+          APK_SHA1="$("${BUILD_TOOLS}/apksigner" verify --print-certs "$APK" \
+            | sed -n 's/.*Signer #1 certificate SHA-1 digest: //p' | head -1 | normalize)"
+          AAB_SHA1="$(keytool -printcert -jarfile "$AAB" \
+            | sed -n 's/^[[:space:]]*SHA1: //p' | head -1 | normalize)"
+
+          echo "APK SHA-1: ${APK_SHA1:-<none>}"
+          echo "AAB SHA-1: ${AAB_SHA1:-<none>}"
+          echo "expected:  ${EXPECTED}"
+
+          fail=0
+          if [[ "${APK_SHA1}" != "${EXPECTED}" ]]; then
+            echo "::error title=Wrong APK signing key::${APK} is not signed with the Play upload key."
+            fail=1
+          fi
+          if [[ "${AAB_SHA1}" != "${EXPECTED}" ]]; then
+            echo "::error title=Wrong AAB signing key::${AAB} is not signed with the Play upload key."
+            fail=1
+          fi
+          if [[ "${fail}" != "0" ]]; then
+            echo "" >&2
+            echo "The repository secret ANDROID_KEYSTORE_BASE64 does not hold this" >&2
+            echo "project's upload key (my-upload-key.keystore, alias my-key-alias)." >&2
+            echo "Re-create it from that file with:  base64 -w0 my-upload-key.keystore" >&2
+            echo "and check ANDROID_KEY_ALIAS / ANDROID_KEYSTORE_PASSWORD / ANDROID_KEY_PASSWORD." >&2
+            exit 1
+          fi

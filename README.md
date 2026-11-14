@@ -185,7 +185,24 @@ Account details; it is not an app setting).
    the repository secret `PLAY_SERVICE_ACCOUNT_JSON`.
 4. Add the four signing secrets (`ANDROID_KEYSTORE_BASE64`, `ANDROID_KEY_ALIAS`,
    `ANDROID_KEYSTORE_PASSWORD`, `ANDROID_KEY_PASSWORD`). Use the same upload key
-   as the existing APK workflow.
+   as the existing APK workflow — `my-upload-key.keystore`, alias `my-key-alias`.
+   Both workflows now compare the finished artifact against the certificate Play
+   expects and fail with `Wrong signing key` if it does not match, instead of
+   letting Play reject the upload with *“This App Bundle is signed with the wrong
+   key”*:
+
+   ```bash
+   # Expected upload certificate for com.kidsplay.app
+   # SHA-1: 48:65:32:1A:64:43:93:B1:25:0C:D8:40:42:5F:45:B7:7D:89:F8:47
+   base64 -w0 my-upload-key.keystore   # paste the output into ANDROID_KEYSTORE_BASE64
+
+   # confirm the file really is the Play upload key
+   keytool -list -v -keystore my-upload-key.keystore -alias my-key-alias | grep SHA1
+   ```
+
+   If the SHA-1 printed there differs from the one above, the Play upload key was
+   lost and a new one must be registered in Play Console (Setup → App signing →
+   *Request upload key reset*).
 5. Run **Android Play Release (AAB)** from the Actions tab, choose the track
    (`internal` by default; `production` marks the release completed), or push a
    tag such as `v1.0.0`. The first upload must be done by hand in Play Console;

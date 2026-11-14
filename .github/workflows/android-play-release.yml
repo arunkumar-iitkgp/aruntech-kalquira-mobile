@@ -76,6 +76,9 @@ jobs:
       EXPO_NO_TELEMETRY: "1"
       ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
       PLAY_SERVICE_ACCOUNT_JSON: ${{ secrets.PLAY_SERVICE_ACCOUNT_JSON }}
+      # SHA-1 of the upload certificate Play Console expects for
+      # com.kidsplay.app (my-upload-key.keystore, alias my-key-alias).
+      PLAY_UPLOAD_KEY_SHA1: "48:65:32:1A:64:43:93:B1:25:0C:D8:40:42:5F:45:B7:7D:89:F8:47"
       # Public build-time settings, inlined into the JS bundle. None is a secret.
       EXPO_PUBLIC_PRICE_LABEL: "₹499"
       EXPO_PUBLIC_PAYMENT_SERVER_URL: "https://kalquira-payments.vercel.app"
@@ -197,6 +200,25 @@ jobs:
           path: artifacts/*
           if-no-files-found: error
           retention-days: 30
+
+      # Play rejects the upload with "This App Bundle is signed with the wrong
+      # key" when the keystore secret holds a different certificate, so catch it
+      # here instead of burning a Play Console attempt.
+      - name: Check the bundle is signed with the Play upload key
+        run: |-
+          EXPECTED="$(printf '%s' "$PLAY_UPLOAD_KEY_SHA1" | tr -d ':[:space:]' | tr '[:lower:]' '[:upper:]')"
+          AAB="$(ls artifacts/*.aab)"
+          ACTUAL="$(keytool -printcert -jarfile "$AAB" \
+            | sed -n 's/^[[:space:]]*SHA1: //p' | head -1 | tr -d ':[:space:]' | tr '[:lower:]' '[:upper:]')"
+          echo "AAB:    $AAB"
+          echo "SHA-1:  ${ACTUAL:-<none>}"
+          echo "wanted: $EXPECTED"
+          if [[ -z "$ACTUAL" || "$ACTUAL" != "$EXPECTED" ]]; then
+            echo "::error title=Wrong signing key::The bundle is not signed with the Play upload key." >&2
+            echo "Re-create ANDROID_KEYSTORE_BASE64 from my-upload-key.keystore:" >&2
+            echo "  base64 -w0 my-upload-key.keystore" >&2
+            exit 1
+          fi
 
       # Play requires the bundle to be signed with the upload key. The service
       # account is a Play Console API user with "Release to testing tracks" (or
