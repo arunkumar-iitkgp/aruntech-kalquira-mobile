@@ -32,7 +32,7 @@ jobs:
   build:
     name: Build release APK + AAB
     runs-on: ubuntu-latest
-    timeout-minutes: 45
+    timeout-minutes: 60
     env:
       CI: "1"
       EXPO_NO_TELEMETRY: "1"
