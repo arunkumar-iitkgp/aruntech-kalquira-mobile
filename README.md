@@ -120,11 +120,28 @@ The server routes are:
 
 ## Build the installable APK
 
-On this machine, with the Android SDK installed (no EAS account needed):
+With the Android SDK installed (no EAS account needed), configure the upload key
+in `~/.gradle/gradle.properties` (never commit this file):
 
-```bash
-cd android && ./gradlew assembleRelease   # → android/app/build/outputs/apk/release/app-release.apk
+```properties
+MYAPP_UPLOAD_STORE_FILE=my-upload-key.keystore
+MYAPP_UPLOAD_KEY_ALIAS=my-key-alias
+MYAPP_UPLOAD_STORE_PASSWORD=<keystore-password>
+MYAPP_UPLOAD_KEY_PASSWORD=<key-password>
 ```
+
+The keystore belongs at `android/app/my-upload-key.keystore`. Then build locally:
+
+```powershell
+cd android
+.\gradlew.bat assembleRelease bundleRelease
+```
+
+The generated release build uses `app.json` version `1.0.3` and version code `4`,
+and signs with the upload key when the properties above are configured. Local
+release tasks fail if those properties are missing rather than creating a
+debug-signed artifact. GitHub Actions injects the upload key from repository
+secrets; development builds continue to use the debug key.
 
 Or in the cloud:
 
@@ -133,25 +150,24 @@ npx eas-cli@latest build --platform android --profile preview
 ```
 
 Both produce an installable **APK** (`preview` is internal distribution). The
-Android package is `com.kidsplay.app`, which matches the registered Firebase
-Android app in `google-services.json`. Copy the APK to the phone and open it; the
-local build is signed with the debug keystore, so allow "install unknown apps"
-once.
+Android package is `com.yourname.kidsplay`, which matches the registered Firebase
+Android app in `google-services.json`. Copy the APK to the phone and open it;
+allow "install unknown apps" once.
 
 ### "I installed the new build but nothing changed"
 
 Android silently refuses to replace an app that was signed with a **different
 key**, and the old copy stays on the phone instead — `adb install` and the
 file manager report the failure, but opening the APK once and tapping through
-can look like a no-op. The locally built APK is debug-signed, the CI/EAS and
-Play builds are upload-key-signed, so the two can never upgrade each other.
+can look like a no-op. Local release builds use the upload key when configured;
+development builds use the debug key.
 
 If a new build does not appear:
 
-1. Run `adb install -r <apk>` (or `adb shell dumpsys package com.kidsplay.app |
+1. Run `adb install -r <apk>` (or `adb shell dumpsys package com.yourname.kidsplay |
    grep -E "versionCode|signatures"`) and read the error instead of tapping the
    APK.
-2. Uninstall the old copy first (`adb uninstall com.kidsplay.app`) when switching
+2. Uninstall the old copy first (`adb uninstall com.yourname.kidsplay`) when switching
    between a debug-signed and an upload-key-signed build. Uninstalling clears
    app data, so download any offline packs again.
 3. Prefer the `kalquira-release` **APK + AAB** artifact from the Actions run of
@@ -168,7 +184,7 @@ Google Play when the Play service-account secret is configured. The Play app is 
 under the developer account **ArunTech Labs** (set that name in Play Console →
 Account details; it is not an app setting).
 
-1. Create the app in Play Console with package name `com.kidsplay.app` — the
+1. Create the app in Play Console with package name `com.yourname.kidsplay` — the
    same value as `app.json → expo.android.package`. Changing the package after
    the first upload creates a different app and breaks Google Sign-In.
 2. Complete the store listing, content rating, data-safety form and the
@@ -192,7 +208,7 @@ Account details; it is not an app setting).
    key”*:
 
    ```bash
-   # Expected upload certificate for com.kidsplay.app
+   # Expected upload certificate for com.yourname.kidsplay
    # SHA-1: 48:65:32:1A:64:43:93:B1:25:0C:D8:40:42:5F:45:B7:7D:89:F8:47
    base64 -w0 my-upload-key.keystore   # paste the output into ANDROID_KEYSTORE_BASE64
 
@@ -244,9 +260,12 @@ password.
 
    Google matches the app by `android.package` + fingerprint, so the fingerprint
    must sit on the Android app whose package name equals `android.package` in
-   `app.json`. Renaming the app is safe (that is only `expo.name`); changing
-   `android.package` makes every installed build fail with `DEVELOPER_ERROR`
-   until that new package is registered too.
+   `app.json` (`com.yourname.kidsplay`). Renaming the app is safe (that is only
+   `expo.name`); changing `android.package` makes every installed build fail with
+   `DEVELOPER_ERROR` until that new package is registered too, **including the
+   upload key's SHA-1** (`48:65:32:1A:64:43:93:B1:25:0C:D8:40:42:5F:45:B7:7D:89:F8:47`).
+   `google-services.json` only carries the fingerprints Firebase had when it was
+   downloaded, so after adding one there, download the file again and commit it.
 
    `npm run fingerprints` prints the SHA-1 and SHA-256 of the local keystores to
    paste there (EAS-built APKs are signed with a key on Expo's servers, which the

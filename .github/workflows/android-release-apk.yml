@@ -37,7 +37,7 @@ jobs:
       CI: "1"
       EXPO_NO_TELEMETRY: "1"
       ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
-      # SHA-1 of the upload key Play Console expects for com.kidsplay.app
+      # SHA-1 of the upload key Play Console expects for com.yourname.kidsplay
       # (my-upload-key.keystore, alias my-key-alias). Google rejects a bundle
       # signed by any other certificate, so the build fails here instead.
       PLAY_UPLOAD_KEY_SHA1: "48:65:32:1A:64:43:93:B1:25:0C:D8:40:42:5F:45:B7:7D:89:F8:47"
@@ -228,7 +228,9 @@ jobs:
             echo "apksigner at ${candidate} failed:" >&2
             printf '%s\n' "$APK_ERR" >&2
           done < <(
-            ls -d "$SDK"/build-tools/*/ 2>/dev/null | sort -Vr | sed 's|/*$|/apksigner|'
+            # `|| true`: with -e a missing SDK would kill this subshell before
+            # the apksigner on PATH was ever tried.
+            ls -d "$SDK"/build-tools/*/ 2>/dev/null | sort -Vr | sed 's|/*$|/apksigner|' || true
             command -v apksigner || true
           )
 
@@ -239,8 +241,13 @@ jobs:
           fi
           echo "apksigner: ${APKSIGNER}"
 
+          # build-tools 37 renamed the signer label in --print-certs output from
+          # "Signer #1 certificate SHA-1 digest:" to "V2 Signer: ..." (and
+          # "V3.0 Signer: ..." for v3-signed APKs). Matching the old prefix
+          # alone read an empty digest from a correctly signed APK and failed
+          # the job, so match the digest label instead of the signer prefix.
           APK_SHA1="$(printf '%s\n' "$APK_CERTS" \
-            | sed -n 's/.*Signer #1 certificate SHA-1 digest: //p' | head -1 | normalize)"
+            | sed -n -E 's/.*certificate SHA-1 digest:[[:space:]]*//p' | head -1 | normalize)"
           AAB_SHA1="$(keytool -printcert -jarfile "$AAB" \
             | sed -n 's/^[[:space:]]*SHA1: //p' | head -1 | normalize)"
           if [[ -z "$APK_SHA1" ]]; then

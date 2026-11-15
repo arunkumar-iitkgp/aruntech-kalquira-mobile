@@ -10,6 +10,7 @@
       "supportsTablet": true
     },
     "android": {
+      "versionCode": 4,
       "adaptiveIcon": {
         "backgroundColor": "#E6F4FE",
         "foregroundImage": "./assets/android-icon-foreground.png",
@@ -17,7 +18,7 @@
         "monochromeImage": "./assets/android-icon-monochrome.png"
       },
       "predictiveBackGestureEnabled": false,
-      "package": "com.kidsplay.app",
+      "package": "com.yourname.kidsplay",
       "googleServicesFile": "./google-services.json"
     },
     "web": {
@@ -45,7 +46,8 @@
           "microphonePermission": false
         }
       ],
-      "expo-asset"
+      "expo-asset",
+      "./plugins/withAndroidReleaseBuild"
     ],
     "scheme": "kalquira",
     "extra": {

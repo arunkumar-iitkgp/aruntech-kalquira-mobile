@@ -94,7 +94,7 @@ Or in the cloud:
 npx eas-cli@latest build --platform android --profile preview
 ```
 
-Both produce an installable **APK** (`preview` is internal distribution). TheAndroid package is `com.kidsplay.app`, which matches the registered Firebase Android app in `google-services.json`. Copy the APK to the phone and open it; the local build is signed with the debug keystore, so allow "install unknown apps" once.
+Both produce an installable **APK** (`preview` is internal distribution). The Android package is `com.yourname.kidsplay`, which matches the registered Firebase Android app in `google-services.json`. Copy the APK to the phone and open it; the local build is signed with the debug keystore, so allow "install unknown apps" once.
 
 ## Signing in
 
