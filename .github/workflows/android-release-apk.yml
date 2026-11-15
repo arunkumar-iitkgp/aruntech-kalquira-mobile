@@ -68,6 +68,12 @@ jobs:
       - name: Install dependencies
         run: npm ci
 
+      # Expo Doctor catches the mismatched/missing native dependencies that
+      # otherwise surface as confusing Gradle errors several minutes into the
+      # build (for example the expo-asset peer dependency expo-audio needs).
+      - name: Expo Doctor
+        run: npx expo-doctor
+
       # android/ is generated (Continuous Native Generation) and is gitignored,
       # so the native project is created here from app.json + config plugins.
       # google-services.json is committed as it is required by the google-services
@@ -188,16 +194,60 @@ jobs:
       # "This App Bundle is signed with the wrong key".
       - name: Verify artifacts are signed with the Play upload key
         run: |-
+          set -u -o pipefail
           normalize() { tr -d ':[:space:]' | tr '[:lower:]' '[:upper:]'; }
           EXPECTED="$(printf '%s' "${PLAY_UPLOAD_KEY_SHA1}" | normalize)"
           APK="$(ls artifacts/*.apk)"
           AAB="$(ls artifacts/*.aab)"
-          BUILD_TOOLS="${ANDROID_HOME}/build-tools/$(ls "${ANDROID_HOME}/build-tools" | sort -V | tail -1)"
 
-          APK_SHA1="$("${BUILD_TOOLS}/apksigner" verify --print-certs "$APK" \
+          # Piping apksigner into sed hid its failures: a missing binary, a
+          # build-tools whose apksigner does not run on this JDK, or an APK that
+          # does not verify all became an empty string, printed as
+          # "APK SHA-1: <none>" and reported as a wrong keystore. The AAB hash
+          # was correct in the same run, which proved the key was fine.
+          SDK="${ANDROID_SDK_ROOT:-${ANDROID_HOME:-}}"
+          echo "Android SDK: ${SDK:-<unset>}"
+          if [[ -n "$SDK" ]]; then
+            echo "build-tools: $(ls "$SDK/build-tools" 2>/dev/null | tr '\n' ' ')"
+          fi
+
+          # Newest build-tools first, then any apksigner on PATH. A brand-new
+          # build-tools may ship an apksigner that needs a newer JDK than the
+          # build itself, so fall back instead of failing on the first one.
+          APKSIGNER=""
+          APK_CERTS=""
+          APK_ERR=""
+          while IFS= read -r candidate; do
+            [[ -f "$candidate" ]] || continue
+            if out="$("$candidate" verify --print-certs "$APK" 2>&1)"; then
+              APKSIGNER="$candidate"
+              APK_CERTS="$out"
+              break
+            fi
+            APK_ERR="$(printf '%s\n' "$out" | head -5)"
+            echo "apksigner at ${candidate} failed:" >&2
+            printf '%s\n' "$APK_ERR" >&2
+          done < <(
+            ls -d "$SDK"/build-tools/*/ 2>/dev/null | sort -Vr | sed 's|/*$|/apksigner|'
+            command -v apksigner || true
+          )
+
+          if [[ -z "$APKSIGNER" ]]; then
+            echo "::error title=Cannot verify the APK signature::No apksigner could read a certificate from ${APK}."
+            [[ -n "$APK_ERR" ]] && printf '%s\n' "$APK_ERR" >&2
+            exit 1
+          fi
+          echo "apksigner: ${APKSIGNER}"
+
+          APK_SHA1="$(printf '%s\n' "$APK_CERTS" \
             | sed -n 's/.*Signer #1 certificate SHA-1 digest: //p' | head -1 | normalize)"
           AAB_SHA1="$(keytool -printcert -jarfile "$AAB" \
             | sed -n 's/^[[:space:]]*SHA1: //p' | head -1 | normalize)"
+          if [[ -z "$APK_SHA1" ]]; then
+            printf '%s\n' "$APK_CERTS" >&2
+            echo "::error title=APK certificate not readable::apksigner printed no signer certificate for ${APK}."
+            exit 1
+          fi
 
           echo "APK SHA-1: ${APK_SHA1:-<none>}"
           echo "AAB SHA-1: ${AAB_SHA1:-<none>}"

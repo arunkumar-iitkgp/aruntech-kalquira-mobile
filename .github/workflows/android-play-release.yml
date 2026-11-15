@@ -66,9 +66,25 @@ jobs:
       - run: npm ci
       - run: npx tsc --noEmit
 
+  doctor:
+    name: Expo Doctor
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+      - run: npm ci
+      # Missing or mismatched native dependencies (an uninstalled peer such as
+      # expo-asset, an Expo package behind the SDK patch) break the Gradle build
+      # minutes later with an unrelated-looking error; catch them here first.
+      - run: npx expo-doctor
+
   build-aab:
     name: Build signed AAB
-    needs: [lint, typecheck]
+    needs: [lint, typecheck, doctor]
     runs-on: ubuntu-latest
     timeout-minutes: 45
     env:
