@@ -1,8 +1,8 @@
 /**
  * Public Firebase client configuration for the Kids Play project (`kidsplay-a7433`).
  * That project lives entirely on the Google/Firebase side and is what the user
- * actually signs in with. The app's display name, payment server and Razorpay
- * branding are all Kalquira — they sit on top of this Kids Play project.
+ * actually signs in with. The app's display name, purchase server and Kalquira
+ * branding sit on top of this Kids Play project.
  *
  * These identifiers are not secrets: they are the same values that live inside
  * `google-services.json`, which ships in every copy of the APK. Security comes
@@ -29,14 +29,12 @@ export const firebaseConfig = {
  */
 export const googleWebClientId = process.env.EXPO_PUBLIC_GOOGLE_WEB_CLIENT_ID ?? '';
 
-/** Base URL of the payment server in `server/` (no trailing slash). */
+/**
+ * Base URL of the server in `server/` (no trailing slash). It verifies Google
+ * Play purchase tokens and writes the signed entitlement claims; prices are
+ * fetched from Play on the device, never from here.
+ */
 export const paymentServerUrl = (process.env.EXPO_PUBLIC_PAYMENT_SERVER_URL ?? '').replace(/\/+$/, '');
-
-/** Shown on the paywall. Keep in sync with the server's PRICE_PAISE. */
-export const priceLabel = process.env.EXPO_PUBLIC_PRICE_LABEL ?? '₹499';
-
-/** Deep link the checkout browser returns to when it is done. */
-export const purchaseReturnUrl = 'kalquira://purchase';
 
 /** Games every signed-in account can play for free, per class. */
 export const freeActivitiesPerClass = 2;

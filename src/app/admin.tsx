@@ -312,7 +312,7 @@ export default function AdminScreen() {
       <View style={styles.card}>
         <Text style={styles.cardTitle}>Give access</Text>
         <Text style={styles.cardSub}>
-          Unlock every class (the ₹499 plan) or one class, for a year. Leave days empty for the
+          Unlock every class (the Family Pass) or one class, for a year. Leave days empty for the
           full 365 days.
         </Text>
 

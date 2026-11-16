@@ -18,9 +18,9 @@ import { ENTITLEMENT_CACHE_KEY as CACHE_KEY } from '@/lib/storageKeys';
 import type { Grade } from '@/theme';
 
 /**
- * Every ₹499 block is bought on its own and stored in a signed claim: one class
- * in `classAccess`, the Trace & Write pack in `traceAccess`. Existing
- * full-access `premium` claims still unlock everything:
+ * Every Google Play purchase is recorded in a signed claim: the single-class
+ * plan in `classAccess`, the Nursery plan in `traceAccess`, and the Family Pass
+ * or Lifetime in `premium` (which also covers the Nursery Trace & Write pack):
  *
  *   premium: true, premiumUntil: 1830000000000
  *   classAccess: { "2": 1830000000000 }

@@ -10,9 +10,9 @@ import {
   View,
 } from 'react-native';
 import { PageWrap, Screen, TopBar } from '@/components/ui';
-import { priceLabel } from '@/config/firebase';
 import { requestFullAccess, requestsConfigured } from '@/lib/access';
 import { useAuth } from '@/lib/auth';
+import { useBilling } from '@/lib/billing';
 import { useEntitlement } from '@/lib/entitlement';
 import { colors, shadow } from '@/theme';
 
@@ -22,6 +22,8 @@ const formatUntil = (value: number | null) =>
 export default function AccessRequestScreen() {
   const router = useRouter();
   const { user } = useAuth();
+  const { priceFor } = useBilling();
+  const familyPrice = priceFor('kalquira_tier_2');
   const {
     owner,
     fullAccess,
@@ -107,8 +109,8 @@ export default function AccessRequestScreen() {
       : requestStatus === 'pending'
         ? `Your request${requestedAt ? ` from ${new Date(requestedAt).toLocaleDateString()}` : ''} is waiting for the owner. Every class opens as soon as they approve it.`
         : requestStatus === 'denied'
-          ? `The owner did not approve the request. You can ask again, or pay ${priceLabel} per class or for Trace & Write.`
-          : `Full access is locked. Ask the owner, or pay ${priceLabel} for one class or Trace & Write for a year.`;
+          ? 'The owner did not approve the request. You can ask again, or open the plans to unlock every class.'
+          : `Full access is locked. Ask the owner, or open the plans to unlock every class${familyPrice ? ` (${familyPrice})` : ''}.`;
 
   return (
     <Screen>
@@ -196,11 +198,13 @@ export default function AccessRequestScreen() {
 
                 <Pressable
                   accessibilityRole="button"
-                  accessibilityLabel={`Pay ${priceLabel} for full access`}
+                  accessibilityLabel="See the plans for full access"
                   onPress={() => router.push('/paywall')}
                   style={({ pressed }) => [styles.secondary, pressed && styles.pressed]}
                 >
-                  <Text style={styles.secondaryText}>Pay {priceLabel} instead</Text>
+                  <Text style={styles.secondaryText}>
+                    {familyPrice ? `See plans · from ${familyPrice}` : 'See plans instead'}
+                  </Text>
                 </Pressable>
               </>
             )}

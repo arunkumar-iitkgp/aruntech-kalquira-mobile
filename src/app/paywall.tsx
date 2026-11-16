@@ -10,228 +10,238 @@ import {
   View,
 } from 'react-native';
 import { PageWrap, Screen, TopBar } from '@/components/ui';
-import { priceLabel } from '@/config/firebase';
-import { requestsConfigured } from '@/lib/access';
+import { freeActivitiesPerClass } from '@/config/firebase';
 import { describeAuthError, useAuth } from '@/lib/auth';
-import { CLASS_GRADES, useEntitlement } from '@/lib/entitlement';
+import { useBilling } from '@/lib/billing';
 import {
-  CheckoutError,
-  paymentsConfigured,
-  startCheckout,
-  targetName,
-  type PurchaseTarget,
-} from '@/lib/purchase';
+  NURSERY_TARGET,
+  PLANS,
+  TIERS,
+  tierIdForTarget,
+  type Tier,
+  type TierId,
+} from '@/lib/billing/catalog';
+import { CLASS_ACTIVITIES } from '@/data/activities';
+import { useEntitlement } from '@/lib/entitlement';
 import { classInfo, colors, shadow, type Grade } from '@/theme';
 
-const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+const NAVY = '#12294B';
+const NURSERY_ACCENT = '#7048E8';
+const NURSERY_SOFT = '#EDE7FF';
+const NAVY_TEXT = '#FFFFFF';
 
-const TRACE_ACCENT = '#7048E8';
-const TRACE_SOFT = '#EFE9FF';
-const TRACE_EMOJI = '✍️';
-
-const formatUntil = (value: number | null) =>
-  value ? new Date(value).toLocaleDateString() : 'active';
+const CLASS_GRADES: Grade[] = [1, 2, 3, 4, 5];
 
 const readGrade = (value: string | string[] | undefined): Grade | null => {
   const parsed = Number(Array.isArray(value) ? value[0] : value);
   return Number.isInteger(parsed) && parsed >= 1 && parsed <= 5 ? (parsed as Grade) : null;
 };
 
-const targetKey = (target: PurchaseTarget) =>
-  target.kind === 'trace' ? 'trace' : `class-${target.grade}`;
+const formatUntil = (value: number | null) =>
+  value ? new Date(value).toLocaleDateString() : 'active';
 
-/** One ₹499 block: Trace & Write, or one class. */
-function PurchaseBlock({
-  emoji,
-  title,
-  subtitle,
-  note,
-  accent,
-  soft,
-  open,
-  until,
-  focused,
-  busy,
-  disabled,
-  onPay,
-  onOpen,
+const termLabel = (tier: Tier) => (tier.kind === 'lifetime' ? 'once' : '/year');
+
+const planTitle = (tier: Tier) => (tier.kind === 'family' ? 'all classes' : tier.title);
+
+/** One plan row: Family Pass (dark anchor), Single class and Lifetime. */
+function PlanCard({
+  tier,
+  price,
+  selected,
+  active,
+  onSelect,
 }: {
-  emoji: string;
-  title: string;
-  subtitle: string;
-  note?: string;
-  accent: string;
-  soft: string;
-  open: boolean;
-  until: number | null;
-  focused?: boolean;
-  busy: boolean;
-  disabled: boolean;
-  onPay: () => void;
-  onOpen: () => void;
+  tier: Tier;
+  price: string | null;
+  selected: boolean;
+  active: boolean;
+  onSelect: () => void;
 }) {
+  const anchor = tier.kind === 'family';
+  const ink = anchor ? NAVY_TEXT : colors.ink;
+  const sub = anchor ? 'rgba(255,255,255,0.72)' : colors.muted;
+
   return (
     <Pressable
-      accessibilityRole="button"
-      accessibilityLabel={
-        open ? `Open ${title}` : `Pay ${priceLabel} for ${title}, one year`
-      }
-      accessibilityState={{ disabled: !open && disabled }}
-      disabled={!open && disabled}
-      onPress={open ? onOpen : onPay}
+      accessibilityRole="radio"
+      accessibilityState={{ selected, checked: selected }}
+      accessibilityLabel={`${tier.title}, ${price ?? 'price in Google Play'}, ${tier.subtitle}`}
+      onPress={onSelect}
       style={({ pressed }) => [
-        styles.block,
-        focused && { borderColor: accent, borderWidth: 2.5 },
+        styles.plan,
+        anchor ? styles.planAnchor : styles.planLight,
+        selected && !anchor && styles.planSelected,
         pressed && styles.pressed,
       ]}
     >
-      <View style={styles.blockHead}>
-        <View style={[styles.blockBadge, { backgroundColor: soft }]}>
-          <Text style={styles.blockEmoji}>{emoji}</Text>
-        </View>
-        <View style={styles.blockText}>
-          <Text style={styles.blockTitle}>{title}</Text>
-          <Text style={styles.blockSub}>{subtitle}</Text>
-        </View>
+      <View style={styles.planRow}>
         <View
           style={[
-            styles.statePill,
-            open ? styles.statePillOpen : { backgroundColor: soft },
+            styles.radio,
+            anchor && styles.radioAnchor,
+            selected && styles.radioOn,
+            selected && anchor && styles.radioOnAnchor,
           ]}
         >
-          <Text
-            style={[
-              styles.statePillText,
-              open ? styles.statePillTextOpen : { color: accent },
-            ]}
-          >
-            {open ? '✓ Open' : priceLabel}
-          </Text>
+          {selected ? <View style={[styles.radioDot, anchor && styles.radioDotAnchor]} /> : null}
+        </View>
+
+        <View style={styles.planText}>
+          <View style={styles.planTitleRow}>
+            <Text style={[styles.planTitle, { color: ink }]}>{tier.title}</Text>
+            {tier.badge ? (
+              <View style={styles.badge}>
+                <Text style={styles.badgeText}>{tier.badge}</Text>
+              </View>
+            ) : null}
+            {active ? (
+              <View style={styles.activeChip}>
+                <Text style={styles.activeChipText}>Active</Text>
+              </View>
+            ) : null}
+          </View>
+          <Text style={[styles.planSub, { color: sub }]}>{tier.subtitle}</Text>
+        </View>
+
+        <View style={styles.priceWrap}>
+          <Text style={[styles.price, { color: ink }]}>{price ?? '—'}</Text>
+          <Text style={[styles.priceSuffix, { color: sub }]}>{termLabel(tier)}</Text>
         </View>
       </View>
-
-      {note ? <Text style={styles.blockNote}>{note}</Text> : null}
-
-      {open ? (
-        <>
-          <Text style={styles.blockUntil}>
-            {until ? `Paid until ${formatUntil(until)}` : 'Open on this account'}
-          </Text>
-          <View style={[styles.blockButton, { backgroundColor: soft }]}>
-            <Text style={[styles.blockButtonText, { color: accent }]}>Open</Text>
-          </View>
-        </>
-      ) : (
-        <View
-          style={[
-            styles.blockButton,
-            { backgroundColor: accent },
-            disabled && styles.pressed,
-          ]}
-        >
-          {busy ? (
-            <ActivityIndicator color="#FFFFFF" />
-          ) : (
-            <Text style={[styles.blockButtonText, styles.blockPayText]}>
-              {paymentsConfigured ? `Pay ${priceLabel} · one year` : 'Pay & unlock'}
-            </Text>
-          )}
-        </View>
-      )}
     </Pressable>
   );
 }
 
 export default function PaywallScreen() {
-  const params = useLocalSearchParams<{ grade?: string | string[] }>();
+  const params = useLocalSearchParams<{
+    grade?: string | string[];
+    target?: string | string[];
+  }>();
   const router = useRouter();
   const focusedGrade = readGrade(params.grade);
+  // The tracing screen links here with `target=nursery`, so a parent who only
+  // wants Nursery lands on its own product instead of the Family Pass.
+  const wantsNursery =
+    (Array.isArray(params.target) ? params.target[0] : params.target) === NURSERY_TARGET;
   const { user, signOut, deleteAccount } = useAuth();
   const {
     owner,
     refresh,
-    checking,
+    unlockedClasses,
     isClassUnlocked,
     classUntil,
+    fullAccess,
+    fullAccessUntil,
     traceUnlocked,
     traceUntil,
-    requestStatus,
   } = useEntitlement();
+  const {
+    available,
+    connected,
+    loadingPrices,
+    busyTier,
+    restoring,
+    error: billingError,
+    clearError,
+    priceFor,
+    buy,
+    restore,
+  } = useBilling();
 
-  const [busyKey, setBusyKey] = useState<string | null>(null);
-  const [checkingPaid, setCheckingPaid] = useState(false);
-  const [signingOut, setSigningOut] = useState(false);
+  const [selectedTier, setSelectedTier] = useState<TierId>(
+    wantsNursery ? 'kalquira_nursery' : 'kalquira_tier_2',
+  );
+  const [selectedGrade, setSelectedGrade] = useState<Grade>(focusedGrade ?? 1);
   const [message, setMessage] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [signingOut, setSigningOut] = useState(false);
   const [confirmingDelete, setConfirmingDelete] = useState(false);
   const [deleting, setDeleting] = useState(false);
   const [deleteError, setDeleteError] = useState<string | null>(null);
 
-  const working = busyKey !== null || checkingPaid || checking;
-  const stillLocked = !traceUnlocked || CLASS_GRADES.some((grade) => !isClassUnlocked(grade));
+  const tier = TIERS.find((entry) => entry.id === selectedTier) ?? TIERS[0];
+  const price = priceFor(tier.id);
+  const working = busyTier !== null || restoring;
+  const totalActivities = CLASS_GRADES.reduce(
+    (sum, grade) => sum + CLASS_ACTIVITIES[grade].length,
+    0,
+  );
+  const planActive = fullAccess || unlockedClasses.length > 0 || traceUnlocked;
+  const individualPlan = tier.kind === 'single' || tier.kind === 'nursery';
+  const nurseryPrice = priceFor('kalquira_nursery');
+  const classPrice = priceFor('kalquira_tier_1');
 
-  /** Claims are updated by the server; give it a few seconds to land. */
-  const checkUntilUnlocked = async (target: PurchaseTarget, attempts: number) => {
-    for (let attempt = 0; attempt < attempts; attempt += 1) {
-      const snapshot = await refresh(true);
-      const opened =
-        target.kind === 'trace' ? snapshot.trace : snapshot.classes.includes(target.grade);
-      if (opened) return true;
-      await wait(2000);
-    }
-    return false;
-  };
+  const tierActive = (entry: Tier) =>
+    entry.kind === 'nursery'
+      ? traceUnlocked
+      : entry.kind === 'single'
+        ? unlockedClasses.length > 0
+        : fullAccess;
 
-  const pay = async (target: PurchaseTarget) => {
-    if (busyKey !== null) return;
+  const pay = async () => {
+    if (working) return;
     setError(null);
     setMessage(null);
-    setBusyKey(targetKey(target));
+    clearError();
     try {
-      const outcome = await startCheckout(target);
+      const outcome = await buy(tier.id, {
+        grade: tier.kind === 'single' ? selectedGrade : undefined,
+      });
       if (outcome === 'cancelled') {
-        setMessage('Checkout closed. If the payment went through, tap “I have paid”.');
+        setMessage('Google Play was closed. Nothing was charged.');
         return;
       }
-
-      setMessage(`Payment received. Confirming ${targetName(target)} access…`);
-      if (await checkUntilUnlocked(target, 8)) {
-        Alert.alert(
-          `${targetName(target)} unlocked 🎉`,
-          `${targetName(target)} is open for one year.`,
-        );
-        router.replace('/');
-      } else {
+      if (outcome === 'pending') {
         setMessage(
-          'Payment is still confirming. This normally takes under a minute — tap “I have paid” again shortly.',
+          'Google Play is waiting for your payment to clear. Your classes open as soon as it does.',
         );
+        return;
       }
-    } catch (checkoutError) {
-      setError(
-        checkoutError instanceof CheckoutError
-          ? checkoutError.message
-          : 'Could not start the payment. Please try again.',
+      await refresh(true);
+      Alert.alert(
+        `${tier.title} unlocked 🎉`,
+        tier.kind === 'single'
+          ? `Class ${selectedGrade} is open now.`
+          : tier.kind === 'nursery'
+            ? 'Nursery Trace & Write is open now.'
+            : tier.kind === 'lifetime'
+              ? 'Every class and Nursery are open for good.'
+              : 'Every class and Nursery are open for one year.',
       );
-    } finally {
-      setBusyKey(null);
+      router.replace('/');
+    } catch (purchaseError) {
+      setError(
+        purchaseError instanceof Error && purchaseError.message
+          ? purchaseError.message
+          : 'Could not start the Google Play purchase. Please try again.',
+      );
     }
   };
 
-  const checkAgain = async () => {
+  const restorePurchases = async () => {
+    if (working) return;
     setError(null);
     setMessage(null);
-    setCheckingPaid(true);
+    clearError();
     try {
-      const snapshot = await refresh(true);
-      if (snapshot.trace || snapshot.classes.length > 0) {
-        Alert.alert('Access updated 🎉', 'Every block you paid for is open for one year.');
-      } else {
-        setMessage(
-          'Still locked. Use the same email you paid with, or ask the owner — approvals can take a little while.',
-        );
+      const outcome = await restore();
+      if (outcome === 'unavailable') {
+        setMessage('Open the app on Android to restore purchases from Google Play.');
+        return;
       }
-    } finally {
-      setCheckingPaid(false);
+      if (outcome === 'none') {
+        setMessage('No purchase found on this Google account.');
+        return;
+      }
+      await refresh(true);
+      setMessage('Your purchase is back. Every class it covers is open again.');
+    } catch (restoreError) {
+      setError(
+        restoreError instanceof Error && restoreError.message
+          ? restoreError.message
+          : 'Could not restore purchases. Please try again.',
+      );
     }
   };
 
@@ -257,12 +267,14 @@ export default function PaywallScreen() {
     }
   };
 
+  const shownError = error ?? billingError;
+
   return (
     <Screen>
       <TopBar
-        title="Unlock a block"
-        subtitle={`${priceLabel} each · one year`}
-        accent={focusedGrade === null ? TRACE_ACCENT : classInfo[focusedGrade].color}
+        title="Unlock every class"
+        subtitle={connected ? 'Google Play · buy once' : 'Plans'}
+        accent={NAVY}
       />
 
       <ScrollView contentContainerStyle={styles.scroll} showsVerticalScrollIndicator={false}>
@@ -272,7 +284,7 @@ export default function PaywallScreen() {
               <Text style={styles.emoji}>👑</Text>
               <Text style={styles.title}>Owner access</Text>
               <Text style={styles.body}>
-                {`Every class and Trace & Write are unlocked for ${user?.email ?? 'this account'} — free, forever, no payment needed.`}
+                {`Every class and Nursery are unlocked for ${user?.email ?? 'this account'} — free, forever, no payment needed.`}
               </Text>
               <Pressable
                 accessibilityRole="button"
@@ -285,117 +297,230 @@ export default function PaywallScreen() {
             </View>
           ) : (
             <>
-              <View style={styles.card}>
-                <Text style={styles.emoji}>🎁</Text>
-                <Text style={styles.kicker}>PAY AS YOU GO</Text>
-                <Text style={styles.title}>{priceLabel} per block</Text>
-                <Text style={styles.body}>
-                  Trace & Write and each class are separate one-year blocks. Pay for only the
-                  one your child needs — buying one block does not unlock the others.
+              <View style={styles.hero}>
+                <Text style={styles.kicker}>KALQUIRA · CLASSES 1–5</Text>
+                <Text style={styles.heroTitle}>All 5 classes,{'\n'}one price</Text>
+                <Text style={styles.heroSub}>
+                  Your child keeps every star and every bit of progress. Choose how you would like
+                  to keep playing.
                 </Text>
+              </View>
 
-                <View style={styles.priceRow}>
-                  <Text style={styles.price}>{priceLabel}</Text>
-                  <Text style={styles.priceNote}>each block · one year</Text>
+              <View style={styles.features}>
+                <View style={[styles.feature, { backgroundColor: colors.goodSoft }]}>
+                  <Text style={styles.featureEmoji}>🎯</Text>
+                  <Text style={styles.featureTitle}>{totalActivities} activities</Text>
+                  <Text style={styles.featureSub}>across all 5 classes</Text>
+                </View>
+                <View style={[styles.feature, { backgroundColor: '#EDE7FF' }]}>
+                  <Text style={styles.featureEmoji}>👶</Text>
+                  <Text style={styles.featureTitle}>3 children</Text>
+                  <Text style={styles.featureSub}>separate progress each</Text>
+                </View>
+                <View style={[styles.feature, { backgroundColor: colors.goldSoft }]}>
+                  <Text style={styles.featureEmoji}>✍️</Text>
+                  <Text style={styles.featureTitle}>Nursery</Text>
+                  <Text style={styles.featureSub}>Trace &amp; Write included</Text>
+                </View>
+                <View style={[styles.feature, { backgroundColor: '#E3F0FF' }]}>
+                  <Text style={styles.featureEmoji}>📶</Text>
+                  <Text style={styles.featureTitle}>Works offline</Text>
+                  <Text style={styles.featureSub}>no ads, ever</Text>
                 </View>
               </View>
 
-              <Text style={styles.sectionTitle}>Choose a block</Text>
-              <Text style={styles.sectionHint}>
-                Tap the block you need — Razorpay opens for that ₹499 payment.
-              </Text>
-
-              {message ? <Text style={styles.message}>{message}</Text> : null}
-              {error ? <Text style={styles.error}>{error}</Text> : null}
-
-              <PurchaseBlock
-                emoji={TRACE_EMOJI}
-                title="Trace & Write"
-                subtitle="Nursery · A–Z, a–z and 1–20"
-                note="A B C, a b c and 1 2 3 are free. Every other letter and number needs this block."
-                accent={TRACE_ACCENT}
-                soft={TRACE_SOFT}
-                open={traceUnlocked}
-                until={traceUntil}
-                busy={busyKey === 'trace'}
-                disabled={working}
-                onPay={() => pay({ kind: 'trace' })}
-                onOpen={() => router.push('/tracing')}
-              />
-
-              {CLASS_GRADES.map((grade) => {
-                const info = classInfo[grade];
-                return (
-                  <PurchaseBlock
-                    key={grade}
-                    emoji={info.emoji}
-                    title={info.name}
-                    subtitle="Every game and test paper · one year"
-                    note="Two games in this class stay free. The block opens all of them."
-                    accent={info.color}
-                    soft={info.soft}
-                    open={isClassUnlocked(grade)}
-                    until={classUntil(grade)}
-                    focused={focusedGrade === grade}
-                    busy={busyKey === `class-${grade}`}
-                    disabled={working}
-                    onPay={() => pay({ kind: 'class', grade })}
-                    onOpen={() => router.push(`/class/${grade}`)}
-                  />
-                );
-              })}
-
-              {!paymentsConfigured ? (
-                <View style={styles.infoBox}>
-                  <Text style={styles.infoText}>
-                    Online payment is not connected yet. Ask the owner to activate this account
-                    ({user?.email ?? 'your email'}), then try again.
+              {planActive ? (
+                <View style={styles.statusCard}>
+                  <Text style={styles.statusTitle}>
+                    {fullAccess
+                      ? 'Full access is active'
+                      : unlockedClasses.length > 0
+                        ? `Class ${unlockedClasses[0]} is active`
+                        : 'Nursery is active'}
+                  </Text>
+                  <Text style={styles.statusBody}>
+                    {fullAccess
+                      ? `Every class opens until ${formatUntil(fullAccessUntil)}.`
+                      : unlockedClasses.length > 0
+                        ? `Class ${unlockedClasses[0]} opens until ${formatUntil(classUntil(unlockedClasses[0]))}.`
+                        : `Nursery Trace & Write opens until ${formatUntil(traceUntil)}.`}
+                    {traceUnlocked && unlockedClasses.length > 0 && !fullAccess
+                      ? ' Nursery Trace & Write is included.'
+                      : ''}
                   </Text>
                 </View>
               ) : null}
 
-              {stillLocked ? (
-                <Pressable
-                  accessibilityRole="button"
-                  accessibilityLabel="I have paid, check again"
-                  disabled={working}
-                  onPress={checkAgain}
-                  style={({ pressed }) => [
-                    styles.secondary,
-                    (pressed || working) && styles.pressed,
-                  ]}
-                >
-                  {checkingPaid ? (
-                    <ActivityIndicator color={colors.ink} />
-                  ) : (
-                    <Text style={styles.secondaryText}>I have paid — check again</Text>
-                  )}
-                </Pressable>
+              <Text style={styles.sectionTitle}>Choose a plan</Text>
+              <Text style={styles.sectionHint}>
+                One-time payment through Google Play. No auto-renewal.
+              </Text>
+
+              <View accessibilityRole="radiogroup">
+                {PLANS.map((entry) => (
+                  <PlanCard
+                    key={entry.id}
+                    tier={entry}
+                    price={priceFor(entry.id)}
+                    selected={selectedTier === entry.id}
+                    active={tierActive(entry)}
+                    onSelect={() => {
+                      setSelectedTier(entry.id);
+                      setMessage(null);
+                      setError(null);
+                      clearError();
+                    }}
+                  />
+                ))}
+              </View>
+
+              {individualPlan ? (
+                <View style={styles.gradeBox}>
+                  <Text style={styles.gradeLabel}>What should this plan open?</Text>
+                  <View style={styles.gradeRow}>
+                    <Pressable
+                      accessibilityRole="button"
+                      accessibilityState={{ selected: tier.kind === 'nursery' }}
+                      accessibilityLabel={`Nursery Trace & Write${
+                        traceUnlocked ? ', already open' : ''
+                      }${nurseryPrice ? `, ${nurseryPrice}` : ''}`}
+                      onPress={() => {
+                        setSelectedTier('kalquira_nursery');
+                        setMessage(null);
+                        setError(null);
+                        clearError();
+                      }}
+                      style={({ pressed }) => [
+                        styles.gradeChip,
+                        styles.nurseryChip,
+                        { backgroundColor: NURSERY_SOFT },
+                        tier.kind === 'nursery' && {
+                          borderColor: NURSERY_ACCENT,
+                          borderWidth: 2.5,
+                        },
+                        pressed && styles.pressed,
+                      ]}
+                    >
+                      <Text style={styles.nurseryChipText}>👶 Nursery</Text>
+                      <Text style={styles.nurseryChipPrice}>
+                        {nurseryPrice ?? 'Play price'}
+                      </Text>
+                      {traceUnlocked ? <Text style={styles.gradeOpen}>✓</Text> : null}
+                    </Pressable>
+                    {CLASS_GRADES.map((grade) => {
+                      const open = isClassUnlocked(grade);
+                      const chosen = tier.kind === 'single' && selectedGrade === grade;
+                      return (
+                        <Pressable
+                          key={grade}
+                          accessibilityRole="button"
+                          accessibilityState={{ selected: chosen }}
+                          accessibilityLabel={`Class ${grade}${open ? ', already open' : ''}`}
+                          onPress={() => {
+                            setSelectedTier(tierIdForTarget(grade));
+                            setSelectedGrade(grade);
+                            setMessage(null);
+                            setError(null);
+                            clearError();
+                          }}
+                          style={({ pressed }) => [
+                            styles.gradeChip,
+                            { backgroundColor: classInfo[grade].soft },
+                            chosen && { borderColor: classInfo[grade].color, borderWidth: 2.5 },
+                            pressed && styles.pressed,
+                          ]}
+                        >
+                          <Text style={[styles.gradeChipText, { color: classInfo[grade].color }]}>
+                            {grade}
+                          </Text>
+                          {open ? <Text style={styles.gradeOpen}>✓</Text> : null}
+                        </Pressable>
+                      );
+                    })}
+                  </View>
+                  <Text style={styles.gradeNote}>
+                    {tier.kind === 'nursery'
+                      ? `Nursery Trace & Write only${nurseryPrice ? ` · ${nurseryPrice}` : ''}. Classes 1–5 are not included.`
+                      : `Class ${selectedGrade} only${classPrice ? ` · ${classPrice}` : ''}. Nursery and the other four classes are not included.`}
+                  </Text>
+                </View>
               ) : (
-                <Pressable
-                  accessibilityRole="button"
-                  accessibilityLabel="Back to games"
-                  onPress={() => router.replace('/')}
-                  style={({ pressed }) => [styles.secondary, pressed && styles.pressed]}
-                >
-                  <Text style={styles.secondaryText}>Back to games</Text>
-                </Pressable>
+                <Text style={styles.monthNote}>
+                  One payment · every class · GST included
+                </Text>
               )}
 
-              {requestsConfigured && stillLocked ? (
-                <Pressable
-                  accessibilityRole="button"
-                  accessibilityLabel="Ask the owner for access"
-                  onPress={() => router.push('/access')}
-                  style={({ pressed }) => [styles.askLink, pressed && styles.pressed]}
-                >
-                  <Text style={styles.askLinkText}>
-                    {requestStatus === 'pending'
-                      ? 'Request sent ✓ · check owner approval'
-                      : 'No payment? Ask the owner for access'}
-                  </Text>
-                </Pressable>
+              {loadingPrices ? (
+                <Text style={styles.loadingText}>Loading prices from Google Play…</Text>
               ) : null}
+              {!available ? (
+                <Text style={styles.loadingText}>
+                  Purchases open in Google Play on the Android app.
+                </Text>
+              ) : null}
+
+              {message ? <Text style={styles.message}>{message}</Text> : null}
+              {shownError ? <Text style={styles.error}>{shownError}</Text> : null}
+
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel={
+                  price
+                    ? `Unlock ${planTitle(tier)} for ${price}`
+                    : `Unlock ${planTitle(tier)} in Google Play`
+                }
+                accessibilityState={{ disabled: working || !available }}
+                disabled={working || !available}
+                onPress={pay}
+                style={({ pressed }) => [
+                  styles.primary,
+                  (pressed || working || !available) && styles.pressed,
+                ]}
+              >
+                {busyTier !== null ? (
+                  <ActivityIndicator color="#FFFFFF" />
+                ) : (
+                  <Text style={styles.primaryText}>
+                    {tier.kind === 'family'
+                      ? `Unlock all classes${price ? ` — ${price}` : ''}`
+                      : tier.kind === 'lifetime'
+                        ? `Pay once${price ? ` — ${price}` : ''}`
+                        : tier.kind === 'nursery'
+                          ? `Unlock Nursery${price ? ` — ${price}` : ''}`
+                          : `Unlock Class ${selectedGrade}${price ? ` — ${price}` : ''}`}
+                  </Text>
+                )}
+              </Pressable>
+
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel="Keep the free games for today"
+                onPress={() => router.replace('/')}
+                style={({ pressed }) => [styles.freeButton, pressed && styles.pressed]}
+              >
+                <Text style={styles.freeButtonText}>
+                  Keep {freeActivitiesPerClass} free games in every class →
+                </Text>
+              </Pressable>
+
+              <Text style={styles.finePrint}>
+                One-time payment through Google Play. Price includes GST. No subscription, no
+                auto-renewal. Refunds follow Google Play policy.
+              </Text>
+
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel="Restore purchases from Google Play"
+                disabled={working}
+                onPress={restorePurchases}
+                style={({ pressed }) => [styles.restore, pressed && styles.pressed]}
+              >
+                {restoring ? (
+                  <ActivityIndicator color={colors.ink} size="small" />
+                ) : (
+                  <Text style={styles.restoreText}>Restore purchase</Text>
+                )}
+              </Pressable>
             </>
           )}
 
@@ -477,18 +602,18 @@ export default function PaywallScreen() {
             <Text style={styles.privacyTitle}>Your data</Text>
             <Text style={styles.privacyText}>
               Signing in shares your Google name and email. Your account stores that sign-in, the
-              blocks unlocked on it and any request you send to the owner. There are no ads and no
+              plans unlocked on it and any request you send to the owner. There are no ads and no
               analytics.
             </Text>
             <Text style={styles.privacyText}>
               Downloaded test papers are stored on this device with an expiry date, so they can be
               used offline without a connection. Deleting your account removes your email and the
-              blocks unlocked on it for good.
+              plans unlocked on it for good.
             </Text>
             <Text style={styles.privacyText}>
               Stars, best scores and the free games you have played are saved only on this device,
               so they stay after deletion. Uninstalling the app or clearing its data removes them.
-              Payment receipts stay with Razorpay as the law requires.
+              Payment receipts stay with Google Play as the law requires.
             </Text>
           </View>
         </PageWrap>
@@ -501,6 +626,323 @@ const styles = StyleSheet.create({
   scroll: {
     paddingTop: 6,
     paddingBottom: 30,
+  },
+  hero: {
+    paddingHorizontal: 2,
+  },
+  kicker: {
+    fontSize: 11,
+    fontWeight: '900',
+    letterSpacing: 1.4,
+    color: colors.muted,
+  },
+  heroTitle: {
+    fontSize: 34,
+    lineHeight: 38,
+    fontWeight: '900',
+    color: colors.ink,
+    marginTop: 6,
+  },
+  heroSub: {
+    fontSize: 14,
+    lineHeight: 21,
+    color: colors.muted,
+    marginTop: 8,
+    maxWidth: 520,
+  },
+  features: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 10,
+    marginTop: 18,
+  },
+  feature: {
+    flexGrow: 1,
+    flexBasis: '46%',
+    minWidth: 140,
+    borderRadius: 18,
+    padding: 13,
+  },
+  featureEmoji: {
+    fontSize: 20,
+  },
+  featureTitle: {
+    fontSize: 14,
+    fontWeight: '900',
+    color: colors.ink,
+    marginTop: 6,
+  },
+  featureSub: {
+    fontSize: 11,
+    fontWeight: '700',
+    color: colors.muted,
+    marginTop: 2,
+  },
+  statusCard: {
+    backgroundColor: colors.goodSoft,
+    borderRadius: 18,
+    borderWidth: 1,
+    borderColor: colors.good,
+    padding: 14,
+    marginTop: 16,
+  },
+  statusTitle: {
+    fontSize: 15,
+    fontWeight: '900',
+    color: colors.good,
+  },
+  statusBody: {
+    fontSize: 12,
+    lineHeight: 18,
+    color: colors.ink,
+    opacity: 0.8,
+    marginTop: 3,
+  },
+  sectionTitle: {
+    fontSize: 19,
+    fontWeight: '900',
+    color: colors.ink,
+    marginTop: 24,
+  },
+  sectionHint: {
+    fontSize: 12,
+    lineHeight: 18,
+    color: colors.muted,
+    marginTop: 3,
+    marginBottom: 12,
+  },
+  plan: {
+    borderRadius: 20,
+    padding: 16,
+    marginBottom: 10,
+    ...shadow,
+  },
+  planAnchor: {
+    backgroundColor: NAVY,
+  },
+  planLight: {
+    backgroundColor: colors.card,
+    borderWidth: 2,
+    borderColor: colors.line,
+    borderStyle: 'dashed',
+  },
+  planSelected: {
+    borderColor: colors.ink,
+    borderStyle: 'solid',
+  },
+  planRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 12,
+  },
+  radio: {
+    width: 22,
+    height: 22,
+    borderRadius: 11,
+    borderWidth: 2,
+    borderColor: '#C9C3D6',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  radioAnchor: {
+    borderColor: 'rgba(255,255,255,0.55)',
+  },
+  radioOn: {
+    borderColor: '#FFFFFF',
+  },
+  radioOnAnchor: {
+    borderColor: '#FFFFFF',
+  },
+  radioDot: {
+    width: 10,
+    height: 10,
+    borderRadius: 5,
+    backgroundColor: colors.ink,
+  },
+  radioDotAnchor: {
+    backgroundColor: '#FFFFFF',
+  },
+  planText: {
+    flex: 1,
+  },
+  planTitleRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    flexWrap: 'wrap',
+    gap: 6,
+  },
+  planTitle: {
+    fontSize: 18,
+    fontWeight: '900',
+  },
+  badge: {
+    backgroundColor: '#B7E4C7',
+    borderRadius: 999,
+    paddingHorizontal: 8,
+    paddingVertical: 3,
+  },
+  badgeText: {
+    fontSize: 9,
+    fontWeight: '900',
+    letterSpacing: 0.6,
+    color: '#1B4332',
+  },
+  activeChip: {
+    backgroundColor: colors.goodSoft,
+    borderRadius: 999,
+    paddingHorizontal: 8,
+    paddingVertical: 3,
+  },
+  activeChipText: {
+    fontSize: 9,
+    fontWeight: '900',
+    letterSpacing: 0.4,
+    color: colors.good,
+  },
+  planSub: {
+    fontSize: 12,
+    fontWeight: '600',
+    marginTop: 3,
+  },
+  priceWrap: {
+    alignItems: 'flex-end',
+  },
+  price: {
+    fontSize: 22,
+    fontWeight: '900',
+  },
+  priceSuffix: {
+    fontSize: 10,
+    fontWeight: '700',
+    marginTop: 1,
+  },
+  gradeBox: {
+    backgroundColor: colors.card,
+    borderRadius: 20,
+    borderWidth: 1,
+    borderColor: colors.line,
+    padding: 14,
+    marginTop: 4,
+  },
+  gradeLabel: {
+    fontSize: 13,
+    fontWeight: '800',
+    color: colors.ink,
+  },
+  gradeRow: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 8,
+    marginTop: 10,
+  },
+  gradeChip: {
+    width: 52,
+    height: 52,
+    borderRadius: 16,
+    borderWidth: 1.5,
+    borderColor: colors.line,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  gradeChipText: {
+    fontSize: 20,
+    fontWeight: '900',
+  },
+  nurseryChip: {
+    width: 96,
+  },
+  nurseryChipText: {
+    fontSize: 12,
+    fontWeight: '900',
+    color: NURSERY_ACCENT,
+  },
+  nurseryChipPrice: {
+    fontSize: 10,
+    fontWeight: '700',
+    color: colors.muted,
+    marginTop: 2,
+  },
+  gradeOpen: {
+    fontSize: 10,
+    color: colors.good,
+    fontWeight: '900',
+  },
+  gradeNote: {
+    fontSize: 11,
+    lineHeight: 16,
+    color: colors.muted,
+    marginTop: 10,
+  },
+  monthNote: {
+    fontSize: 13,
+    fontWeight: '800',
+    color: colors.good,
+    textAlign: 'center',
+    marginTop: 10,
+  },
+  loadingText: {
+    fontSize: 12,
+    fontWeight: '700',
+    color: colors.muted,
+    textAlign: 'center',
+    marginTop: 12,
+  },
+  message: {
+    fontSize: 13,
+    lineHeight: 19,
+    fontWeight: '700',
+    color: colors.ink,
+    textAlign: 'center',
+    marginTop: 12,
+  },
+  error: {
+    fontSize: 13,
+    lineHeight: 19,
+    fontWeight: '700',
+    color: colors.bad,
+    textAlign: 'center',
+    marginTop: 12,
+  },
+  primary: {
+    backgroundColor: NAVY,
+    borderRadius: 20,
+    paddingVertical: 18,
+    alignItems: 'center',
+    marginTop: 18,
+  },
+  primaryText: {
+    color: '#FFFFFF',
+    fontSize: 16,
+    fontWeight: '900',
+  },
+  freeButton: {
+    alignItems: 'center',
+    paddingVertical: 14,
+  },
+  freeButtonText: {
+    fontSize: 13,
+    fontWeight: '800',
+    color: colors.ink,
+    textDecorationLine: 'underline',
+  },
+  finePrint: {
+    fontSize: 11,
+    lineHeight: 17,
+    color: colors.muted,
+    textAlign: 'center',
+    marginTop: 4,
+  },
+  restore: {
+    alignSelf: 'center',
+    paddingHorizontal: 16,
+    paddingVertical: 10,
+    marginTop: 8,
+  },
+  restoreText: {
+    fontSize: 13,
+    fontWeight: '800',
+    color: colors.ink,
+    textDecorationLine: 'underline',
   },
   card: {
     backgroundColor: colors.card,
@@ -518,208 +960,24 @@ const styles = StyleSheet.create({
   emoji: {
     fontSize: 44,
   },
-  kicker: {
-    fontSize: 11,
-    fontWeight: '800',
-    letterSpacing: 1.4,
-    color: colors.muted,
-    marginTop: 10,
-  },
   title: {
-    fontSize: 26,
+    fontSize: 24,
     fontWeight: '900',
     color: colors.ink,
-    marginTop: 4,
+    marginTop: 10,
   },
   body: {
     fontSize: 14,
     lineHeight: 21,
     color: colors.muted,
     marginTop: 8,
-  },
-  priceRow: {
-    flexDirection: 'row',
-    alignItems: 'flex-end',
-    gap: 8,
-    marginTop: 18,
-  },
-  price: {
-    fontSize: 40,
-    fontWeight: '900',
-    color: TRACE_ACCENT,
-    lineHeight: 44,
-  },
-  priceNote: {
-    fontSize: 13,
-    fontWeight: '700',
-    color: colors.muted,
-    marginBottom: 6,
-  },
-  sectionTitle: {
-    fontSize: 15,
-    fontWeight: '900',
-    color: colors.ink,
-    marginTop: 22,
-    marginBottom: 4,
-  },
-  sectionHint: {
-    fontSize: 12,
-    lineHeight: 18,
-    color: colors.muted,
-    marginBottom: 12,
-  },
-  block: {
-    backgroundColor: colors.card,
-    borderRadius: 22,
-    borderWidth: 1.5,
-    borderColor: colors.line,
-    padding: 16,
-    marginBottom: 12,
-    ...shadow,
-  },
-  blockHead: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 12,
-  },
-  blockBadge: {
-    width: 46,
-    height: 46,
-    borderRadius: 15,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  blockEmoji: {
-    fontSize: 24,
-  },
-  blockText: {
-    flex: 1,
-  },
-  blockTitle: {
-    fontSize: 17,
-    fontWeight: '900',
-    color: colors.ink,
-  },
-  blockSub: {
-    fontSize: 12,
-    fontWeight: '600',
-    color: colors.muted,
-    marginTop: 2,
-  },
-  statePill: {
-    paddingHorizontal: 10,
-    paddingVertical: 6,
-    borderRadius: 999,
-  },
-  statePillOpen: {
-    backgroundColor: colors.goodSoft,
-  },
-  statePillText: {
-    fontSize: 13,
-    fontWeight: '900',
-  },
-  statePillTextOpen: {
-    color: colors.good,
-  },
-  blockNote: {
-    fontSize: 12,
-    lineHeight: 18,
-    color: colors.muted,
-    marginTop: 12,
-  },
-  blockUntil: {
-    fontSize: 12,
-    fontWeight: '700',
-    color: colors.good,
-    marginTop: 12,
-  },
-  blockButton: {
-    borderRadius: 16,
-    paddingVertical: 14,
-    alignItems: 'center',
-    marginTop: 12,
-  },
-  blockButtonText: {
-    fontSize: 15,
-    fontWeight: '800',
-  },
-  blockPayText: {
-    color: '#FFFFFF',
-  },
-  primary: {
-    backgroundColor: TRACE_ACCENT,
-    borderRadius: 18,
-    paddingVertical: 16,
-    alignItems: 'center',
-    alignSelf: 'stretch',
-    marginTop: 16,
-  },
-  primaryText: {
-    color: '#FFFFFF',
-    fontSize: 16,
-    fontWeight: '800',
-  },
-  secondary: {
-    borderRadius: 18,
-    paddingVertical: 15,
-    alignItems: 'center',
-    marginTop: 6,
-    backgroundColor: colors.bg,
-    borderWidth: 2,
-    borderColor: colors.line,
-  },
-  secondaryText: {
-    color: colors.ink,
-    fontSize: 15,
-    fontWeight: '800',
+    textAlign: 'center',
   },
   pressed: {
-    opacity: 0.75,
-  },
-  message: {
-    fontSize: 13,
-    lineHeight: 19,
-    fontWeight: '700',
-    color: colors.ink,
-    textAlign: 'center',
-    marginTop: 6,
-    marginBottom: 6,
-  },
-  error: {
-    fontSize: 13,
-    lineHeight: 19,
-    fontWeight: '700',
-    color: colors.bad,
-    textAlign: 'center',
-    marginTop: 6,
-    marginBottom: 6,
-  },
-  infoBox: {
-    backgroundColor: colors.goldSoft,
-    borderRadius: 14,
-    padding: 12,
-    marginTop: 4,
-    marginBottom: 6,
-  },
-  infoText: {
-    fontSize: 12,
-    lineHeight: 18,
-    fontWeight: '700',
-    color: colors.ink,
-    opacity: 0.8,
-  },
-  askLink: {
-    alignItems: 'center',
-    paddingVertical: 12,
-    marginTop: 4,
-  },
-  askLinkText: {
-    fontSize: 13,
-    fontWeight: '800',
-    color: TRACE_ACCENT,
+    opacity: 0.7,
   },
   account: {
-    marginTop: 20,
+    marginTop: 26,
     padding: 14,
     borderRadius: 18,
     backgroundColor: colors.card,

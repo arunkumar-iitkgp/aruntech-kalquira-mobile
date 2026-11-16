@@ -4,7 +4,7 @@ A colourful learning app for kids in Class 1–5 with **maths and alphabet games
 
 ## What is inside
 
-Pick a class, then pick a game. Every game has **10 questions** and awards **up to 3 stars**; stars are saved on the device (AsyncStorage / localStorage).
+Pick a class, then pick a game. Every game has **10 questions** and awards **up to 3 stars**; stars are saved on the device (AsyncStorage / localStorage) **per child profile**.
 
 | Class | Maths | Alphabet |
 | ----- | ----- | -------- |
@@ -30,11 +30,22 @@ Pick a class, then pick a game. Every game has **10 questions** and awards **up 
 - **Spelling** — missing letters with picture hints, choosing the correct spelling, unscrambling, letter counts and first/last letters.
 - **Picture Match** — its own tap-to-pair board: tap an emoji picture, then tap the letter it starts with. 4 pairs in Class 1, 5 in Classes 2–3 and 6 in Classes 4–5.
 - **Word Games** — dictionary order (first/second/third/last), sorted lists and letter-position puzzles.
-- **Trace & Write** — the nursery module for children below Class 1: a practice sheet for every character in A–Z, a–z and 1–20. The model at the top draws itself stroke by stroke with a moving pen, then three trace boxes below it check order and direction. Each finished box sparkles and pops, and finishing all three earns confetti, a cheer and a spoken "Great job!". A, B, C, a, b, c and 1, 2, 3 are free; every other character shows the animated model but opens with a paid class pack or full access.
+- **Trace & Write** — the nursery module for children below Class 1: a practice sheet for every character in A–Z, a–z and 1–20. The model at the top draws itself stroke by stroke with a moving pen, then three trace boxes below it check order and direction. Each finished box sparkles and pops, and finishing all three earns confetti, a cheer and a spoken "Great job!". A, B, C, a, b, c and 1, 2, 3 are free; every other character shows the animated model but opens with the Nursery plan, a paid class pack or full access.
 
 Class screens are split into **Maths games** and **Alphabet games**, and all stars feed the same per-class progress. Worded questions use short sentences with big tap targets, and each round mixes several question types for the class.
 
 Progress (stars per activity, best score, games played) appears on the home screen and class screen. A "Play again" button starts a fresh set of questions.
+
+## Children, tabs and the parent dashboard
+
+The app has four bottom tabs: **Play**, **Progress**, **Rewards** and **Parent**. Game and class screens open on top of them full-screen and return with the back arrow.
+
+- **Up to three child profiles** per signed-in account. The switcher above the Play, Progress, Rewards and Parent screens changes the active child everywhere: stars, games played, best scores, time, traced characters and “Continue …” labels all follow that profile.
+- Each profile stores a **name** and a **class** (Nursery or Class 1–5). The Play tab greets the child by name and shows `Continue Class 3 Activity` (or `Continue Nursery Activity`) based on their class and last finished game.
+- A profile is added, renamed, switched or deleted in **Children** (`/children`, reachable from the switcher). Deleting a profile removes that child’s progress and tracing record from the device; the last profile cannot be deleted.
+- The **Parent** tab is behind a four-digit PIN. The default is `1234` in [`src/config/parent.ts`](src/config/parent.ts); it is a kid-proof gate, not account security. It unlocks for the session and has a **Lock** button.
+- The dashboard shows every child side by side (stars, average best score, games) and, for the selected child: games played, average best score, time spent, stars, Nursery traced count, completion/accuracy/time per class, and strong (≥80%) and weak (<50%) areas.
+- Existing progress saved by an older build is migrated into the first profile on first launch, so nothing already earned is lost.
 
 ## Run it
 
@@ -240,16 +251,16 @@ Account details; it is not an app setting).
    privacy policy URL.
 
    **Billing policy:** Google Play requires Play Billing for in-app digital
-   purchases. The ₹499 plan currently uses Razorpay (`react-native-razorpay`),
-   which is fine for internal/closed testing but risks rejection on a production
-   Play listing. Before publishing to production, either move the plan to Play
-   Billing or sell full access outside the app (website) and only sign in inside
-   the app.
+   purchases, and every plan here is sold through it. Create the four one-time
+   products listed in [Purchases](#5-purchases-google-play-billing) before the
+   first Closed Testing upload.
 3. Create a Play Console service account (Setup → API access), grant it
    *Release to testing tracks* (or Admin), download the JSON key, and store it as
    the repository secret `PLAY_SERVICE_ACCOUNT_JSON`.
 4. Add the four signing secrets (`ANDROID_KEYSTORE_BASE64`, `ANDROID_KEY_ALIAS`,
-   `ANDROID_KEYSTORE_PASSWORD`, `ANDROID_KEY_PASSWORD`). Use the same upload key
+   `ANDROID_KEYSTORE_PASSWORD`, `ANDROID_KEY_PASSWORD`). The workflow also
+   accepts the shorter `KEYSTORE_BASE64`, `KEY_ALIAS`, `KEYSTORE_PASSWORD` and
+   `KEY_PASSWORD` names. Use the same upload key
    as the existing APK workflow — `my-upload-key.keystore`, alias `my-key-alias`.
    Both workflows now compare the finished artifact against the certificate Play
    expects and fail with `Wrong signing key` if it does not match, instead of
@@ -391,28 +402,34 @@ Alerts are best effort: if the owner has never opened the new build, or the
 server host has an ephemeral disk and restarted, opening the app registers the
 device again. The in-app request count still works without push.
 
-### 5. Online payments (Razorpay)
+### 5. Purchases (Google Play Billing)
 
-`server/` is a small Express service that creates the Razorpay order, verifies
-the payment signature and writes the claim. Android and iOS open Razorpay's
-**native Checkout** (`react-native-razorpay`, so this needs a development or
-preview build — not Expo Go); Chrome uses the server's hosted checkout page.
-See [`server/README.md`](server/README.md) for the webhook and deployment.
+Digital access is sold as four **one-time Google Play in-app products**. The app
+uses `expo-iap` to open the Play sheet, then sends the purchase token to
+`server/`, which verifies it with the Play Developer API and writes the signed
+entitlement claim. Prices are read from Play at runtime
+(`product.displayPrice`), so they are never hardcoded in the app.
 
-**The only values still missing are the two Razorpay keys.** Paste them into
-`server/.env` — nowhere else:
+| Product ID | Price to set in Play Console | Unlocks |
+| --- | --- | --- |
+| `kalquira_tier_1` | ₹499 | one class of the parent's choice, one year |
+| `kalquira_nursery` | ₹299 | Nursery Trace & Write on its own, one year |
+| `kalquira_tier_2` | ₹799 | all 5 classes + Nursery Trace & Write, one year (Family Pass) |
+| `kalquira_tier_3` | ₹1,499 | all 5 classes + Nursery Trace & Write, lifetime |
+
+The first two games in every class stay free without any purchase, as do A–C,
+a–c and 1–3 in Nursery. The owner account (`arunkumar.m20.iitkgp@gmail.com`)
+never pays.
 
 ```
-RAZORPAY_KEY_ID=rzp_test_xxxxxxxxxxxx
-RAZORPAY_KEY_SECRET=xxxxxxxxxxxxxxxxxxxxxxxx
+GOOGLE_PLAY_SERVICE_ACCOUNT_JSON={"type":"service_account",...}
+GOOGLE_PLAY_PACKAGE_NAME=com.yourname.kidsplay
 ```
 
-The server hands the app its publishable key id with each order, so no key is
-compiled into the APK and the secret never leaves the server. Then point the app
-at the server with `EXPO_PUBLIC_PAYMENT_SERVER_URL` (already set in
-`eas.json → build.preview.env`). Each order buys one year of access to the class
-opened before the paywall (`PRICE_PAISE=49900`, `ACCESS_DAYS=365`); the paywall
-does not show a class picker.
+Those belong in the server environment only — see
+[`server/README.md`](server/README.md) for the service-account role and the
+verification flow. Then set `EXPO_PUBLIC_PAYMENT_SERVER_URL` (already set in
+`eas.json` and both Android workflows).
 
 ## Secrets — read this once
 
@@ -420,7 +437,7 @@ does not show a class picker.
 | --- | --- |
 | `google-services.json` | In the repo and inside the APK. It is client config, not a secret. |
 | `kidsplay-*-firebase-adminsdk-*.json` | **Server/CLI only.** It grants full control of the Firebase project. |
-| `RAZORPAY_KEY_ID` / `RAZORPAY_KEY_SECRET` | `server/.env` (or the host's env vars) only. The key id is also sent to the app with each order; the secret never is. |
+| `GOOGLE_PLAY_SERVICE_ACCOUNT_JSON` | `server/.env` (or the host's env vars) only. It reads Play purchases; it is never part of the app. |
 
 `*adminsdk*.json`, `service-account*.json` and `.env` are gitignored. The admin key
 is read from `GOOGLE_APPLICATION_CREDENTIALS` (or `FIREBASE_SERVICE_ACCOUNT_JSON`
@@ -444,23 +461,33 @@ src/lib/alphabetTopics.ts Alphabet, vowel, spelling and word-game generators
 src/data/pictures.ts     Picture bank and picture-letter pair builder
 src/components/MatchingGame.tsx  Shared tap-to-pair board (Match and Picture Match)
 src/lib/random.ts        Random number/shuffle helpers
-src/lib/progress.tsx     Star/progress storage (AsyncStorage)
+src/lib/children.tsx     Child profiles (up to 3), active profile, per-account storage
+src/lib/analytics.ts     Per-child summary: accuracy, time, strong/weak areas
+src/lib/progress.tsx     Per-child star, score, last-activity and play-time storage
+src/lib/tracingProgress.ts  Per-child Trace & Write ticks
+src/components/ChildSwitcher.tsx  Profile chips shared by the four tabs
+src/app/(tabs)/_layout.tsx  Play / Progress / Rewards / Parent tab bar
+src/app/(tabs)/index.tsx    Play tab: greeting, switcher, Continue card, classes
+src/app/(tabs)/progress.tsx Progress tab: stats and class completion
+src/app/(tabs)/rewards.tsx  Rewards tab: star milestones and per-class stars
+src/app/(tabs)/parent.tsx   PIN-gated parent dashboard
+src/app/children.tsx     Add, rename, switch and delete child profiles
+src/config/parent.ts     Parent dashboard PIN
 src/lib/params.ts        Route parameter validation
 src/lib/firebase.ts      Firebase app + auth (AsyncStorage persistence)
 src/lib/auth.tsx         Google sign in / reset / sign out
 src/lib/entitlement.tsx  Full-access claim reading, owner access + free-tier rules
 src/lib/testSeries.ts    Cloud test papers + signed, expiring offline packs
 src/config/owner.ts      Owner emails that always get full access
-src/lib/purchase.ts      Razorpay order + checkout (native SDK, web page)
-src/lib/nativeCheckout.ts  Native Razorpay Checkout for Android/iOS
-src/lib/nativeCheckout.web.ts  Web stub; Chrome uses the hosted page
-src/lib/checkoutTypes.ts Order/payment field types shared with the server
+src/lib/billing/catalog.ts  Product IDs, plan copy and the billing context
+src/lib/billing/index.tsx  Play purchase, server verification, acknowledge, restore
+src/lib/billing/index.web.tsx  Web stub; purchases are Android-only
 src/lib/access.ts        User's "ask the owner" request for full access
 src/lib/push.ts          Owner push registration and unregistration
-src/config/firebase.ts   Public Firebase config and price/label settings
+src/config/firebase.ts   Public Firebase config and free-tier settings
 src/components/LockedView.tsx  Locked-game screen with unlock CTA
 src/app/login.tsx        Sign-in screen
-src/app/paywall.tsx      ₹499 per-class checkout (class comes from its entry route)
+src/app/paywall.tsx      Plan sheet: Family Pass, single class and lifetime
 src/app/access.tsx       Separate page to ask the owner for full access
 src/app/  requests.tsx     Owner-only queue of pending access requests
   tracing.tsx      Nursery trace & write module (A–Z, a–z, 1–20)
@@ -470,7 +497,7 @@ src/components/TraceModel.tsx    Animated model character that draws itself with
 src/components/TracingCanvas.tsx  One trace box: guides, dots, arrows and stroke checking
 src/lib/sfx.ts           Stroke, pop and cheer chimes (expo-audio)
 src/lib/voice.ts         Spoken cues such as "A for Apple" (expo-speech)
-server/                  Razorpay + Firebase Admin payment/content service
+server/                  Play verification + Firebase Admin content service
 server/content.mjs       Firestore test papers + signed offline packs
 server/content-bank.mjs Built-in test bank (seeded into Firestore)
 server/scripts/admin.mjs Owner CLI: grant / revoke / show / list

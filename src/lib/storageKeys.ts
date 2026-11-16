@@ -6,5 +6,11 @@
  */
 export const ENTITLEMENT_CACHE_KEY = 'kalquira.entitlement.v2';
 
-/** Characters finished in the nursery tracing module, per device. */
-export const TRACING_PROGRESS_KEY = 'kalquira.tracing.v1';
+/**
+ * Characters finished in the nursery tracing module, per child profile.
+ * The v1 key was device-wide; it is migrated into the active child on first read.
+ */
+export const tracingProgressKey = (childId: string) => `kalquira.tracing.v2.${childId}`;
+
+/** Legacy device-wide tracing progress, read once during migration. */
+export const LEGACY_TRACING_PROGRESS_KEY = 'kalquira.tracing.v1';

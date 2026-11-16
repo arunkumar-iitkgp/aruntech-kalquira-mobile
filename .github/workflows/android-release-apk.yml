@@ -36,14 +36,15 @@ jobs:
     env:
       CI: "1"
       EXPO_NO_TELEMETRY: "1"
-      ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+      # Either naming scheme works, so an existing KEYSTORE_BASE64 secret does
+      # not have to be renamed (and vice versa).
+      ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 || secrets.KEYSTORE_BASE64 }}
       # SHA-1 of the upload key Play Console expects for com.yourname.kidsplay
       # (my-upload-key.keystore, alias my-key-alias). Google rejects a bundle
       # signed by any other certificate, so the build fails here instead.
       PLAY_UPLOAD_KEY_SHA1: "48:65:32:1A:64:43:93:B1:25:0C:D8:40:42:5F:45:B7:7D:89:F8:47"
       # Public build-time settings, inlined into the JS bundle at build time.
       # Keep in sync with eas.json -> build.preview.env. None of these is a secret.
-      EXPO_PUBLIC_PRICE_LABEL: "₹499"
       EXPO_PUBLIC_PAYMENT_SERVER_URL: "https://kalquira-payments.vercel.app"
       EXPO_PUBLIC_GOOGLE_WEB_CLIENT_ID: "630725657065-0mvkrgvvrddjg683f691q30bia8gamkg.apps.googleusercontent.com"
     steps:
@@ -80,6 +81,19 @@ jobs:
       # Gradle plugin and is client config, not a secret.
       - name: Generate native Android project
         run: npx expo prebuild --platform android --clean --no-install
+
+      # Google Play Billing only works when the platform declares this
+      # permission. It comes from app.json -> expo.android.permissions, but
+      # check the generated manifest so a config regression cannot ship an APK
+      # whose purchases all fail at runtime.
+      - name: Verify Google Play Billing permission
+        run: |
+          MANIFEST=android/app/src/main/AndroidManifest.xml
+          if ! grep -q 'com.android.vending.BILLING' "$MANIFEST"; then
+            echo "::error title=Missing Billing permission::$MANIFEST has no com.android.vending.BILLING permission."
+            exit 1
+          fi
+          echo "com.android.vending.BILLING is declared"
 
       # A device only accepts an APK as an upgrade when versionCode grows, and
       # Google Play rejects a bundle whose versionCode it has already seen. Both
@@ -161,9 +175,9 @@ jobs:
         working-directory: android
         env:
           ANDROID_KEYSTORE_PATH: ${{ github.workspace }}/android/app/release.keystore
-          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
-          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
-          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD || secrets.KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS || secrets.KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD || secrets.KEY_PASSWORD }}
         run: |
           chmod +x ./gradlew
           ./gradlew assembleRelease bundleRelease --no-daemon

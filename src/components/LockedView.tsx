@@ -2,6 +2,7 @@ import { useRouter } from 'expo-router';
 import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { PageWrap, Screen, TopBar } from '@/components/ui';
 import { ACTIVITIES, type ActivityId } from '@/data/activities';
+import { useBilling } from '@/lib/billing';
 import { useEntitlement } from '@/lib/entitlement';
 import { classInfo, colors, shadow, type Grade } from '@/theme';
 
@@ -9,6 +10,8 @@ export function LockedView({ grade, activity }: { grade: Grade; activity: Activi
   const router = useRouter();
   const meta = ACTIVITIES[activity];
   const info = classInfo[grade];
+  const { priceFor } = useBilling();
+  const classPrice = priceFor('kalquira_tier_1');
   const { freeActivities, trialExhausted } = useEntitlement();
   const freeTitles = freeActivities(grade).map((id) => ACTIVITIES[id].title);
   const freeGamesUsed = trialExhausted(grade);
@@ -44,7 +47,9 @@ export function LockedView({ grade, activity }: { grade: Grade; activity: Activi
                 pressed && styles.pressed,
               ]}
             >
-              <Text style={styles.primaryText}>Unlock {info.name} · ₹499</Text>
+              <Text style={styles.primaryText}>
+                Unlock {info.name}{classPrice ? ` · ${classPrice}` : ''}
+              </Text>
             </Pressable>
 
             <Pressable

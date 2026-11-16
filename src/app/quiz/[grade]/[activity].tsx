@@ -7,7 +7,7 @@ import { LockedView } from '@/components/LockedView';
 import { useEntitlement } from '@/lib/entitlement';
 import { parseActivity, parseGrade } from '@/lib/params';
 import { buildQuiz, starsForScore, type Question } from '@/lib/questions';
-import { useProgress } from '@/lib/progress';
+import { useActivityTimer, useProgress } from '@/lib/progress';
 import { PageWrap, ProgressBar, Screen, TopBar } from '@/components/ui';
 import { Confetti } from '@/components/Confetti';
 import { colors, shadow } from '@/theme';
@@ -19,6 +19,7 @@ export default function QuizScreen() {
   const params = useLocalSearchParams<{ grade?: string; activity?: string }>();
   const grade = parseGrade(params.grade);
   const activity = parseActivity(params.activity);
+  useActivityTimer(grade);
   const meta = ACTIVITIES[activity];
   const { record } = useProgress();
   const { isUnlocked, markTrialPlayed } = useEntitlement();

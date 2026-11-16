@@ -1,0 +1,159 @@
+import { useRouter } from 'expo-router';
+import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { classLabel, useChildren } from '@/lib/children';
+import { colors, shadow } from '@/theme';
+
+/**
+ * The profiles on this account, as tappable chips. Switching here changes the
+ * active child for the whole app, so every screen shows that child's record.
+ */
+export function ChildSwitcher({ subtitle = 'Playing as' }: { subtitle?: string }) {
+  const router = useRouter();
+  const { children, activeId, switchChild, canAdd, ready } = useChildren();
+
+  if (!ready || children.length === 0) return null;
+
+  return (
+    <View style={styles.wrap}>
+      <View style={styles.head}>
+        <Text style={styles.kicker}>{subtitle.toUpperCase()}</Text>
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel="Manage child profiles"
+          onPress={() => router.push('/children')}
+          style={({ pressed }) => [styles.manage, pressed && styles.pressed]}
+        >
+          <Text style={styles.manageText}>{canAdd ? '+ Add child' : 'Manage'}</Text>
+        </Pressable>
+      </View>
+
+      <ScrollView
+        horizontal
+        showsHorizontalScrollIndicator={false}
+        contentContainerStyle={styles.row}
+      >
+        {children.map((child) => {
+          const active = child.id === activeId;
+          return (
+            <Pressable
+              key={child.id}
+              accessibilityRole="button"
+              accessibilityState={{ selected: active }}
+              accessibilityLabel={`${child.name}, ${classLabel(child.grade)}${active ? ', selected' : ''}`}
+              onPress={() => switchChild(child.id)}
+              style={({ pressed }) => [
+                styles.chip,
+                active && styles.chipActive,
+                pressed && styles.pressed,
+              ]}
+            >
+              <View style={[styles.avatar, active && styles.avatarActive]}>
+                <Text style={[styles.avatarText, active && styles.avatarTextActive]}>
+                  {child.name.slice(0, 1).toUpperCase()}
+                </Text>
+              </View>
+              <View style={styles.chipText}>
+                <Text style={[styles.name, active && styles.nameActive]} numberOfLines={1}>
+                  {child.name}
+                </Text>
+                <Text style={[styles.grade, active && styles.gradeActive]} numberOfLines={1}>
+                  {classLabel(child.grade)}
+                </Text>
+              </View>
+            </Pressable>
+          );
+        })}
+      </ScrollView>
+    </View>
+  );
+}
+
+const styles = StyleSheet.create({
+  wrap: {
+    marginBottom: 18,
+  },
+  head: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    marginBottom: 8,
+  },
+  kicker: {
+    fontSize: 10,
+    fontWeight: '900',
+    letterSpacing: 1.2,
+    color: colors.muted,
+  },
+  manage: {
+    paddingVertical: 4,
+    paddingHorizontal: 6,
+  },
+  manageText: {
+    fontSize: 12,
+    fontWeight: '900',
+    color: '#7048E8',
+  },
+  row: {
+    flexDirection: 'row',
+    gap: 8,
+    paddingRight: 8,
+  },
+  chip: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    paddingVertical: 8,
+    paddingHorizontal: 10,
+    borderRadius: 16,
+    borderWidth: 1.5,
+    borderColor: colors.line,
+    backgroundColor: colors.card,
+    ...shadow,
+  },
+  chipActive: {
+    borderColor: '#7048E8',
+    backgroundColor: '#F3EEFF',
+  },
+  avatar: {
+    width: 30,
+    height: 30,
+    borderRadius: 15,
+    backgroundColor: colors.bg,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  avatarActive: {
+    backgroundColor: '#7048E8',
+  },
+  avatarText: {
+    fontSize: 14,
+    fontWeight: '900',
+    color: colors.ink,
+  },
+  avatarTextActive: {
+    color: '#FFFFFF',
+  },
+  chipText: {
+    maxWidth: 110,
+  },
+  name: {
+    fontSize: 13,
+    fontWeight: '900',
+    color: colors.ink,
+  },
+  nameActive: {
+    color: '#5B34C9',
+  },
+  grade: {
+    fontSize: 10,
+    fontWeight: '700',
+    color: colors.muted,
+    marginTop: 1,
+  },
+  gradeActive: {
+    color: '#7048E8',
+  },
+  pressed: {
+    opacity: 0.7,
+  },
+});

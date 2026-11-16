@@ -96,8 +96,8 @@ export default function LoginScreen() {
           <View style={styles.freeNote}>
             <Text style={styles.freeEmoji}>🎁</Text>
             <Text style={styles.freeText}>
-              Two games in every class are free after you sign in. Trace & Write and each class
-              are Rs.499 for a year — unlock only the ones you need.
+              Two games in every class are free after you sign in. Nursery and every class unlock
+              with one Google Play payment — buy only what your child needs.
             </Text>
           </View>
         </PageWrap>

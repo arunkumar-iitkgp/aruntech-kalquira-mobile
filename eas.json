@@ -1,69 +1,35 @@
 {
-
   "cli": {
-
     "version": ">= 24.14.0",
-
     "appVersionSource": "remote"
-
   },
-
   "build": {
-
     "development": {
-
       "developmentClient": true,
-
       "distribution": "internal"
-
     },
-
     "preview": {
-
       "distribution": "internal",
-
       "android": {
-
         "buildType": "apk"
-
       },
-
       "env": {
-
-        "EXPO_PUBLIC_PRICE_LABEL": "₹499",
-
         "EXPO_PUBLIC_PAYMENT_SERVER_URL": "https://kalquira-payments.vercel.app",
-
         "EXPO_PUBLIC_GOOGLE_WEB_CLIENT_ID": "630725657065-0mvkrgvvrddjg683f691q30bia8gamkg.apps.googleusercontent.com"
-
       }
-
     },
-
     "production": {
       "autoIncrement": true,
       "android": {
         "buildType": "app-bundle"
       },
-
       "env": {
-
-        "EXPO_PUBLIC_PRICE_LABEL": "₹499",
-
         "EXPO_PUBLIC_PAYMENT_SERVER_URL": "https://kalquira-payments.vercel.app",
-
         "EXPO_PUBLIC_GOOGLE_WEB_CLIENT_ID": "630725657065-0mvkrgvvrddjg683f691q30bia8gamkg.apps.googleusercontent.com"
-
       }
-
     }
-
   },
-
   "submit": {
-
     "production": {}
-
   }
-
-} 
+}

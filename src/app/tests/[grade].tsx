@@ -10,8 +10,9 @@ import {
   View,
 } from 'react-native';
 import { PageWrap, Screen, TopBar } from '@/components/ui';
-import { freeActivitiesPerClass, priceLabel } from '@/config/firebase';
+import { freeActivitiesPerClass } from '@/config/firebase';
 import { useAuth } from '@/lib/auth';
+import { useBilling } from '@/lib/billing';
 import { useEntitlement } from '@/lib/entitlement';
 import { parseGrade } from '@/lib/params';
 import {
@@ -33,6 +34,8 @@ export default function TestPapersScreen() {
   const grade = parseGrade(params.grade);
   const info = classInfo[grade];
   const { user } = useAuth();
+  const { priceFor } = useBilling();
+  const classPrice = priceFor('kalquira_tier_1');
   const { isClassUnlocked } = useEntitlement();
   const unlocked = isClassUnlocked(grade);
 
@@ -159,15 +162,17 @@ export default function TestPapersScreen() {
               <Text style={styles.cardEmoji}>🔒</Text>
               <Text style={styles.cardTitle}>{info.name} access needed</Text>
               <Text style={styles.cardBody}>
-                {`Test papers and offline downloads are included with ${info.name} access for ${priceLabel}. The first ${freeActivitiesPerClass} games in every class stay free.`}
+                {`Test papers and offline downloads are included with ${info.name} access${classPrice ? ` for ${classPrice}` : ''}. The first ${freeActivitiesPerClass} games in every class stay free.`}
               </Text>
               <Pressable
                 accessibilityRole="button"
-                accessibilityLabel={`Unlock ${info.name} for ${priceLabel}`}
+                accessibilityLabel={`Unlock ${info.name} in Google Play`}
                 onPress={() => router.push(`/paywall?grade=${grade}`)}
                 style={({ pressed }) => [styles.primary, pressed && styles.pressed]}
               >
-                <Text style={styles.primaryText}>Unlock {info.name} · {priceLabel}</Text>
+                <Text style={styles.primaryText}>
+                  Unlock {info.name}{classPrice ? ` · ${classPrice}` : ''}
+                </Text>
               </Pressable>
             </View>
           ) : (

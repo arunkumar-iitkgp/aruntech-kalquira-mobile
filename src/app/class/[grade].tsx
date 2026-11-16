@@ -3,6 +3,8 @@ import { Image, Pressable, ScrollView, StyleSheet, Text, View } from 'react-nati
 import { freeActivitiesPerClass } from '@/config/firebase';
 import { ACTIVITIES, CLASS_ACTIVITIES, isAlphabetActivity, type ActivityId } from '@/data/activities';
 import { classGif } from '@/data/classGifs';
+import { useBilling } from '@/lib/billing';
+import { useChildren } from '@/lib/children';
 import { useEntitlement } from '@/lib/entitlement';
 import { parseGrade } from '@/lib/params';
 import { getActivityRecord, useProgress } from '@/lib/progress';
@@ -16,6 +18,9 @@ export default function ClassScreen() {
   const info = classInfo[grade];
   const activities = CLASS_ACTIVITIES[grade];
   const { progress } = useProgress();
+  const { activeChild } = useChildren();
+  const { priceFor } = useBilling();
+  const classPrice = priceFor('kalquira_tier_1');
   const { isUnlocked, isClassUnlocked, trialExhausted } = useEntitlement();
   const classUnlocked = isClassUnlocked(grade);
   const freeGamesUsed = trialExhausted(grade);
@@ -86,7 +91,11 @@ export default function ClassScreen() {
 
   return (
     <Screen>
-      <TopBar title={info.name} accent={info.color} />
+      <TopBar
+        title={info.name}
+        subtitle={activeChild ? `${activeChild.name} · choose a game` : 'Choose a game'}
+        accent={info.color}
+      />
 
       <ScrollView contentContainerStyle={styles.scroll} showsVerticalScrollIndicator={false}>
         <PageWrap>
@@ -109,10 +118,12 @@ export default function ClassScreen() {
               <Text style={styles.unlockEmoji}>🔓</Text>
               <Text style={styles.unlockText}>
                 {freeGamesUsed
-                  ? `Your ${freeActivitiesPerClass} free games in ${info.name} are used. Unlock this class for one year — ₹499.`
-                  : `${freeActivitiesPerClass} of ${activities.length} games are free in ${info.name}. Unlock this class for one year — ₹499.`}
+                  ? `Your ${freeActivitiesPerClass} free games in ${info.name} are used. Unlock this class for one year${classPrice ? ` — ${classPrice}` : ''}.`
+                  : `${freeActivitiesPerClass} of ${activities.length} games are free in ${info.name}. Unlock this class for one year${classPrice ? ` — ${classPrice}` : ''}.`}
               </Text>
-              <Text style={styles.unlockAction}>₹499 · this class</Text>
+              <Text style={styles.unlockAction}>
+                {classPrice ? `${classPrice} · this class` : 'See price'}
+              </Text>
             </Pressable>
           ) : null}
 

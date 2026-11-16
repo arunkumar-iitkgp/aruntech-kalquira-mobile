@@ -8,7 +8,7 @@ import { ACTIVITIES } from '@/data/activities';
 import { buildSidesQuestions, type SidesQuestion } from '@/data/shapes-sides';
 import { useEntitlement } from '@/lib/entitlement';
 import { parseGrade } from '@/lib/params';
-import { useProgress } from '@/lib/progress';
+import { useActivityTimer, useProgress } from '@/lib/progress';
 import { starsForScore } from '@/lib/questions';
 import { colors, shadow } from '@/theme';
 
@@ -19,6 +19,7 @@ export default function SidesCornersScreen() {
   const router = useRouter();
   const params = useLocalSearchParams<{ grade?: string }>();
   const grade = parseGrade(params.grade);
+  useActivityTimer(grade);
   const { record } = useProgress();
   const { isUnlocked, markTrialPlayed } = useEntitlement();
   // Decided once on open, so finishing a free game keeps the results.

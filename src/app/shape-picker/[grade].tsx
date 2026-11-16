@@ -9,7 +9,7 @@ import { buildShapePickerQuestions, type ShapePickerQuestion } from '@/data/shap
 import { SHAPES } from '@/data/shapes';
 import { useEntitlement } from '@/lib/entitlement';
 import { parseGrade } from '@/lib/params';
-import { useProgress } from '@/lib/progress';
+import { useActivityTimer, useProgress } from '@/lib/progress';
 import { starsForScore } from '@/lib/questions';
 import { colors, shadow } from '@/theme';
 
@@ -20,6 +20,7 @@ export default function ShapePickerScreen() {
   const router = useRouter();
   const params = useLocalSearchParams<{ grade?: string }>();
   const grade = parseGrade(params.grade);
+  useActivityTimer(grade);
   const { record } = useProgress();
   const { isUnlocked, markTrialPlayed } = useEntitlement();
   const [allowed] = useState(() => isUnlocked(grade, 'shape-picker'));

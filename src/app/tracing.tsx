@@ -1,4 +1,3 @@
-import AsyncStorage from '@react-native-async-storage/async-storage';
 import { useRouter } from 'expo-router';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
@@ -16,10 +15,12 @@ import { TracingCanvas } from '@/components/TracingCanvas';
 import { PageWrap, ProgressBar, Screen, StarRow, TopBar } from '@/components/ui';
 import { nurseryGif } from '@/data/nurseryGif';
 import { isFreeTraceItem, TRACE_GROUPS } from '@/data/tracing';
-import { priceLabel } from '@/config/firebase';
+import { useBilling } from '@/lib/billing';
+import { useChildren } from '@/lib/children';
 import { useEntitlement } from '@/lib/entitlement';
+import { useActivityTimer } from '@/lib/progress';
 import { useTraceSounds } from '@/lib/sfx';
-import { TRACING_PROGRESS_KEY } from '@/lib/storageKeys';
+import { readTracingProgress, saveTracingProgress } from '@/lib/tracingProgress';
 import { useVoice } from '@/lib/voice';
 import { colors, shadow } from '@/theme';
 
@@ -37,12 +38,18 @@ const DEFAULT_HINT = 'Watch the pen, then trace the same shape in box 1.';
  * cheer and a spoken "Great job!". Finished characters get a tick on the rail
  * and are remembered on this device.
  *
- * A, B, C, a, b, c and 1, 2, 3 are free to trace. The Trace & Write pack (its
- * own ₹499 block) or full access opens the remaining characters.
+ * A, B, C, a, b, c and 1, 2, 3 are free to trace. The Nursery plan, the Family
+ * Pass or full access opens the remaining characters.
  */
 export default function TracingScreen() {
   const router = useRouter();
+  const { activeChild } = useChildren();
+  const childId = activeChild?.id ?? null;
+  // Nursery time is part of the active child's record, like any game screen.
+  useActivityTimer('nursery');
   const { traceUnlocked } = useEntitlement();
+  const { priceFor } = useBilling();
+  const nurseryPrice = priceFor('kalquira_nursery');
   const { width, height } = useWindowDimensions();
   const { stroke: playStroke, pop: playPop, cheer: playCheer } = useTraceSounds();
   const { say } = useVoice();
@@ -70,14 +77,11 @@ export default function TracingScreen() {
   useEffect(() => {
     let alive = true;
 
-    AsyncStorage.getItem(TRACING_PROGRESS_KEY)
-      .then((raw) => {
-        if (!alive || !raw) return;
-        const parsed = JSON.parse(raw) as Record<string, boolean>;
-        if (parsed && typeof parsed === 'object') {
-          // Merge, so a character finished while the file was loading is kept.
-          setTraced((previous) => ({ ...parsed, ...previous }));
-        }
+    readTracingProgress(childId)
+      .then((saved) => {
+        if (!alive) return;
+        // Merge, so a character finished while the file was loading is kept.
+        setTraced((previous) => ({ ...saved, ...previous }));
       })
       .catch(() => {
         // Fresh progress is fine if the saved one cannot be read.
@@ -86,18 +90,16 @@ export default function TracingScreen() {
     return () => {
       alive = false;
     };
-  }, []);
+  }, [childId]);
 
   const rememberTraced = useCallback((id: string) => {
     setTraced((previous) => {
       if (previous[id]) return previous;
       const next = { ...previous, [id]: true };
-      AsyncStorage.setItem(TRACING_PROGRESS_KEY, JSON.stringify(next)).catch(() => {
-        // The tick still shows for this session.
-      });
+      saveTracingProgress(childId, next);
       return next;
     });
-  }, []);
+  }, [childId]);
 
   const resetSheet = useCallback((note: string | null = DEFAULT_HINT) => {
     setReps(Array(REPS).fill(false));
@@ -200,7 +202,11 @@ export default function TracingScreen() {
 
   return (
     <Screen>
-      <TopBar title="Trace & write" subtitle="Nursery · letters and numbers" accent="#7048E8" />
+      <TopBar
+        title="Trace & write"
+        subtitle={`${activeChild?.name ?? 'Nursery'} · letters and numbers`}
+        accent="#7048E8"
+      />
 
       <ScrollView
         style={styles.body}
@@ -248,11 +254,13 @@ export default function TracingScreen() {
             {traceAccess ? null : (
               <Pressable
                 accessibilityRole="button"
-                accessibilityLabel={`Unlock Trace & Write for ${priceLabel}`}
-                onPress={() => router.push('/paywall')}
+                accessibilityLabel="Unlock Nursery"
+                onPress={() => router.push('/paywall?target=nursery')}
                 style={({ pressed }) => [styles.unlockPill, pressed && styles.pressed]}
               >
-                <Text style={styles.unlockPillText}>🔒 Unlock · {priceLabel}</Text>
+                <Text style={styles.unlockPillText}>
+                  🔒 Unlock · {nurseryPrice ?? 'Nursery'}
+                </Text>
               </Pressable>
             )}
             <View style={[styles.tracedPill, { backgroundColor: group.soft }]}>
@@ -322,24 +330,26 @@ export default function TracingScreen() {
                 <View style={styles.lockPanel}>
                   <Text style={styles.lockEmoji}>🔒</Text>
                   <Text style={styles.lockTitle}>
-                    {item.caption} is in the Trace & Write pack
+                    {item.caption} is in the Nursery plan
                   </Text>
                   <Text style={styles.lockText}>
-                    A, B, C, a, b, c and 1, 2, 3 are free. Pay {priceLabel} once to
-                    unlock every other capital letter, small letter and number in
-                    Trace & Write for one year.
+                    A, B, C, a, b, c and 1, 2, 3 are free. The Nursery plan opens every
+                    other capital letter, small letter and number in Trace & Write for one
+                    year. Classes 1–5 are separate.
                   </Text>
                   <Pressable
                     accessibilityRole="button"
-                    accessibilityLabel={`Unlock Trace & Write for ${priceLabel}`}
-                    onPress={() => router.push('/paywall')}
+                    accessibilityLabel="Unlock Nursery"
+                    onPress={() => router.push('/paywall?target=nursery')}
                     style={({ pressed }) => [
                       styles.lockButton,
                       { backgroundColor: group.accent },
                       pressed && styles.pressed,
                     ]}
                   >
-                    <Text style={styles.lockButtonText}>Unlock Trace & Write · {priceLabel}</Text>
+                    <Text style={styles.lockButtonText}>
+                      Unlock Nursery{nurseryPrice ? ` · ${nurseryPrice}` : ''}
+                    </Text>
                   </Pressable>
                 </View>
               ) : (

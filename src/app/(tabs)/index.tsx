@@ -3,21 +3,36 @@ import { useEffect, useState } from 'react';
 import { AppState, Image, ScrollView, Pressable, StyleSheet, Text, View } from 'react-native';
 import { freeActivitiesPerClass } from '@/config/firebase';
 import { adminConfigured, listUsers } from '@/lib/admin';
-import { CLASS_ACTIVITIES } from '@/data/activities';
+import { ACTIVITIES, CLASS_ACTIVITIES, type ActivityId } from '@/data/activities';
 import { classGif } from '@/data/classGifs';
 import { nurseryGif } from '@/data/nurseryGif';
 import { useAuth } from '@/lib/auth';
+import { useBilling } from '@/lib/billing';
+import { classLabel, useChildren } from '@/lib/children';
 import { useEntitlement } from '@/lib/entitlement';
 import { getActivityRecord, useProgress } from '@/lib/progress';
+import { ChildSwitcher } from '@/components/ChildSwitcher';
 import { Chip, Page, PageWrap, StarRow } from '@/components/ui';
 import { classInfo, colors, shadow, type Grade } from '@/theme';
 
 const GRADES: Grade[] = [1, 2, 3, 4, 5];
 
+/** The same route the class screen uses for each game. */
+const activityRoute = (grade: Grade, activity: ActivityId) => {
+  if (activity === 'match') return `/match/${grade}`;
+  if (activity === 'pictures') return `/picture-match/${grade}`;
+  if (activity === 'sides-corners') return `/sides-corners/${grade}`;
+  if (activity === 'shape-picker') return `/shape-picker/${grade}`;
+  return `/quiz/${grade}/${activity}`;
+};
+
 export default function HomeScreen() {
   const router = useRouter();
-  const { progress, totalStars } = useProgress();
+  const { progress, totalStars, lastActivity } = useProgress();
+  const { activeChild } = useChildren();
   const { user } = useAuth();
+  const { priceFor } = useBilling();
+  const familyPrice = priceFor('kalquira_tier_2');
   const { unlockedClasses, owner, requestStatus, requestedGrade, classUntil, trialExhausted } =
     useEntitlement();
   const [pendingRequests, setPendingRequests] = useState(0);
@@ -56,6 +71,42 @@ export default function HomeScreen() {
     };
   }, [owner]);
 
+  // Everything labelled on this screen follows the profile the parent picked.
+  const childName = activeChild?.name ?? 'your child';
+  const childGrade = activeChild?.grade ?? 1;
+  const isNurseryChild = childGrade === 'nursery';
+  const focusGrade: Grade | null = isNurseryChild
+    ? null
+    : (lastActivity?.grade ?? childGrade);
+  const continueActivity: ActivityId | null =
+    !isNurseryChild && lastActivity && focusGrade === lastActivity.grade
+      ? lastActivity.activity
+      : null;
+  const continueRecord =
+    continueActivity && focusGrade
+      ? progress[String(focusGrade)]?.[continueActivity]
+      : undefined;
+  const continueTitle = isNurseryChild
+    ? 'Continue Nursery Activity'
+    : `Continue ${classLabel(focusGrade ?? childGrade)} Activity`;
+  const continueSub = isNurseryChild
+    ? 'Trace & write · A–Z, a–z and 1–20'
+    : continueActivity
+      ? `${ACTIVITIES[continueActivity].title} · best ${continueRecord?.bestPercent ?? 0}%`
+      : `${freeActivitiesPerClass} free games to get started`;
+
+  const goContinue = () => {
+    if (isNurseryChild) {
+      router.push('/tracing');
+      return;
+    }
+    if (continueActivity && focusGrade) {
+      router.push(activityRoute(focusGrade, continueActivity));
+      return;
+    }
+    router.push(`/class/${focusGrade ?? 1}`);
+  };
+
   const planActive = owner || unlockedClasses.length > 0;
   const activeGrade = unlockedClasses[0];
   const formatUntil = (value: number | null) =>
@@ -83,6 +134,9 @@ export default function HomeScreen() {
             <View style={styles.heroText}>
               <Text style={styles.kicker}>FUN LEARNING FOR KIDS</Text>
               <Text style={styles.title}>kalquira</Text>
+              <Text style={styles.greeting}>
+                Hi {childName} 👋 · {classLabel(childGrade)}
+              </Text>
               <Text style={styles.tagline}>
                 Maths, shapes, money, spelling and alphabet games for Class 1 to 5.
               </Text>
@@ -93,6 +147,33 @@ export default function HomeScreen() {
             </View>
             <Text style={styles.heroEmoji}>🚀</Text>
           </View>
+
+          <ChildSwitcher />
+
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel={`${continueTitle} for ${childName}`}
+            onPress={goContinue}
+            style={({ pressed }) => [styles.continueCard, pressed && styles.cardPressed]}
+          >
+            <View style={styles.continueBubble}>
+              <Text style={styles.continueEmoji}>{isNurseryChild ? '✍️' : '▶️'}</Text>
+            </View>
+            <View style={styles.continueText}>
+              <Text style={styles.continueKicker} numberOfLines={1}>
+                {childName.toUpperCase()} · {classLabel(childGrade).toUpperCase()}
+              </Text>
+              <Text style={styles.continueTitle} numberOfLines={1}>
+                {continueTitle}
+              </Text>
+              <Text style={styles.continueSub} numberOfLines={1}>
+                {continueSub}
+              </Text>
+            </View>
+            <View style={styles.continuePill}>
+              <Text style={styles.continuePillText}>Play</Text>
+            </View>
+          </Pressable>
 
           <Pressable
             accessibilityRole="button"
@@ -148,9 +229,9 @@ export default function HomeScreen() {
                 {owner
                   ? `Every class is unlocked free for ${user?.email ?? 'you'}`
                   : unlockedClasses.length === 1
-                    ? `Access until ${formatUntil(classUntil(activeGrade))} -- Rs.499 per class, one year`
+                    ? `Access until ${formatUntil(classUntil(activeGrade))} -- one payment`
                     : unlockedClasses.length > 1
-                      ? `${unlockedClasses.length} classes active -- Rs.499 each, one year`
+                      ? `${unlockedClasses.length} classes active`
                       : requestStatus === 'pending' && requestedGrade
                         ? `Class ${requestedGrade} request sent -- waiting for the owner`
                         : requestStatus === 'pending'
@@ -159,7 +240,7 @@ export default function HomeScreen() {
                             ? `Class ${requestedGrade} not approved -- pay or ask the owner again`
                             : requestStatus === 'denied'
                               ? 'Request not approved -- pay or ask the owner again'
-                              : `Rs.499 per class or Trace & Write, one year -- ${freeActivitiesPerClass} free games in each class`}
+                              : `Unlock every class with one payment${familyPrice ? ` -- from ${familyPrice}` : ''} -- ${freeActivitiesPerClass} free games in each class`}
               </Text>
             </View>
             <View style={[styles.planPill, planActive && styles.planPillActive]}>
@@ -190,7 +271,7 @@ export default function HomeScreen() {
                   accessibilityLabel={
                     unlocked
                       ? info.name
-                      : `${info.name}: locked, ${freeActivitiesPerClass} free games, Rs.499 for this class for one year`
+                      : `${info.name}: locked, ${freeActivitiesPerClass} free games, unlock with the Family Pass`
                   }
                   onPress={() => router.push(`/class/${grade}`)}
                   style={({ pressed }) => [
@@ -212,8 +293,8 @@ export default function HomeScreen() {
                     ) : (
                       <Text style={styles.lockedNote}>
                         {trialExhausted(grade)
-                          ? 'Free games used -- Rs.499 this class'
-                          : `${freeActivitiesPerClass} free games -- Rs.499 this class`}
+                          ? 'Free games used -- see plans'
+                          : `${freeActivitiesPerClass} free games -- see plans`}
                       </Text>
                     )}
                   </View>
@@ -352,12 +433,71 @@ const styles = StyleSheet.create({
     color: colors.ink,
     marginTop: 2,
   },
+  greeting: {
+    fontSize: 14,
+    fontWeight: '900',
+    color: '#7048E8',
+    marginTop: 6,
+  },
   tagline: {
     fontSize: 14,
     lineHeight: 21,
     color: colors.muted,
     marginTop: 6,
     maxWidth: 420,
+  },
+  continueCard: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 12,
+    backgroundColor: '#12294B',
+    borderRadius: 22,
+    padding: 14,
+    marginBottom: 16,
+    ...shadow,
+  },
+  continueBubble: {
+    width: 46,
+    height: 46,
+    borderRadius: 14,
+    backgroundColor: 'rgba(255,255,255,0.14)',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  continueEmoji: {
+    fontSize: 20,
+  },
+  continueText: {
+    flex: 1,
+  },
+  continueKicker: {
+    fontSize: 9,
+    fontWeight: '900',
+    letterSpacing: 1,
+    color: 'rgba(255,255,255,0.65)',
+  },
+  continueTitle: {
+    fontSize: 17,
+    fontWeight: '900',
+    color: '#FFFFFF',
+    marginTop: 2,
+  },
+  continueSub: {
+    fontSize: 12,
+    fontWeight: '700',
+    color: 'rgba(255,255,255,0.72)',
+    marginTop: 2,
+  },
+  continuePill: {
+    backgroundColor: '#7048E8',
+    paddingHorizontal: 14,
+    paddingVertical: 8,
+    borderRadius: 999,
+  },
+  continuePillText: {
+    fontSize: 12,
+    fontWeight: '900',
+    color: '#FFFFFF',
   },
   chips: {
     flexDirection: 'row',

@@ -41,14 +41,9 @@ export function offlineDays() {
 }
 
 function signingSecret() {
-  const secret =
-    process.env.CONTENT_SIGNING_SECRET ||
-    process.env.CHECKOUT_STATE_SECRET ||
-    process.env.RAZORPAY_KEY_SECRET;
+  const secret = process.env.CONTENT_SIGNING_SECRET;
   if (!secret) {
-    throw new Error(
-      'Set CONTENT_SIGNING_SECRET (or CHECKOUT_STATE_SECRET) so offline packs can be signed.',
-    );
+    throw new Error('Set CONTENT_SIGNING_SECRET so offline packs can be signed.');
   }
   return secret;
 }

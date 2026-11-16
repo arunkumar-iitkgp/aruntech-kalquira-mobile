@@ -1,22 +1,22 @@
 import { adminAuth } from './firebase.mjs';
 
 /**
- * Entitlements are stored as custom claims with an expiry. Every ₹499 block is
- * bought on its own: one class, or the Trace & Write pack. Full access (owner
- * grants and older accounts) still covers everything.
+ * Entitlements are stored as custom claims with an expiry. Google Play sells four
+ * one-time products: one class, Nursery Trace & Write, the Family Pass and
+ * Lifetime. Owner grants still cover everything.
  *
  *   premium: true
  *   premiumUntil: 1830000000000   // all of Classes 1–5 and Trace & Write
  *
  *   classAccess: { "2": 1830000000000 }   // that class only
- *   traceAccess: 1830000000000            // Trace & Write only
+ *   traceAccess: 1830000000000            // Nursery Trace & Write
  *
  * Only this module (running with the service-account key) can write these
  * claims. The app reads them from its signed ID token.
  */
 export const CLASS_GRADES = [1, 2, 3, 4, 5];
 
-/** The one non-class item that can be bought: the Trace & Write pack. */
+/** Nursery Trace & Write, sold alone as `kalquira_nursery` and included in the pass. */
 export const TRACE_ITEM = 'trace';
 
 const DAY_MS = 24 * 60 * 60 * 1000;
@@ -75,21 +75,22 @@ export function hasTraceAccess(user) {
 }
 
 /**
- * Give every class for one year. Renewals extend from the current expiry, so a
- * renewal never cuts the remaining time short. A lifetime grant (`premiumUntil`
- * absent) is left alone.
+ * Give every class — the Family Pass. A year extends from the current expiry,
+ * so a renewal never cuts the remaining time short. `lifetime: true` makes the
+ * claim permanent (`premiumUntil` absent); an existing lifetime claim is never
+ * shortened by a later annual purchase.
  */
 export async function grantFullAccess(
   uid,
-  { days = accessDays(), via = 'manual', payment = null } = {},
+  { days = accessDays(), via = 'manual', payment = null, lifetime = false } = {},
 ) {
   const dayCount = Number(days) > 0 ? Math.round(Number(days)) : accessDays();
   const auth = adminAuth();
   const user = await auth.getUser(uid);
   const existing = user.customClaims ?? {};
 
-  // One payment can reach the server twice (app verify + webhook, or a webhook
-  // retry). Each payment id is applied exactly once.
+  // One purchase can reach the server twice (app retry or restore). Each
+  // purchase token is applied exactly once.
   const paidPayments = Array.isArray(existing.paidPayments) ? existing.paidPayments : [];
   if (payment?.paymentId && paidPayments.includes(String(payment.paymentId))) {
     return {
@@ -102,12 +103,13 @@ export async function grantFullAccess(
   }
 
   const now = Date.now();
-  const lifetime = existing.premium === true && typeof existing.premiumUntil !== 'number';
+  const alreadyLifetime =
+    existing.premium === true && typeof existing.premiumUntil !== 'number';
   const start =
     typeof existing.premiumUntil === 'number' && existing.premiumUntil > now
       ? existing.premiumUntil
       : now;
-  const until = lifetime ? null : start + dayCount * DAY_MS;
+  const until = lifetime || alreadyLifetime ? null : start + dayCount * DAY_MS;
 
   const claims = {
     ...existing,
@@ -139,8 +141,8 @@ export async function grantFullAccess(
 }
 
 /**
- * Give one class a year of access. Each class is bought on its own; Trace &
- * Write is a separate pack. Renewing a class extends its expiry.
+ * Give one class a year of access — the single-class product. Nursery is its
+ * own product; the Family Pass and Lifetime include it too. Renewing a class
  */
 export async function grantClassAccess(
   uid,
@@ -153,9 +155,9 @@ export async function grantClassAccess(
   const existing = user.customClaims ?? {};
   const current = { ...(existing.classAccess ?? {}) };
 
-  // One payment can reach the server twice: the app's verify call and
-  // Razorpay's webhook, or a webhook retry. Applying it twice would hand out
-  // two years, so each payment id is applied exactly once.
+  // One purchase can reach the server twice: the app's verify call and a
+  // restore, or a retry. Applying it twice would hand out two years, so each
+  // purchase token is applied exactly once.
   const paidPayments = Array.isArray(existing.paidPayments) ? existing.paidPayments : [];
   if (payment?.paymentId && paidPayments.includes(String(payment.paymentId))) {
     return {
@@ -177,8 +179,8 @@ export async function grantClassAccess(
     classAccessAt: now,
     classAccessVia: via,
   };
-  // Keep the Razorpay ids that paid for this class, so a support question can
-  // be answered from the account itself.
+  // Keep the Play order and token that paid for this class, so a support
+  // question can be answered from the account itself.
   if (payment?.orderId && payment?.paymentId) {
     claims.classAccessPayment = {
       orderId: String(payment.orderId),
@@ -201,9 +203,9 @@ export async function grantClassAccess(
 }
 
 /**
- * Give the Trace & Write pack a year of access. It is its own ₹499 block: it
- * opens every capital letter, small letter and number except the free A–C,
- * a–c and 1–3, and includes no class.
+ * Give Nursery Trace & Write a year of access. Sold as `kalquira_nursery`, and
+ * included in the Family Pass and Lifetime. It opens
+ * every letter and number except the free A–C, a–c and 1–3, and no class.
  */
 export async function grantTraceAccess(
   uid,
@@ -214,8 +216,8 @@ export async function grantTraceAccess(
   const user = await auth.getUser(uid);
   const existing = user.customClaims ?? {};
 
-  // One payment can reach the server twice (app verify + webhook, or a webhook
-  // retry). Each payment id is applied exactly once.
+  // One purchase can reach the server twice (app retry or restore). Each
+  // purchase token is applied exactly once.
   const paidPayments = Array.isArray(existing.paidPayments) ? existing.paidPayments : [];
   if (payment?.paymentId && paidPayments.includes(String(payment.paymentId))) {
     return {

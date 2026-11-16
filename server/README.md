@@ -1,6 +1,7 @@
 # kalquira server
 
-Tiny Express service that turns a Razorpay payment into one-year class access
+Tiny Express service that verifies a Google Play purchase and writes one-year
+class access
 (`classAccess`), preserves full-access claims for owner grants and existing
 accounts, serves the cloud test series, and signs time-bound offline packs. It
 is the **only** place the service-account key is used. The app itself signs in
@@ -195,27 +196,38 @@ Alerts are best effort: if the owner has never opened the new build, or the
 server host has an ephemeral disk and restarted, opening the app registers the
 device again. The in-app request count still works without push.
 
-### 5. Online payments (Razorpay)
+### 5. Purchases (Google Play Billing)
 
-`server/` is a small Express service that creates the Razorpay order, verifies
-the payment signature and writes the claim. Android and iOS open Razorpay's
-**native Checkout** (`react-native-razorpay`, so this needs a development or
-preview build — not Expo Go); Chrome uses the server's hosted checkout page.
-See [`server/README.md`](server/README.md) for the webhook and deployment.
+Digital access is sold as four **one-time Google Play in-app products**. The app
+opens the Play purchase sheet with `expo-iap`, sends the resulting purchase
+token to this server, and only unlocks once the token is verified with the Play
+Developer API.
 
-**The only values still missing are the two Razorpay keys.** Paste them into
-`server/.env` — nowhere else:
+| Product ID | Unlocks |
+| --- | --- |
+| `kalquira_tier_1` | One class of the parent's choice, one year |
+| `kalquira_nursery` | Nursery Trace & Write on its own, one year |
+| `kalquira_tier_2` | All 5 classes + Nursery Trace & Write, one year (Family Pass) |
+| `kalquira_tier_3` | All 5 classes + Nursery Trace & Write, lifetime |
+
+Prices are set in Play Console → Monetize → Products → In-app products. The app
+shows `product.displayPrice` from Play, so changing a price needs no new build.
+
+The server verifies every token at `POST /api/play/verify`, writes the matching
+Firebase claim and acknowledges the purchase with Google. Unacknowledged Play
+purchases are refunded automatically after three days, which is why the server
+acknowledges as soon as the claim is written.
 
 ```
-RAZORPAY_KEY_ID=rzp_test_xxxxxxxxxxxx
-RAZORPAY_KEY_SECRET=xxxxxxxxxxxxxxxxxxxxxxxx
+GOOGLE_PLAY_SERVICE_ACCOUNT_JSON={"type":"service_account",...}
+GOOGLE_PLAY_PACKAGE_NAME=com.yourname.kidsplay
 ```
 
-The server hands the app its publishable key id with each order, so no key is
-compiled into the APK and the secret never leaves the server. Then point the app
-at the server with `EXPO_PUBLIC_PAYMENT_SERVER_URL` (already set in
-`eas.json → build.preview.env`). Until that URL is set, the paywall falls back
-to manual activation and no payment button is shown.
+The service account lives in Google Cloud; in Play Console → Users and
+permissions give it access to read purchases (*View financial data* or a role
+that includes it). Put the JSON on one line in the host's environment. Then
+point the app at this server with `EXPO_PUBLIC_PAYMENT_SERVER_URL` (already set
+in `eas.json` and both Android workflows).
 
 ## Secrets — read this once
 
@@ -223,7 +235,7 @@ to manual activation and no payment button is shown.
 | --- | --- |
 | `google-services.json` | In the repo and inside the APK. It is client config, not a secret. |
 | `kidsplay-*-firebase-adminsdk-*.json` | **Server/CLI only.** It grants full control of the Firebase project. |
-| `RAZORPAY_KEY_ID` / `RAZORPAY_KEY_SECRET` | `server/.env` (or the host's env vars) only. The key id is also sent to the app with each order; the secret never is. |
+| `GOOGLE_PLAY_SERVICE_ACCOUNT_JSON` | `server/.env` (or the host's env vars) only. It can read Play purchases; it is never part of the app. |
 
 `*adminsdk*.json`, `service-account*.json` and `.env` are gitignored. The admin key
 is read from `GOOGLE_APPLICATION_CREDENTIALS` (or `FIREBASE_SERVICE_ACCOUNT_JSON`
@@ -251,10 +263,9 @@ src/lib/firebase.ts      Firebase app + auth (AsyncStorage persistence)
 src/lib/auth.tsx         Google sign in / reset / sign out
 src/lib/entitlement.tsx  Premium claim reading, owner access + free-tier rules
 src/config/owner.ts      Owner emails that always get full access
-src/lib/purchase.ts      Razorpay order + checkout (native SDK, web page)
-src/lib/nativeCheckout.ts  Native Razorpay Checkout for Android/iOS
-src/lib/nativeCheckout.web.ts  Web stub; Chrome uses the hosted page
-src/lib/checkoutTypes.ts Order/payment field types shared with the server
+src/lib/billing/catalog.ts  Product IDs, plan copy and the billing context
+src/lib/billing/index.tsx  Google Play purchase, verify, acknowledge, restore
+src/lib/billing/index.web.tsx  Web stub; purchases are Android-only
 src/lib/access.ts        User's "ask the owner" request for full access
 src/lib/push.ts          Owner push registration and unregistration
 src/config/firebase.ts   Public Firebase config and price/label settings
@@ -263,7 +274,7 @@ src/app/login.tsx        Sign-in screen
 src/app/paywall.tsx      Unlock screen (price and payment only)
 src/app/access.tsx       Separate page to ask the owner for full access
 src/app/requests.tsx     Owner-only queue of pending access requests
-server/                  Razorpay + Firebase Admin payment service
+server/                  Google Play verification + Firebase Admin service
 server/scripts/admin.mjs Owner CLI: grant / revoke / show / list
 src/components/ui.tsx    Shared screen, top bar, stars and progress bar
 src/theme.ts             Colours and class metadata
@@ -277,18 +288,19 @@ src/theme.ts             Colours and class metadata
 - Generators were sampled over 66,000 questions/boards to check that every answer appears in its choices, choices are unique, and maths/time/fraction/alphabet answers are correct (including clock arithmetic, vowel counts, spelling blanks, dictionary order and picture first letters).
 
 ```
-App ──(Firebase ID token + class)──▶ POST /api/orders ──▶ Razorpay order + key id
-Android/iOS: app ──▶ native Razorpay Checkout ──▶ POST /api/payments/verify
-Chrome:      app ──▶ GET /checkout (hosted page) ──▶ POST /api/verify
-Either ──▶ HMAC check + captured check ──▶ classAccess claim on the user
-App ──▶ reads the claim from its refreshed ID token ──▶ that class unlocks
+App ──(Play sheet)──▶ Google Play charges the parent and returns a purchase token
+App ──(Firebase ID token + product ID + token)──▶ POST /api/play/verify
+Server ──▶ Play Developer API purchases.products.get ──▶ valid + purchased?
+Server ──▶ acknowledge with Play ──▶ write the claim (classAccess / traceAccess / premium)
+App ──▶ reads the claim from its refreshed ID token ──▶ classes unlock
 ```
 
-Each class costs `PRICE_PAISE` (₹499) for `ACCESS_DAYS` (365). The app passes the
-class opened by the student to the order endpoint; the paywall has no class
-picker. The class pack also unlocks Trace & Write for the same access year. The
-first two games in every class stay free. Owner tools can still grant full
-access or individual classes.
+`kalquira_tier_1` opens one class for `ACCESS_DAYS` (365). `kalquira_nursery`
+opens Nursery Trace & Write for the same period. The Family Pass
+(`kalquira_tier_2`) opens every class and Nursery for the same period, and
+`kalquira_tier_3` opens them with no expiry. The first two games in every class
+stay free, as do A–C, a–c and 1–3 in Nursery, and the owner account never pays.
+Owner tools can still grant full access or individual classes without a purchase.
 
 ## 1. Local setup
 
@@ -301,9 +313,8 @@ npm start                 # http://localhost:4000/health
 
 Set `GOOGLE_APPLICATION_CREDENTIALS` to the downloaded
 `kidsplay-a7433-firebase-adminsdk-*.json` path. Do **not** copy that file into
-the repo or the app. `server/.env` is gitignored and already holds the Razorpay
-test keys; add the service-account path to it (or your shell) before granting
-anything.
+the repo or the app. `server/.env` is gitignored; add the service-account path
+to it (or your shell) before granting anything.
 
 ## 2. Grant access without any payment (works today)
 
@@ -355,9 +366,7 @@ The same operations remain available from the CLI in section 2.
 
 | Route | Who | Purpose |
 | --- | --- | --- |
-| `POST /api/orders` | signed-in user | create a ₹499 Razorpay order for the supplied `grade` (1–5) |
-| `POST /api/payments/verify` | signed-in user | verify native checkout, then grant the ordered class |
-| `POST /api/verify` | hosted page | verify web checkout, then grant the ordered class |
+| `POST /api/play/verify` | signed-in user | verify a Google Play purchase token, then grant what it bought |
 | `GET /api/content/papers?grade=N` | signed-in user | cloud test-paper list for one class |
 | `GET /api/content/papers/:id` | paid user | one paper with its questions |
 | `POST /api/content/offline` | paid user | signed, expiring offline pack |
@@ -403,42 +412,59 @@ curl -X POST https://your-service.example.com/api/admin/content/publish \
 `POST /api/content/offline` answers with every paper in a class plus a licence:
 `{ uid, grade, packId, contentHash, issuedAt, serverTime, expiresAt, signature }`.
 The signature is HMAC-SHA256 with `CONTENT_SIGNING_SECRET` (falls back to
-`CHECKOUT_STATE_SECRET`). The app stores it and enforces the expiry, the account
+`CONTENT_SIGNING_SECRET`). The app stores it and enforces the expiry, the account
 and a monotonic clock; expired packs are deleted. The server can re-check a
 stored licence with `POST /api/content/offline/verify`. Set `OFFLINE_DAYS` (default
 7) to change how long a download lasts. `CONTENT_SIGNING_SECRET` must be set on
 the host — without it the server refuses to issue a download rather than send an
 unsigned pack.
 
-## 3. Razorpay
+## 3. Google Play Billing
 
-1. Create an account at <https://dashboard.razorpay.com> and finish KYC.
-2. Account & Settings → API Keys → generate. Start with the **test** keys.
-3. Paste both values into **`server/.env`** — the only file that needs them:
+1. **Create the products.** Play Console → Monetize → Products → In-app
+   products. Create four **one-time** products with these exact IDs:
+
+   | Product ID | Suggested price | Unlocks |
+   | --- | --- | --- |
+   | `kalquira_tier_1` | ₹499 | one class, one year |
+   | `kalquira_nursery` | ₹299 | Nursery Trace & Write, one year |
+   | `kalquira_tier_2` | ₹799 | all 5 classes + Nursery, one year |
+   | `kalquira_tier_3` | ₹1,499 | all 5 classes + Nursery, lifetime |
+
+   Product IDs cannot be renamed later. The app reads the price from Play, so
+   change it in the console whenever you like — no new build, no app update.
+
+2. **Create the verification service account.** Google Cloud Console → IAM →
+   Service accounts → create one, add a JSON key. Then Play Console → Users and
+   permissions → invite that service-account email and allow it to view
+   financial data (or grant *Admin* for the one app).
+3. **Set the server variables** (host environment or `server/.env`):
 
    ```
-   RAZORPAY_KEY_ID=rzp_test_xxxxxxxxxxxx
-   RAZORPAY_KEY_SECRET=xxxxxxxxxxxxxxxxxxxxxxxx
+   GOOGLE_PLAY_SERVICE_ACCOUNT_JSON={"type":"service_account",...}
+   GOOGLE_PLAY_PACKAGE_NAME=com.yourname.kidsplay
+   ACCESS_DAYS=365
    ```
 
-   Nothing goes into the app, `app.json` or any `EXPO_PUBLIC_*` variable. The
-   server hands the app its **publishable key id** with each order; the secret
-   stays here.
-4. Set `PRICE_PAISE` (49900 = ₹499 per class) and match
-   `EXPO_PUBLIC_PRICE_LABEL` in the app. Set `ACCESS_DAYS` (365) if you change
-   the length of access.
-5. Restart the server and check `GET /health` reports `"configured": true`.
-6. Test with Razorpay's test cards, then swap in live keys.
+   The JSON goes on **one line**. Nothing Play-related is compiled into the app:
+   the device never holds a Play API key.
+4. **Deploy and check** `GET /health` answers `{"ok":true,"store":"google-play"}`.
+5. **Test.** Upload a signed `.aab` to Closed Testing, add your Google account
+   as a tester, install from the Play link and buy with a test card (or a
+   licence-testing account). Purchases made from a sideloaded APK are not
+   accepted by Play Billing.
 
-Android and iOS open the **native `react-native-razorpay` Checkout** in the app
-(`RazorpayCheckout.open`), then post the three returned fields to
-`POST /api/payments/verify`. That route fetches the order from Razorpay, checks
-it belongs to the caller, is for the requested class, and costs `PRICE_PAISE`,
-re-builds the HMAC signature with the secret, checks the payment is actually
-captured, and only then writes that class's `classAccess` claim. Chrome has no
-native Checkout, so the web build uses
-the hosted `/checkout` page and `POST /api/verify` instead. Neither path ever
-puts the secret in the APK.
+The app sends `{ productId, purchaseToken, grade? }` to `POST /api/play/verify`
+with its Firebase ID token. The server fetches the purchase from the Play
+Developer API, refuses anything not `purchaseState: 0` (purchased), checks the
+receipt belongs to this kalquira account, writes the claim, and acknowledges the
+purchase. A token that was already applied is recognised in `paidPayments`, so a
+restore or retry never adds a second year.
+
+Nursery Trace & Write has its own SKU, `kalquira_nursery`, and is also included
+in `kalquira_tier_2` and `kalquira_tier_3`. It writes the same `traceAccess`
+claim either way, so one reader serves both. A–C, a–c and 1–3 stay free for
+everyone.
 
 ## 4. Deploy
 
@@ -463,14 +489,12 @@ Set these environment variables on the host:
 
 | Variable | Value |
 | --- | --- |
-| `RAZORPAY_KEY_ID` / `RAZORPAY_KEY_SECRET` | live keys |
-| `RAZORPAY_WEBHOOK_SECRET` | secret from the webhook settings |
-| `PRICE_PAISE` | `49900` per class |
+| `GOOGLE_PLAY_SERVICE_ACCOUNT_JSON` | Play Developer API service-account JSON, one line |
+| `GOOGLE_PLAY_PACKAGE_NAME` | `com.yourname.kidsplay` |
 | `ACCESS_DAYS` | `365` |
 | `OFFLINE_DAYS` | `7` — how long a downloaded paper pack stays usable |
 | `CONTENT_SIGNING_SECRET` | 64 hex chars; signs offline test-paper licences |
 | `PUBLIC_URL` | `https://your-service.example.com` |
-| `CHECKOUT_STATE_SECRET` | 64 hex chars, random |
 | `FIREBASE_SERVICE_ACCOUNT_JSON` | the whole service-account JSON, one line |
 | `PUSH_TOKENS_FILE` | optional path for owner push tokens (default `server/data/push-tokens.json`) |
 
@@ -481,62 +505,38 @@ Then point the app at it:
 "EXPO_PUBLIC_PAYMENT_SERVER_URL": "https://your-service.example.com"
 ```
 
-Add a webhook in Razorpay → `https://your-service.example.com/webhooks/razorpay`,
-secret = `RAZORPAY_WEBHOOK_SECRET`, events `payment.captured` and `order.paid`.
-The webhook is what guarantees a parent is unlocked even if they close the
-browser before the app returns.
+There is no webhook to configure: Google Play holds the purchase until the
+server acknowledges it, and the app re-checks `getAvailablePurchases()` on every
+launch, so a purchase completed while the app was closed is verified and
+acknowledged the next time it opens. If verification cannot reach this server,
+the purchase is left unacknowledged (and therefore refundable by Google) rather
+than granting access that was never checked.
 
-It can also be registered from the API. Note that `events` must be an object
-map, not the array shown in Razorpay's SDK docs (`Invalid event name/names` is
-what an array gets you):
+## 5. Go-live checklist (Google Play)
 
-```bash
-curl -u "$RAZORPAY_KEY_ID:$RAZORPAY_KEY_SECRET" \
-  -H 'Content-Type: application/json' \
-  -d '{"url":"https://your-service.example.com/webhooks/razorpay",
-       "secret":"<RAZORPAY_WEBHOOK_SECRET>",
-       "events":{"payment.captured":true,"order.paid":true},
-       "active":true}' \
-  https://api.razorpay.com/v1/webhooks
-```
-
-One payment reaches the server twice (the app's verify call and the webhook, or
-a webhook retry), so `grantClassAccess` remembers the last few payment ids in
-`paidPayments` and applies each one only once — the double delivery cannot add
-a second year.
-
-## 5. Go-live checklist (Razorpay)
-
-1. **Accept live payments.** Finish KYC in the Razorpay dashboard, generate a
-   `rzp_live_…` key pair, and put it in the host's `RAZORPAY_KEY_ID` /
-   `RAZORPAY_KEY_SECRET`. Nothing in the app changes: the publishable key id is
-   handed out with each order, so no key is compiled into the APK. Keep the test
-   pair for local work.
-2. **Payment capture.** If the account uses *automatic* capture, payments arrive
-   as `captured` and nothing is needed. If it uses *manual* capture, a payment
-   arrives as `authorized` and is refunded after five days unless captured — so
-   the server captures it itself (`POST /payments/:id/capture`) on both the
-   verify call and the `payment.authorized` webhook, and only writes the class
-   claim once the payment is `captured`. A capture failure answers the webhook
-   with `500` so Razorpay retries instead of the payment silently expiring.
-3. **Set up webhooks.** One webhook at `https://your-service.example.com/webhooks/razorpay`
-   with `RAZORPAY_WEBHOOK_SECRET` as its secret and these three events:
-   `payment.authorized`, `payment.captured`, `order.paid`. Check
-   `GET /v1/webhooks` to confirm it is `active: true`; the server logs one line
-   per delivery (`razorpay webhook <event> order=… uid=… grade=…`).
-
-Before going live, the whole flow can be exercised in test mode with the test
-card `4100 2800 0000 1007`, any future expiry, any CVV and any 4–10 digit OTP.
+1. **Products live.** All four product IDs exist in Play Console, are *Active*,
+   and carry the price you want parents to see.
+2. **Licence testing.** Add your own Google account under Setup → Licence
+   testing so test purchases are free.
+3. **Service account.** The Play Developer API role is granted and
+   `GOOGLE_PLAY_SERVICE_ACCOUNT_JSON` is set on the host.
+4. **Closed testing.** Upload the `.aab` from
+   `.github/workflows/android-release-aab.yml` (Actions → *Android Play Release
+   (AAB)*) to the Closed Testing track, add testers, and walk through each plan:
+   buy, force-stop the app, reopen (purchase restores), and Restore purchase on a
+   second device signed into the same Google account.
+5. **Refunds.** Refund a test purchase in Play Console → Order management and
+   confirm the class locks again after the next entitlement refresh.
 
 ## Security notes
 
 - The service-account key grants full control of the Firebase project. It lives
   in `server/` environment variables only — never in `app.json`, `extra`, or a
   committed file. `*adminsdk*.json` is in `.gitignore`.
-- The Razorpay secret belongs in `server/.env` only. It is not part of the app
-  and must never be added to `EXPO_PUBLIC_*`.
-- Every grant path checks a Razorpay HMAC signature (or a signed webhook) before
-  touching the claim, and the order amount is compared with `PRICE_PAISE`.
-- Checkout links are HMAC-signed, name the class, and expire after 30 minutes.
+- The Play Developer API service account belongs in `server/.env` only. It can
+  read purchases; it must never be added to `EXPO_PUBLIC_*` or the app bundle.
+- Every grant path asks Google Play about the purchase token before touching the
+  claim, and a receipt is bound to the signed-in account through
+  `obfuscatedAccountId`.
 - Revoking every class calls `revokeRefreshTokens`, so the device cannot keep
   using an old full-access token.

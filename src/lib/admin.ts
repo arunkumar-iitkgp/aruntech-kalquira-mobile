@@ -14,7 +14,7 @@ export type AdminUser = {
   disabled: boolean;
   createdAt: string | null;
   lastSignInAt: string | null;
-  /** The ₹499 full-access plan: every class, one year. */
+  /** The full-access plan (Family Pass): every class, one year. */
   premium: boolean;
   fullAccess: boolean;
   fullAccessUntil: number | null;
@@ -76,7 +76,7 @@ export async function listUsers(): Promise<AdminUser[]> {
   return data.users ?? [];
 }
 
-/** Unlocks every class (the ₹499 plan) when no class is passed. */
+/** Unlocks every class (the Family Pass) when no class is passed. */
 export async function grantAccess(email: string, grade?: Grade, days = 365): Promise<void> {
   await adminRequest('/api/admin/grant', {
     method: 'POST',

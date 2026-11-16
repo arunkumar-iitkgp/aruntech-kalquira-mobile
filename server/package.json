@@ -3,7 +3,7 @@
   "version": "1.0.0",
   "private": true,
   "type": "module",
-  "description": "Razorpay checkout + Firebase entitlement server for the kalquira app",
+  "description": "Google Play purchase verification + Firebase entitlement server for the kalquira app",
   "engines": {
     "node": ">=20"
   },

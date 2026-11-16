@@ -5,6 +5,8 @@ import { useEffect } from 'react';
 import { ActivityIndicator, Platform, StyleSheet, Text, View } from 'react-native';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 import { AuthProvider, useAuth } from '@/lib/auth';
+import { BillingProvider } from '@/lib/billing';
+import { ChildrenProvider } from '@/lib/children';
 import { EntitlementProvider } from '@/lib/entitlement';
 import { ProgressProvider } from '@/lib/progress';
 import { registerOwnerPush } from '@/lib/push';
@@ -78,7 +80,8 @@ function RootNavigator() {
         }}
       >
         <Stack.Protected guard={Boolean(user)}>
-          <Stack.Screen name="index" />
+          <Stack.Screen name="(tabs)" />
+          <Stack.Screen name="children" />
           <Stack.Screen name="class/[grade]" />
           <Stack.Screen name="tests/[grade]" />
           <Stack.Screen name="test/[id]" />
@@ -107,10 +110,14 @@ export default function RootLayout() {
     <SafeAreaProvider>
       <AuthProvider>
         <EntitlementProvider>
-          <ProgressProvider>
-            <OwnerPushRegistrar />
-            <RootNavigator />
-          </ProgressProvider>
+          <BillingProvider>
+            <ChildrenProvider>
+              <ProgressProvider>
+                <OwnerPushRegistrar />
+                <RootNavigator />
+              </ProgressProvider>
+            </ChildrenProvider>
+          </BillingProvider>
         </EntitlementProvider>
       </AuthProvider>
     </SafeAreaProvider>

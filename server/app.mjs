@@ -1,4 +1,3 @@
-import crypto from 'node:crypto';
 import express from 'express';
 import { adminAuth, findUser } from './firebase.mjs';
 import {
@@ -6,13 +5,11 @@ import {
   fullAccessUntil,
   grantClassAccess,
   grantFullAccess,
-  grantTraceAccess,
   hasFullAccess,
   isPremium,
   parseGrade,
   revokeClassAccess,
   setAccessRequest,
-  TRACE_ITEM,
 } from './premium.mjs';
 import {
   buildOfflinePack,
@@ -23,17 +20,7 @@ import {
   verifyOfflinePack,
 } from './content.mjs';
 import { addPushToken, notifyOwnersOfRequest, pushTokenCount, removePushToken } from './push.mjs';
-import {
-  capturePayment,
-  createOrder,
-  getOrder,
-  getPayment,
-  pricePaise,
-  publicKeyId,
-  purchaseTitle,
-  verifyPaymentSignature,
-  verifyWebhookSignature,
-} from './razorpay.mjs';
+import { PlayError, verifyPlayPurchase } from './play.mjs';
 
 /**
  * Public Firebase web config, used only by the owner dashboard page to sign in
@@ -47,19 +34,11 @@ const firebaseWebConfig = {
   appId: process.env.FIREBASE_APP_ID ?? '1:630725657065:android:541a1181a066c208b1cb78',
 };export const app = express();
 
-app.use(
-  express.json({
-    limit: '1mb',
-    verify: (req, _res, buffer) => {
-      // Razorpay webhooks are signed over the exact raw body.
-      req.rawBody = buffer;
-    },
-  }),
-);
+app.use(express.json({ limit: '1mb' }));
 
-// The Android app talks to this API directly; the hosted checkout page is
-// same-origin. A wildcard origin is safe here because every route is either
-// public by design or protected by a Firebase ID token.
+// The Android app talks to this API directly. A wildcard origin is safe here
+// because every route is either public by design or protected by a Firebase
+// ID token.
 app.use((req, res, next) => {
   res.setHeader('Access-Control-Allow-Origin', '*');
   res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization');
@@ -67,43 +46,6 @@ app.use((req, res, next) => {
   if (req.method === 'OPTIONS') return res.sendStatus(204);
   next();
 });
-
-const stateSecret = () =>
-  process.env.CHECKOUT_STATE_SECRET || `${process.env.RAZORPAY_KEY_SECRET ?? 'dev'}:kalquira-state`;
-
-const sign = (value) =>
-  crypto.createHmac('sha256', stateSecret()).update(value).digest('base64url');
-
-function createState(payload) {
-  const body = Buffer.from(JSON.stringify(payload)).toString('base64url');
-  return `${body}.${sign(body)}`;
-}
-
-function readState(token) {
-  const [body, signature] = String(token ?? '').split('.');
-  if (!body || !signature) return null;
-
-  const expected = Buffer.from(sign(body), 'utf8');
-  const actual = Buffer.from(signature, 'utf8');
-  if (expected.length !== actual.length || !crypto.timingSafeEqual(expected, actual)) {
-    return null;
-  }
-
-  try {
-    const payload = JSON.parse(Buffer.from(body, 'base64url').toString('utf8'));
-    if (!payload?.uid || !payload?.orderId) return null;
-    if (typeof payload.exp === 'number' && payload.exp < Date.now()) return null;
-    return payload;
-  } catch {
-    return null;
-  }
-}
-
-function baseUrl(req) {
-  const configured = process.env.PUBLIC_URL;
-  if (configured) return configured.replace(/\/+$/, '');
-  return `${req.protocol}://${req.get('host')}`;
-}
 
 async function requireUser(req, res, next) {
   const header = req.get('authorization') ?? '';
@@ -515,442 +457,33 @@ app.get('/admin', (_req, res) => {
 });
 
 app.get('/health', (_req, res) => {
-  let amount = null;
-  try {
-    amount = pricePaise();
-  } catch {
-    amount = null;
-  }
-  res.json({ ok: true, pricePaise: amount, configured: Boolean(process.env.RAZORPAY_KEY_ID) });
+  res.json({ ok: true, store: 'google-play' });
 });
 
 /**
- * One ₹499 order for the block the parent tapped — one class, or the Trace &
- * Write pack — for one year.
+ * Verifies one Google Play purchase and records it as a signed claim.
+ *
+ * The app posts the product ID and purchase token it received from Play. The
+ * token is checked with the Play Developer API here — a receipt is never
+ * trusted from the device — and the account's claims are written only after
+ * Google says the payment completed.
  */
-app.post('/api/orders', requireUser, async (req, res) => {
-  const body = req.body ?? {};
-  const wantsTrace = body.item === TRACE_ITEM || body.plan === 'trace';
-
-  let grade = null;
-  if (!wantsTrace) {
-    try {
-      grade = parseGrade(body.grade);
-    } catch (error) {
-      return res.status(400).json({ error: 'Open a class or Trace & Write to purchase access.' });
-    }
-  }
-
-  const plan = wantsTrace ? 'trace' : 'class';
-
+app.post('/api/play/verify', requireUser, async (req, res) => {
+  const { productId, purchaseToken, grade } = req.body ?? {};
   try {
-    const order = await createOrder({
+    const result = await verifyPlayPurchase({
       uid: req.firebaseUser.uid,
-      email: req.firebaseUser.email,
+      productId,
+      purchaseToken,
       grade,
-      item: wantsTrace ? TRACE_ITEM : null,
     });
-
-    const state = createState({
-      uid: req.firebaseUser.uid,
-      orderId: order.id,
-      email: req.firebaseUser.email ?? '',
-      plan,
-      ...(wantsTrace ? { item: TRACE_ITEM } : { grade }),
-      exp: Date.now() + 30 * 60 * 1000,
-    });
-
-    res.json({
-      orderId: order.id,
-      amount: order.amount,
-      currency: order.currency,
-      // Publishable key for the native SDK; the secret stays here.
-      keyId: publicKeyId(),
-      plan,
-      ...(wantsTrace ? { item: TRACE_ITEM } : { grade }),
-      // Used by the web build, which has no native Checkout.
-      checkoutUrl: `${baseUrl(req)}/checkout?t=${encodeURIComponent(state)}`,
-    });
+    res.json(result);
   } catch (error) {
-    console.error('order failed', error);
-    res.status(500).json({ error: error.message ?? 'Could not start the payment.' });
+    const status = error instanceof PlayError ? error.status : 500;
+    if (status >= 500) console.error('play verify failed', error);
+    res.status(status).json({ error: error.message ?? 'Could not confirm the purchase.' });
   }
 });
-
-app.get('/checkout', async (req, res) => {
-  const state = readState(req.query.t);
-  if (!state) return res.status(400).send(page('Link expired', '<p>This payment link is invalid or has expired. Open the app and try again.</p>'));
-
-  try {
-    const keyId = process.env.RAZORPAY_KEY_ID;
-    if (!keyId) throw new Error('Payments are not configured on the server yet.');
-    res.setHeader('Content-Type', 'text/html; charset=utf-8');
-    res.send(checkoutPage({ state, token: String(req.query.t), keyId, amount: pricePaise() }));
-  } catch (error) {
-    res.status(500).send(page('Payments unavailable', `<p>${escapeHtml(error.message)}</p>`));
-  }
-});
-
-/**
- * Returns the payment once the money is actually taken, capturing it first if
- * the account uses manual capture (`authorized`). Returns null while the
- * payment is still settling, so the caller can ask the app to retry.
- */
-async function capturedPayment(paymentId) {
-  let payment = await getPayment(paymentId).catch(() => null);
-  if (!payment) return null;
-
-  if (payment.status === 'authorized') {
-    try {
-      payment = await capturePayment({
-        paymentId: payment.id,
-        amount: payment.amount,
-        currency: payment.currency ?? 'INR',
-      });
-    } catch (error) {
-      // Another path (verify or webhook) can capture first; re-read and let the
-      // status decide instead of failing the payment on a race.
-      if (!/already captured/i.test(error.message ?? '')) throw error;
-      payment = await getPayment(payment.id).catch(() => null);
-    }
-  }
-
-  return payment?.status === 'captured' ? payment : null;
-}
-
-/**
- * Native SDK checkout. The app already has the three fields Razorpay returns
- * (step 5) and posts them here with its Firebase ID token. Nothing the app says
- * is trusted: the order is fetched from Razorpay, the signature is rebuilt with
- * the secret (step 6) and the captured status is checked (step 7) before the
- * class claim is written.
- */
-app.post('/api/payments/verify', requireUser, async (req, res) => {
-  const { orderId, paymentId, signature } = req.body ?? {};
-  if (
-    typeof orderId !== 'string' ||
-    typeof paymentId !== 'string' ||
-    typeof signature !== 'string'
-  ) {
-    return res
-      .status(400)
-      .json({ error: 'Pass the order id, payment id and signature from Checkout.' });
-  }
-
-  let order;
-  try {
-    order = await getOrder(orderId);
-  } catch (error) {
-    // A stale or invented order id is the caller's mistake, not a server fault.
-    return res.status(400).json({ error: error.message ?? 'That order could not be found.' });
-  }
-
-  try {
-    // The order was created for one account, so a payment can never be replayed
-    // onto another login.
-    if (order?.notes?.uid !== req.firebaseUser.uid) {
-      return res.status(403).json({ error: 'This order belongs to another account.' });
-    }
-
-    // The order's notes bind checkout to the single block being purchased:
-    // one class, or the Trace & Write pack.
-    const orderNotes = order?.notes ?? {};
-    const wantsTrace = orderNotes.item === TRACE_ITEM || orderNotes.plan === 'trace';
-    const orderGrade = orderNotes.grade;
-    let grade = null;
-    if (!wantsTrace && orderGrade !== undefined && orderGrade !== null && orderGrade !== '') {
-      try {
-        grade = parseGrade(orderGrade);
-      } catch (error) {
-        return res.status(400).json({ error: error.message });
-      }
-    }
-
-    if (Number(order.amount) !== pricePaise()) {
-      return res.status(400).json({ error: 'Order amount does not match the price.' });
-    }
-
-    // Signed over Razorpay's own order id, never the one the app posted.
-    if (!verifyPaymentSignature({ orderId: order.id, paymentId, signature })) {
-      return res.status(400).json({ error: 'Payment signature could not be verified.' });
-    }
-
-    // The money has to be collected before the class opens.
-    const captured = await capturedPayment(paymentId);
-    if (!captured) {
-      return res.status(409).json({ error: 'Payment is still processing. Try again in a moment.' });
-    }
-    if (Number(captured.amount) !== pricePaise()) {
-      return res.status(400).json({ error: 'Order amount does not match the price.' });
-    }
-
-    const paymentRef = { orderId: order.id, paymentId };
-    const result = wantsTrace
-      ? await grantTraceAccess(req.firebaseUser.uid, { via: 'razorpay-native', payment: paymentRef })
-      : grade
-        ? await grantClassAccess(req.firebaseUser.uid, {
-            grade,
-            via: 'razorpay-native',
-            payment: paymentRef,
-          })
-        : await grantFullAccess(req.firebaseUser.uid, {
-            via: 'razorpay-native',
-            payment: paymentRef,
-          });
-    return res.json({ ok: true, ...result });
-  } catch (error) {
-    console.error('native verify failed', error);
-    return res.status(500).json({ error: error.message ?? 'Could not confirm the payment.' });
-  }
-});
-
-app.post('/api/verify', async (req, res) => {
-  const { t, razorpay_order_id, razorpay_payment_id, razorpay_signature } = req.body ?? {};
-  const state = readState(t);
-  if (!state) return res.status(400).json({ error: 'Payment link expired. Open the app again.' });
-  if (state.orderId !== razorpay_order_id) {
-    return res.status(400).json({ error: 'Order does not match this payment link.' });
-  }
-
-  const validSignature = verifyPaymentSignature({
-    orderId: razorpay_order_id,
-    paymentId: razorpay_payment_id,
-    signature: razorpay_signature,
-  });
-  if (!validSignature) return res.status(400).json({ error: 'Payment signature could not be verified.' });
-
-  try {
-    const order = await getOrder(razorpay_order_id);
-    if (Number(order.amount) !== pricePaise()) {
-      return res.status(400).json({ error: 'Paid amount does not match the price.' });
-    }
-
-    const captured = await capturedPayment(razorpay_payment_id);
-    if (!captured) {
-      return res.status(409).json({ error: 'Payment is still processing. Try again in a moment.' });
-    }
-    if (Number(captured.amount) !== pricePaise()) {
-      return res.status(400).json({ error: 'Paid amount does not match the price.' });
-    }
-
-    const paymentRef = { orderId: razorpay_order_id, paymentId: razorpay_payment_id };
-    if (state.plan === TRACE_ITEM || state.item === TRACE_ITEM) {
-      await grantTraceAccess(state.uid, { via: 'razorpay', payment: paymentRef });
-    } else if (state.plan === 'full' || state.grade === undefined || state.grade === null) {
-      await grantFullAccess(state.uid, { via: 'razorpay', payment: paymentRef });
-    } else {
-      await grantClassAccess(state.uid, { grade: state.grade, via: 'razorpay', payment: paymentRef });
-    }
-    return res.json({ ok: true, redirect: 'kidsplay://purchase?status=success' });
-  } catch (error) {
-    console.error('verify failed', error);
-    return res.status(500).json({ error: error.message ?? 'Could not confirm the payment.' });
-  }
-});
-
-app.post('/webhooks/razorpay', async (req, res) => {
-  const signature = req.get('x-razorpay-signature');
-  if (!req.rawBody || !verifyWebhookSignature(req.rawBody, signature)) {
-    return res.status(400).json({ error: 'Invalid webhook signature.' });
-  }
-
-  try {
-    const event = JSON.parse(req.rawBody.toString('utf8'));
-    const payment = event?.payload?.payment?.entity;
-    const orderEntity = event?.payload?.order?.entity;
-    const uid = payment?.notes?.uid ?? orderEntity?.notes?.uid;
-    const orderId = payment?.order_id ?? orderEntity?.id;
-    const grade = payment?.notes?.grade ?? orderEntity?.notes?.grade;
-    const item = payment?.notes?.item ?? orderEntity?.notes?.item;
-    const plan =
-      payment?.notes?.plan ?? orderEntity?.notes?.plan ?? (item ? item : grade ? 'class' : 'full');
-
-    // One line per delivery, so the server log shows what Razorpay actually sent.
-    console.log(
-      `razorpay webhook ${event?.event ?? 'unknown'} order=${orderId ?? '-'} uid=${uid ?? '-'} plan=${plan} grade=${grade ?? '-'}`,
-    );
-
-    const authorized = payment?.status === 'authorized';
-    const paid = payment?.status === 'captured' || event?.event === 'order.paid';
-
-    if (uid && orderId && (paid || authorized)) {
-      const order = await getOrder(orderId);
-      if (Number(order.amount) === pricePaise()) {
-        // With manual capture this webhook may be the only thing that ever sees
-        // the payment, so collect the money here. Failing loudly makes Razorpay
-        // retry instead of letting the payment quietly expire.
-        if (authorized) {
-          const captured = await capturedPayment(payment.id).catch((error) => {
-            console.error('webhook capture failed', payment.id, error.message);
-            return null;
-          });
-          if (!captured) {
-            return res.status(500).json({ ok: false, error: 'Capture did not complete.' });
-          }
-        }
-
-        // The payment id makes this idempotent, so a webhook that lands after
-        // the app's own verify call cannot extend the year a second time.
-        const paymentRef = { orderId, paymentId: payment?.id ?? null };
-        const result =
-          plan === TRACE_ITEM
-            ? await grantTraceAccess(uid, { via: 'razorpay-webhook', payment: paymentRef })
-            : plan === 'full' || grade === undefined || grade === null
-              ? await grantFullAccess(uid, { via: 'razorpay-webhook', payment: paymentRef })
-              : await grantClassAccess(uid, {
-                  grade,
-                  via: 'razorpay-webhook',
-                  payment: paymentRef,
-                });
-        if (result.duplicate) console.log(`webhook: payment ${payment?.id} already applied`);
-      }
-    }
-    res.json({ ok: true });
-  } catch (error) {
-    console.error('webhook failed', error);
-    res.status(200).json({ ok: true });
-  }
-});
-
-function escapeHtml(value) {
-  return String(value ?? '')
-    .replace(/&/g, '&amp;')
-    .replace(/</g, '&lt;')
-    .replace(/>/g, '&gt;')
-    .replace(/"/g, '&quot;');
-}
-
-function page(title, body) {
-  return `<!doctype html><html lang="en"><head><meta charset="utf-8" />
-<meta name="viewport" content="width=device-width, initial-scale=1" />
-<title>${escapeHtml(title)} · kalquira</title>
-<style>
-  body{margin:0;font-family:system-ui,-apple-system,Segoe UI,Roboto,sans-serif;background:#FFFBF3;color:#2B2545;display:flex;min-height:100vh;align-items:center;justify-content:center;padding:24px}
-  .card{background:#fff;border:1px solid #F0E7D8;border-radius:24px;padding:28px;max-width:420px;width:100%;box-shadow:0 12px 30px rgba(59,47,90,.08);text-align:center}
-  h1{font-size:22px;margin:12px 0 6px}p{color:#7E7891;line-height:1.55;font-size:14px}
-</style></head><body><div class="card"><div style="font-size:40px">🎓</div><h1>${escapeHtml(title)}</h1>${body}</div></body></html>`;
-}
-
-function checkoutPage({ state, token, keyId, amount }) {
-  const rupees = (amount / 100).toLocaleString('en-IN', { maximumFractionDigits: 2 });
-  const isTrace = state.plan === TRACE_ITEM || state.item === TRACE_ITEM;
-  const title = purchaseTitle({ plan: isTrace ? 'trace' : 'class', grade: state.grade });
-  const items = isTrace
-    ? [
-        'Every capital letter, small letter and number in Trace & Write',
-        'A–C, a–c and 1–3 stay free for everyone',
-        'Access for one full year',
-        'No subscription, no ads',
-      ]
-    : [
-        `Every game and test paper in ${title}`,
-        'Cloud test papers and offline packs included',
-        'Access for one full year',
-        'No subscription, no ads',
-      ];
-  const options = JSON.stringify({
-    key: keyId,
-    amount,
-    currency: 'INR',
-    name: 'kalquira',
-    description: `${title} access — one year`,
-    order_id: state.orderId,
-    prefill: state.email ? { email: state.email } : {},
-    notes: isTrace
-      ? { uid: state.uid, plan: 'trace', item: 'trace' }
-      : { uid: state.uid, plan: 'class', grade: String(state.grade) },
-    theme: { color: '#7048E8' },
-  });
-
-  return `<!doctype html>
-<html lang="en">
-<head>
-<meta charset="utf-8" />
-<meta name="viewport" content="width=device-width, initial-scale=1" />
-<title>Pay ${rupees} · kalquira</title>
-<style>
-  :root{color-scheme:light}
-  body{margin:0;font-family:system-ui,-apple-system,Segoe UI,Roboto,sans-serif;background:#FFFBF3;color:#2B2545;display:flex;min-height:100vh;align-items:center;justify-content:center;padding:20px}
-  .card{background:#fff;border:1px solid #F0E7D8;border-radius:26px;padding:26px;max-width:440px;width:100%;box-shadow:0 14px 34px rgba(59,47,90,.09)}
-  .kicker{font-size:11px;letter-spacing:1.4px;font-weight:800;color:#7E7891;margin:0 0 6px}
-  h1{font-size:26px;margin:0}
-  .price{font-size:40px;font-weight:900;color:#7048E8;margin:14px 0 2px}
-  .sub{color:#7E7891;font-size:14px;margin:0 0 18px}
-  ul{list-style:none;padding:0;margin:0 0 20px;display:flex;flex-direction:column;gap:9px}
-  li{font-size:14px;font-weight:600;display:flex;gap:9px}
-  li span{color:#2F9E44;font-weight:900}
-  button{width:100%;border:0;border-radius:18px;padding:16px;font-size:16px;font-weight:800;color:#fff;background:#7048E8;cursor:pointer}
-  button:disabled{opacity:.6}
-  .note{font-size:13px;line-height:1.5;margin-top:14px;text-align:center;color:#7E7891}
-  .err{color:#E03131;font-weight:700}
-  .ok{color:#2F9E44;font-weight:800;font-size:16px}
-  .hidden{display:none}
-</style>
-</head>
-<body>
-  <div class="card">
-    <p class="kicker">ONE YEAR · ${escapeHtml(isTrace ? 'TRACE & WRITE' : `CLASS ${state.grade}`)}</p>
-    <h1>Unlock ${escapeHtml(title)}</h1>
-    <div class="price">₹${rupees}</div>
-    <p class="sub">${state.email ? escapeHtml(state.email) : 'Your kalquira account'}</p>
-    <ul>
-      ${items.map((item) => `<li><span>✓</span> ${escapeHtml(item)}</li>`).join('\n      ')}
-    </ul>
-    <button id="pay">Pay ₹${rupees}</button>
-    <p class="note" id="status">Secure payment by Razorpay. UPI, cards and netbanking.</p>
-    <p class="ok hidden" id="done">Payment received 🎉 You can return to the app.</p>
-  </div>
-
-  <script src="https://checkout.razorpay.com/v1/checkout.js"></script>
-  <script>
-    const statusEl = document.getElementById('status');
-    const payBtn = document.getElementById('pay');
-    const doneEl = document.getElementById('done');
-
-    function show(text, isError) {
-      statusEl.textContent = text;
-      statusEl.className = 'note' + (isError ? ' err' : '');
-    }
-
-    async function confirmPayment(response) {
-      show('Confirming your payment…', false);
-      try {
-        const result = await fetch('/api/verify', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            t: ${JSON.stringify(token)},
-            razorpay_order_id: response.razorpay_order_id,
-            razorpay_payment_id: response.razorpay_payment_id,
-            razorpay_signature: response.razorpay_signature,
-          }),
-        });
-        const data = await result.json().catch(() => ({}));
-        if (result.ok && data.ok) {
-          doneEl.classList.remove('hidden');
-          payBtn.disabled = true;
-          statusEl.classList.add('hidden');
-          setTimeout(() => { window.location.href = data.redirect || 'kalquira://purchase?status=success'; }, 1200);
-        } else {
-          show(data.error || 'We could not confirm the payment. Contact support with your payment id.', true);
-        }
-      } catch (error) {
-        show('Network problem while confirming. If money was deducted, it will be credited automatically.', true);
-      }
-    }
-
-    const options = ${options};
-    options.handler = confirmPayment;
-    options.modal = { ondismiss: () => show('Payment window closed. Tap Pay to try again.', false) };
-
-    const rzp = new Razorpay(options);
-    rzp.on('payment.failed', (event) => show((event.error && event.error.description) || 'Payment failed. Try another method.', true));
-    payBtn.addEventListener('click', () => rzp.open());
-    window.addEventListener('load', () => setTimeout(() => rzp.open(), 350));
-  </script>
-</body>
-</html>`;
-}
 
 function adminPage() {
   const config = JSON.stringify(firebaseWebConfig);
