@@ -7,6 +7,9 @@ import type { Grade } from '@/theme';
  * checks the signed-in email against its `OWNER_EMAILS` allowlist, so these
  * calls fail for every normal parent account.
  */
+/** What the owner can give or take back: Nursery or one numbered class. */
+export type AdminClassTarget = Grade | 'nursery';
+
 export type AdminUser = {
   uid: string;
   email: string | null;
@@ -14,6 +17,14 @@ export type AdminUser = {
   disabled: boolean;
   createdAt: string | null;
   lastSignInAt: string | null;
+  /** The resolved plan on the account, as the app sees it. */
+  plan: 'free' | 'trial' | 'single_annual' | 'family_annual' | 'lifetime';
+  status: 'trial' | 'active' | 'grace' | 'expired' | 'refunded' | 'blocked';
+  /** Nursery access, whether from the trial, a pass, or a single-class purchase. */
+  nursery: boolean;
+  /** The 3-day trial window; null once an account never had one. */
+  trial: { startedAt?: string; endsAt?: string } | null;
+  expiresAt: string | null;
   /** The full-access plan (Family Pass): every class, one year. */
   premium: boolean;
   fullAccess: boolean;
@@ -77,14 +88,18 @@ export async function listUsers(): Promise<AdminUser[]> {
 }
 
 /** Unlocks every class (the Family Pass) when no class is passed. */
-export async function grantAccess(email: string, grade?: Grade, days = 365): Promise<void> {
+export async function grantAccess(
+  email: string,
+  grade?: AdminClassTarget,
+  days = 365,
+): Promise<void> {
   await adminRequest('/api/admin/grant', {
     method: 'POST',
     body: JSON.stringify(grade ? { email, grade, days } : { email, plan: 'full', days }),
   });
 }
 
-export async function revokeAccess(email: string, grade?: Grade): Promise<void> {
+export async function revokeAccess(email: string, grade?: AdminClassTarget): Promise<void> {
   await adminRequest('/api/admin/revoke', {
     method: 'POST',
     body: JSON.stringify(grade ? { email, grade } : { email }),

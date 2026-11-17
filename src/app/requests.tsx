@@ -28,7 +28,7 @@ const formatDate = (value: string | number | null) => {
 };
 
 const hasAccess = (account: AdminUser) =>
-  account.premium || (account.unlockedClasses?.length ?? 0) > 0;
+  account.premium || (account.unlockedClasses?.length ?? 0) > 0 || account.nursery;
 
 const isPending = (account: AdminUser) =>
   !hasAccess(account) && account.requestStatus === 'pending';

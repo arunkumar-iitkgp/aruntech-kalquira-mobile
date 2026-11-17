@@ -750,10 +750,9 @@ export async function grantOwnerPlan(uid, { plan = PLAN.FAMILY, grade = null, da
       : plan === PLAN.LIFETIME || plan === 'lifetime'
         ? PLAN.LIFETIME
         : PLAN.SINGLE;
-  const gradeNumber =
-    chosen === PLAN.SINGLE && CLASS_GRADES.includes(Number(grade)) ? Number(grade) : null;
+  const gradeNumber = chosen === PLAN.SINGLE ? normaliseSingleGrade(grade) : null;
   if (chosen === PLAN.SINGLE && gradeNumber === null) {
-    throw new Error('Choose a class between 1 and 5 for a single-class grant.');
+    throw new Error('Choose Nursery or a class between 1 and 5 for a single-class grant.');
   }
   const dayCount = clampNumber(days, 1, 3650, 365);
   const ref = refFor(uid);
@@ -802,7 +801,11 @@ export async function revokeAccess(uid, { grade = null } = {}) {
     const record = snapshot.data();
     const purchases = Array.isArray(record.purchases) ? record.purchases : [];
 
-    if (CLASS_GRADES.includes(Number(grade))) {
+    if (grade === 'nursery') {
+      record.purchases = purchases.filter(
+        (purchase) => !(purchase.plan === PLAN.SINGLE && purchase.grade === 'nursery'),
+      );
+    } else if (CLASS_GRADES.includes(Number(grade))) {
       const gradeNumber = Number(grade);
       record.purchases = purchases.filter(
         (purchase) =>

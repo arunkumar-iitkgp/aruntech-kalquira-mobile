@@ -1,6 +1,12 @@
 import express from 'express';
 import { adminAuth, findUser } from './firebase.mjs';
 import { parseGrade } from './premium.mjs';
+
+/** Admin class targets: Nursery alongside Classes 1-5. */
+function parseAdminClass(value) {
+  if (String(value ?? '').trim().toLowerCase() === 'nursery') return 'nursery';
+  return parseGrade(value);
+}
 import {
   adminView,
   consumeAllowance,
@@ -325,7 +331,7 @@ app.post('/api/admin/grant', requireOwner, async (req, res) => {
   let gradeNumber = null;
   if (hasGrade) {
     try {
-      gradeNumber = parseGrade(grade);
+      gradeNumber = parseAdminClass(grade);
     } catch (error) {
       return res.status(400).json({ error: error.message });
     }
@@ -358,7 +364,7 @@ app.post('/api/admin/revoke', requireOwner, async (req, res) => {
   let gradeNumber;
   if (grade !== undefined && grade !== null && grade !== '') {
     try {
-      gradeNumber = parseGrade(grade);
+      gradeNumber = parseAdminClass(grade);
     } catch (error) {
       return res.status(400).json({ error: error.message });
     }

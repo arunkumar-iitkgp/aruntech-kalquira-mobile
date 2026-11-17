@@ -17,6 +17,7 @@ import {
   grantAccess,
   listUsers,
   revokeAccess,
+  type AdminClassTarget,
   type AdminUser,
 } from '@/lib/admin';
 import { useAuth } from '@/lib/auth';
@@ -33,7 +34,11 @@ const formatDate = (value: string | number | null) => {
 const DAY_MS = 24 * 60 * 60 * 1000;
 
 const hasAccess = (user: AdminUser) =>
-  user.premium || (user.unlockedClasses?.length ?? 0) > 0;
+  user.premium || (user.unlockedClasses?.length ?? 0) > 0 || user.nursery;
+
+/** Nursery is a class target everywhere a numbered class is. */
+const classWord = (target: AdminClassTarget) =>
+  target === 'nursery' ? 'Nursery' : `Class ${target}`;
 
 /** Whole days of access still running; null when the class has no expiry. */
 const daysLeft = (until: number | null) => {
@@ -55,20 +60,46 @@ const statusLabel = (user: AdminUser) => {
   return 'Free preview';
 };
 
+/** The plan or trial running right now, in the owner's words. */
+const planLabel = (user: AdminUser) => {
+  if (user.status === 'blocked') return 'Blocked by the owner';
+  const trialUntil = user.trial?.endsAt ? Date.parse(user.trial.endsAt) : null;
+  if (user.plan === 'lifetime') return 'Lifetime · no expiry';
+  if (user.plan === 'family_annual') {
+    const until = user.premiumUntil ?? (user.expiresAt ? Date.parse(user.expiresAt) : null);
+    return `Family Pass · ${daysLabel(until)}`;
+  }
+  if (user.plan === 'single_annual') {
+    const parts = [
+      ...(user.unlockedClasses ?? []).map((grade) => `Class ${grade}`),
+      ...(user.nursery ? ['Nursery'] : []),
+    ];
+    const until = user.expiresAt ? Date.parse(user.expiresAt) : null;
+    return `Single Pass · ${parts.join(' + ') || 'no class'} · ${daysLabel(until)}`;
+  }
+  if (user.plan === 'trial') {
+    return `3-day free trial · ${trialUntil ? daysLabel(trialUntil) : 'active'}`;
+  }
+  return user.trial ? 'Trial ended · locked' : 'Locked · no plan';
+};
+
 const accessLabel = (user: AdminUser) => {
   const classes = user.unlockedClasses ?? [];
   if (user.premium) {
     return user.fullAccessUntil
-      ? `All classes · ${daysLabel(user.fullAccessUntil)} · until ${formatDate(user.fullAccessUntil)}`
-      : 'All classes · active with no expiry';
+      ? `All classes + Nursery · ${daysLabel(user.fullAccessUntil)} · until ${formatDate(user.fullAccessUntil)}`
+      : 'All classes + Nursery · active with no expiry';
   }
-  if (classes.length > 0) {
-    return classes
-      .map((grade) => {
-        const until = user.classAccess[grade as Grade] ?? null;
-        return `Class ${grade} · ${daysLabel(until)} · until ${formatDate(until)}`;
-      })
-      .join('  ·  ');
+  if (classes.length > 0 || user.nursery) {
+    const rows = classes.map((grade) => {
+      const until = user.classAccess[grade as Grade] ?? null;
+      return `Class ${grade} · ${daysLabel(until)} · until ${formatDate(until)}`;
+    });
+    if (user.nursery) {
+      const until = user.expiresAt ? Date.parse(user.expiresAt) : null;
+      rows.push(`Nursery · ${daysLabel(until)} · until ${formatDate(until)}`);
+    }
+    return rows.join('  ·  ');
   }
   if (user.requestStatus === 'pending') {
     return user.requestedPlan === 'class' && user.requestedGrade
@@ -101,7 +132,7 @@ export default function AdminScreen() {
   const [error, setError] = useState<string | null>(null);
   const [search, setSearch] = useState('');
   const [grantEmail, setGrantEmail] = useState('');
-  const [grantClass, setGrantClass] = useState<Grade | 'full'>('full');
+  const [grantClass, setGrantClass] = useState<AdminClassTarget | 'full'>('full');
   const [grantDays, setGrantDays] = useState('');
   const [busy, setBusy] = useState<string | null>(null);
   const [message, setMessage] = useState<string | null>(null);
@@ -194,36 +225,39 @@ export default function AdminScreen() {
       `grant:${email}`,
       () => grantAccess(email.trim(), grade, days || 365),
       grantClass === 'full'
-        ? `Full access (every class) granted to ${email} for one year.`
-        : `Class ${grantClass} granted to ${email} for one year.`,
+        ? `Full access (every class + Nursery) granted to ${email} for one year.`
+        : `${classWord(grantClass)} granted to ${email} for one year.`,
     );
   };
 
   /** Give one class for a year, including the answer to a pending request. */
-  const onGrantClass = (item: AdminUser, grade: Grade) => {
+  const onGrantClass = (item: AdminUser, grade: AdminClassTarget) => {
     const target = item.email ?? item.uid;
+    const word = classWord(grade);
     if (item.premium) {
       setMessage(`${target} already has full access to every class.`);
       return;
     }
-    if ((item.unlockedClasses ?? []).includes(grade)) {
-      setMessage(`Class ${grade} is already active for ${target}.`);
+    const already =
+      grade === 'nursery' ? item.nursery : (item.unlockedClasses ?? []).includes(grade);
+    if (already) {
+      setMessage(`${word} is already active for ${target}.`);
       return;
     }
     void run(
       `class:${target}:${grade}`,
       () => grantAccess(target, grade, 365),
-      `Class ${grade} granted to ${target} for one year.`,
+      `${word} granted to ${target} for one year.`,
     );
   };
 
   /** Tap a class that is already open to take that one class away again. */
-  const onRemoveClass = (item: AdminUser, grade: Grade) => {
+  const onRemoveClass = (item: AdminUser, grade: AdminClassTarget) => {
     const target = item.email ?? item.uid;
     void run(
       `remove:${target}:${grade}`,
       () => revokeAccess(target, grade),
-      `Class ${grade} removed from ${target}. That class is locked again.`,
+      `${classWord(grade)} removed from ${target}. That class is locked again.`,
     );
   };
 
@@ -269,6 +303,12 @@ export default function AdminScreen() {
 
   const header = (
     <>
+      <Text style={styles.sectionTitle}>Manage users</Text>
+      <Text style={styles.sectionHint}>
+        Every registered account with the plan or trial it is on. Grant, revoke or extend access
+        below; Nursery is listed alongside Classes 1–5 everywhere.
+      </Text>
+
       <View style={styles.stats}>
         <View style={styles.stat}>
           <Text style={styles.statLabel}>Accounts</Text>
@@ -311,8 +351,8 @@ export default function AdminScreen() {
       <View style={styles.card}>
         <Text style={styles.cardTitle}>Give access</Text>
         <Text style={styles.cardSub}>
-          Unlock every class (the Family Pass) or one class, for a year. Leave days empty for the
-          full 365 days.
+          Unlock every class + Nursery (the Family Pass) or Nursery / one class, for a year. Leave
+          days empty for the full 365 days.
         </Text>
 
         <Text style={styles.label}>Email</Text>
@@ -373,6 +413,26 @@ export default function AdminScreen() {
               </Text>
             </Pressable>
           ))}
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel="Choose Nursery"
+            disabled={busy !== null}
+            onPress={() => setGrantClass('nursery')}
+            style={({ pressed }) => [
+              styles.classChoice,
+              grantClass === 'nursery' && styles.classChoiceActive,
+              pressed && styles.pressed,
+            ]}
+          >
+            <Text
+              style={[
+                styles.classChoiceText,
+                grantClass === 'nursery' && styles.classChoiceTextActive,
+              ]}
+            >
+              Nursery
+            </Text>
+          </Pressable>
         </View>
 
         <Text style={styles.label}>Days (optional)</Text>
@@ -397,7 +457,7 @@ export default function AdminScreen() {
             <ActivityIndicator color="#FFFFFF" />
           ) : (
             <Text style={styles.primaryText}>
-              {grantClass === 'full' ? 'Grant full access' : `Grant Class ${grantClass}`}
+              {grantClass === 'full' ? 'Grant full access' : `Grant ${classWord(grantClass)}`}
             </Text>
           )}
         </Pressable>
@@ -406,9 +466,9 @@ export default function AdminScreen() {
       {message ? <Text style={styles.ok}>{message}</Text> : null}
       {error ? <Text style={styles.error}>{error}</Text> : null}
 
-      <Text style={styles.sectionTitle}>Everyone who signed up</Text>
+      <Text style={styles.sectionTitle}>Registered accounts</Text>
       <Text style={styles.sectionHint}>
-        Tap a class to give it for a year. Tap a class marked ✓ again to take it back.{' '}
+        Tap Nursery or a class to give it for a year. Tap it again (✓) to take it back.{' '}
         Free plan (locked) removes every paid plan and the trial, and Leave as
         it is changes nothing.
       </Text>
@@ -427,7 +487,7 @@ export default function AdminScreen() {
 
   return (
     <Screen>
-      <TopBar title="Manage users" subtitle="Owner access" accent="#7048E8" />
+      <TopBar title="Admin" subtitle="Owner access" accent="#7048E8" />
       <FlatList
         data={owner ? visible : []}
         keyExtractor={(item) => item.uid}
@@ -481,6 +541,9 @@ export default function AdminScreen() {
                 <View style={styles.rowText}>
                   <Text style={styles.rowEmail} numberOfLines={1}>
                     {target}
+                  </Text>
+                  <Text style={styles.rowPlan} numberOfLines={1}>
+                    {planLabel(item)}
                   </Text>
                   <Text
                     style={[
@@ -549,6 +612,42 @@ export default function AdminScreen() {
                       </Pressable>
                     );
                   })}
+
+                  <Pressable
+                    accessibilityRole="button"
+                    accessibilityLabel={
+                      item.premium
+                        ? `Nursery is included in ${target}'s full pack`
+                        : item.nursery
+                          ? `Remove Nursery from ${target}`
+                          : `Give ${target} Nursery for one year`
+                    }
+                    disabled={busy !== null || item.premium}
+                    onPress={() =>
+                      item.nursery
+                        ? onRemoveClass(item, 'nursery')
+                        : onGrantClass(item, 'nursery')
+                    }
+                    style={({ pressed }) => [
+                      styles.chip,
+                      (item.nursery || item.premium) && styles.chipActive,
+                      (pressed || busy !== null) && styles.pressed,
+                    ]}
+                  >
+                    {busy === `class:${target}:nursery` ||
+                    busy === `remove:${target}:nursery` ? (
+                      <ActivityIndicator color={item.nursery ? colors.bad : colors.good} />
+                    ) : (
+                      <Text
+                        style={[
+                          styles.chipText,
+                          (item.nursery || item.premium) && styles.chipTextActive,
+                        ]}
+                      >
+                        {`Nursery${item.nursery || item.premium ? ' ✓' : ''}`}
+                      </Text>
+                    )}
+                  </Pressable>
 
                   {pending ? (
                     <Pressable
@@ -803,6 +902,12 @@ const styles = StyleSheet.create({
     fontSize: 14,
     fontWeight: '800',
     color: colors.ink,
+  },
+  rowPlan: {
+    fontSize: 13,
+    fontWeight: '800',
+    color: '#7048E8',
+    marginTop: 2,
   },
   rowStatus: {
     fontSize: 11,
