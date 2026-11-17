@@ -23,7 +23,7 @@ export default function AccessRequestScreen() {
   const router = useRouter();
   const { user } = useAuth();
   const { priceFor } = useBilling();
-  const familyPrice = priceFor('kalquira_tier_2');
+  const familyPrice = priceFor('family_annual');
   const {
     owner,
     fullAccess,

@@ -10,32 +10,28 @@ import {
   View,
 } from 'react-native';
 import { PageWrap, Screen, TopBar } from '@/components/ui';
-import { freeActivitiesPerClass } from '@/config/firebase';
+import { freeActivitiesPerDay } from '@/config/firebase';
 import { describeAuthError, useAuth } from '@/lib/auth';
 import { useBilling } from '@/lib/billing';
-import {
-  NURSERY_TARGET,
-  PLANS,
-  TIERS,
-  tierIdForTarget,
-  type Tier,
-  type TierId,
-} from '@/lib/billing/catalog';
+import { PLANS, TIERS, type SingleClassId, type Tier, type TierId } from '@/lib/billing/catalog';
 import { CLASS_ACTIVITIES } from '@/data/activities';
 import { useEntitlement } from '@/lib/entitlement';
 import { classInfo, colors, shadow, type Grade } from '@/theme';
 
 const NAVY = '#12294B';
-const NURSERY_ACCENT = '#7048E8';
-const NURSERY_SOFT = '#EDE7FF';
 const NAVY_TEXT = '#FFFFFF';
 
 const CLASS_GRADES: Grade[] = [1, 2, 3, 4, 5];
 
-const readGrade = (value: string | string[] | undefined): Grade | null => {
-  const parsed = Number(Array.isArray(value) ? value[0] : value);
+const readClass = (value: string | string[] | undefined): SingleClassId | null => {
+  const raw = Array.isArray(value) ? value[0] : value;
+  if (raw === 'nursery') return 'nursery';
+  const parsed = Number(raw);
   return Number.isInteger(parsed) && parsed >= 1 && parsed <= 5 ? (parsed as Grade) : null;
 };
+
+const classLabel = (value: SingleClassId) =>
+  value === 'nursery' ? 'Nursery' : `Class ${value}`;
 
 const formatUntil = (value: number | null) =>
   value ? new Date(value).toLocaleDateString() : 'active';
@@ -114,16 +110,9 @@ function PlanCard({
 }
 
 export default function PaywallScreen() {
-  const params = useLocalSearchParams<{
-    grade?: string | string[];
-    target?: string | string[];
-  }>();
+  const params = useLocalSearchParams<{ grade?: string | string[] }>();
   const router = useRouter();
-  const focusedGrade = readGrade(params.grade);
-  // The tracing screen links here with `target=nursery`, so a parent who only
-  // wants Nursery lands on its own product instead of the Family Pass.
-  const wantsNursery =
-    (Array.isArray(params.target) ? params.target[0] : params.target) === NURSERY_TARGET;
+  const focusedClass = readClass(params.grade);
   const { user, signOut, deleteAccount } = useAuth();
   const {
     owner,
@@ -131,10 +120,10 @@ export default function PaywallScreen() {
     unlockedClasses,
     isClassUnlocked,
     classUntil,
-    fullAccess,
-    fullAccessUntil,
+    plan,
+    trialEndsAt,
     traceUnlocked,
-    traceUntil,
+    allowanceRemaining,
   } = useEntitlement();
   const {
     available,
@@ -149,10 +138,8 @@ export default function PaywallScreen() {
     restore,
   } = useBilling();
 
-  const [selectedTier, setSelectedTier] = useState<TierId>(
-    wantsNursery ? 'kalquira_nursery' : 'kalquira_tier_2',
-  );
-  const [selectedGrade, setSelectedGrade] = useState<Grade>(focusedGrade ?? 1);
+  const [selectedTier, setSelectedTier] = useState<TierId>('family_annual');
+  const [selectedGrade, setSelectedGrade] = useState<SingleClassId>(focusedClass ?? 1);
   const [message, setMessage] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [signingOut, setSigningOut] = useState(false);
@@ -167,17 +154,24 @@ export default function PaywallScreen() {
     (sum, grade) => sum + CLASS_ACTIVITIES[grade].length,
     0,
   );
-  const planActive = fullAccess || unlockedClasses.length > 0 || traceUnlocked;
-  const individualPlan = tier.kind === 'single' || tier.kind === 'nursery';
-  const nurseryPrice = priceFor('kalquira_nursery');
-  const classPrice = priceFor('kalquira_tier_1');
+  const planActive = plan !== 'free';
+  // A single-class plan opens Nursery or one numbered class; the entitlement
+  // carries Nursery as its own flag, so read it back for the status copy.
+  const singleLabel =
+    unlockedClasses.length > 0
+      ? `Class ${unlockedClasses[0]}`
+      : traceUnlocked
+        ? 'Nursery'
+        : 'Single class';
+  const individualPlan = tier.kind === 'single';
+  const classPrice = priceFor('single_annual');
 
   const tierActive = (entry: Tier) =>
-    entry.kind === 'nursery'
-      ? traceUnlocked
-      : entry.kind === 'single'
-        ? unlockedClasses.length > 0
-        : fullAccess;
+    entry.kind === 'single'
+      ? plan === 'single_annual'
+      : entry.kind === 'family'
+        ? plan === 'family_annual'
+        : plan === 'lifetime';
 
   const pay = async () => {
     if (working) return;
@@ -202,12 +196,10 @@ export default function PaywallScreen() {
       Alert.alert(
         `${tier.title} unlocked 🎉`,
         tier.kind === 'single'
-          ? `Class ${selectedGrade} is open now.`
-          : tier.kind === 'nursery'
-            ? 'Nursery Trace & Write is open now.'
-            : tier.kind === 'lifetime'
-              ? 'Every class and Nursery are open for good.'
-              : 'Every class and Nursery are open for one year.',
+          ? `${classLabel(selectedGrade)} is open now.`
+          : tier.kind === 'lifetime'
+            ? 'Every class and Nursery are open for good.'
+            : 'Every class and Nursery are open for one year.',
       );
       router.replace('/');
     } catch (purchaseError) {
@@ -299,7 +291,7 @@ export default function PaywallScreen() {
             <>
               <View style={styles.hero}>
                 <Text style={styles.kicker}>KALQUIRA · CLASSES 1–5</Text>
-                <Text style={styles.heroTitle}>All 5 classes,{'\n'}one price</Text>
+                <Text style={styles.heroTitle}>All 5 classes,{'\n'}one plan</Text>
                 <Text style={styles.heroSub}>
                   Your child keeps every star and every bit of progress. Choose how you would like
                   to keep playing.
@@ -332,28 +324,42 @@ export default function PaywallScreen() {
               {planActive ? (
                 <View style={styles.statusCard}>
                   <Text style={styles.statusTitle}>
-                    {fullAccess
-                      ? 'Full access is active'
-                      : unlockedClasses.length > 0
-                        ? `Class ${unlockedClasses[0]} is active`
-                        : 'Nursery is active'}
+                    {owner
+                      ? 'Owner access is active'
+                      : plan === 'trial'
+                        ? 'Your 7-day trial is active'
+                        : plan === 'lifetime'
+                          ? 'Lifetime access is active'
+                          : plan === 'family_annual'
+                            ? 'Family Pass is active'
+                            : `${singleLabel} is active`}
                   </Text>
                   <Text style={styles.statusBody}>
-                    {fullAccess
-                      ? `Every class opens until ${formatUntil(fullAccessUntil)}.`
-                      : unlockedClasses.length > 0
-                        ? `Class ${unlockedClasses[0]} opens until ${formatUntil(classUntil(unlockedClasses[0]))}.`
-                        : `Nursery Trace & Write opens until ${formatUntil(traceUntil)}.`}
-                    {traceUnlocked && unlockedClasses.length > 0 && !fullAccess
-                      ? ' Nursery Trace & Write is included.'
-                      : ''}
+                    {plan === 'trial'
+                      ? `Every class + Nursery until ${formatUntil(trialEndsAt)}. No payment needed during the trial.`
+                      : plan === 'lifetime'
+                        ? 'Every class + Nursery, forever.'
+                        : plan === 'family_annual'
+                          ? `Every class + Nursery until ${formatUntil(classUntil(unlockedClasses[0] ?? 1))}.`
+                          : `${singleLabel} until ${formatUntil(classUntil(unlockedClasses[0] ?? 1))}. ${singleLabel === 'Nursery' ? 'Classes 1–5 are in the Family Pass.' : 'Nursery is included in the Family Pass.'}`}
                   </Text>
                 </View>
-              ) : null}
+              ) : (
+                <View style={styles.statusCard}>
+                  <Text style={styles.statusTitle}>
+                    {allowanceRemaining} of {freeActivitiesPerDay} free activities left today
+                  </Text>
+                  <Text style={styles.statusBody}>
+                    The free plan opens every class for three activity starts a day. They reset
+                    tomorrow; a plan removes the daily limit.
+                  </Text>
+                </View>
+              )}
 
               <Text style={styles.sectionTitle}>Choose a plan</Text>
               <Text style={styles.sectionHint}>
-                One-time payment through Google Play. No auto-renewal.
+                Annual plans renew automatically through Google Play until cancelled. Lifetime is
+                one payment. Prices include GST.
               </Text>
 
               <View accessibilityRole="radiogroup">
@@ -380,12 +386,11 @@ export default function PaywallScreen() {
                   <View style={styles.gradeRow}>
                     <Pressable
                       accessibilityRole="button"
-                      accessibilityState={{ selected: tier.kind === 'nursery' }}
-                      accessibilityLabel={`Nursery Trace & Write${
-                        traceUnlocked ? ', already open' : ''
-                      }${nurseryPrice ? `, ${nurseryPrice}` : ''}`}
+                      accessibilityState={{ selected: selectedGrade === 'nursery' }}
+                      accessibilityLabel={`Nursery${traceUnlocked ? ', already open' : ''}`}
                       onPress={() => {
-                        setSelectedTier('kalquira_nursery');
+                        setSelectedTier('single_annual');
+                        setSelectedGrade('nursery');
                         setMessage(null);
                         setError(null);
                         clearError();
@@ -393,18 +398,14 @@ export default function PaywallScreen() {
                       style={({ pressed }) => [
                         styles.gradeChip,
                         styles.nurseryChip,
-                        { backgroundColor: NURSERY_SOFT },
-                        tier.kind === 'nursery' && {
-                          borderColor: NURSERY_ACCENT,
+                        selectedGrade === 'nursery' && {
+                          borderColor: colors.gold,
                           borderWidth: 2.5,
                         },
                         pressed && styles.pressed,
                       ]}
                     >
-                      <Text style={styles.nurseryChipText}>👶 Nursery</Text>
-                      <Text style={styles.nurseryChipPrice}>
-                        {nurseryPrice ?? 'Play price'}
-                      </Text>
+                      <Text style={styles.nurseryChipText}>Nur</Text>
                       {traceUnlocked ? <Text style={styles.gradeOpen}>✓</Text> : null}
                     </Pressable>
                     {CLASS_GRADES.map((grade) => {
@@ -417,7 +418,7 @@ export default function PaywallScreen() {
                           accessibilityState={{ selected: chosen }}
                           accessibilityLabel={`Class ${grade}${open ? ', already open' : ''}`}
                           onPress={() => {
-                            setSelectedTier(tierIdForTarget(grade));
+                            setSelectedTier('single_annual');
                             setSelectedGrade(grade);
                             setMessage(null);
                             setError(null);
@@ -439,14 +440,16 @@ export default function PaywallScreen() {
                     })}
                   </View>
                   <Text style={styles.gradeNote}>
-                    {tier.kind === 'nursery'
-                      ? `Nursery Trace & Write only${nurseryPrice ? ` · ${nurseryPrice}` : ''}. Classes 1–5 are not included.`
-                      : `Class ${selectedGrade} only${classPrice ? ` · ${classPrice}` : ''}. Nursery and the other four classes are not included.`}
+                    {selectedGrade === 'nursery'
+                      ? `Nursery Trace & Write only${classPrice ? ` · ${classPrice}` : ''}. Classes 1–5 are in the Family Pass.`
+                      : `Class ${selectedGrade} only${classPrice ? ` · ${classPrice}` : ''}. Nursery and the other four classes are in the Family Pass.`}
                   </Text>
                 </View>
               ) : (
                 <Text style={styles.monthNote}>
-                  One payment · every class · GST included
+                  {tier.kind === 'lifetime'
+                    ? 'One payment · every class · GST included'
+                    : 'Billed yearly · every class · GST included'}
                 </Text>
               )}
 
@@ -485,9 +488,7 @@ export default function PaywallScreen() {
                       ? `Unlock all classes${price ? ` — ${price}` : ''}`
                       : tier.kind === 'lifetime'
                         ? `Pay once${price ? ` — ${price}` : ''}`
-                        : tier.kind === 'nursery'
-                          ? `Unlock Nursery${price ? ` — ${price}` : ''}`
-                          : `Unlock Class ${selectedGrade}${price ? ` — ${price}` : ''}`}
+                        : `Unlock ${classLabel(selectedGrade)}${price ? ` — ${price}` : ''}`}
                   </Text>
                 )}
               </Pressable>
@@ -499,13 +500,14 @@ export default function PaywallScreen() {
                 style={({ pressed }) => [styles.freeButton, pressed && styles.pressed]}
               >
                 <Text style={styles.freeButtonText}>
-                  Keep {freeActivitiesPerClass} free games in every class →
+                  Keep {freeActivitiesPerDay} free activities a day →
                 </Text>
               </Pressable>
 
               <Text style={styles.finePrint}>
-                One-time payment through Google Play. Price includes GST. No subscription, no
-                auto-renewal. Refunds follow Google Play policy.
+                Annual plans renew automatically through Google Play until cancelled in Play →
+                Subscriptions. Lifetime is one payment. Prices include GST. Refunds follow Google
+                Play policy.
               </Text>
 
               <Pressable
@@ -849,18 +851,13 @@ const styles = StyleSheet.create({
     fontWeight: '900',
   },
   nurseryChip: {
-    width: 96,
+    width: 64,
+    backgroundColor: colors.goldSoft,
   },
   nurseryChipText: {
-    fontSize: 12,
+    fontSize: 13,
     fontWeight: '900',
-    color: NURSERY_ACCENT,
-  },
-  nurseryChipPrice: {
-    fontSize: 10,
-    fontWeight: '700',
-    color: colors.muted,
-    marginTop: 2,
+    color: colors.gold,
   },
   gradeOpen: {
     fontSize: 10,

@@ -1,4 +1,5 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
+import { doc, getDoc, onSnapshot } from 'firebase/firestore';
 import {
   createContext,
   useCallback,
@@ -10,84 +11,165 @@ import {
   type ReactNode,
 } from 'react';
 import { AppState } from 'react-native';
-import { freeActivitiesPerClass } from '@/config/firebase';
+import { paymentServerUrl } from '@/config/firebase';
 import { isOwnerEmail } from '@/config/owner';
 import { CLASS_ACTIVITIES, type ActivityId } from '@/data/activities';
 import { useAuth } from '@/lib/auth';
-import { ENTITLEMENT_CACHE_KEY as CACHE_KEY } from '@/lib/storageKeys';
+import { firebaseDb } from '@/lib/firebase';
+import { ENTITLEMENT_CACHE_KEY } from '@/lib/storageKeys';
+import {
+  FREE_DAILY_LIMIT,
+  MAX_PROFILES,
+  planIncludesNursery,
+  TRIAL_DAYS,
+  type PlanId,
+} from '@/lib/billing/catalog';
 import type { Grade } from '@/theme';
 
 /**
- * Every Google Play purchase is recorded in a signed claim: the single-class
- * plan in `classAccess`, the Nursery plan in `traceAccess`, and the Family Pass
- * or Lifetime in `premium` (which also covers the Nursery Trace & Write pack):
+ * The app reads its own `entitlements/{uid}` Firestore document, written only
+ * by the server. The stored document has both the raw purchase history and the
+ * resolved entitlement; this module mirrors the server's resolution rules so
+ * plan, trial and daily allowance keep working offline.
  *
- *   premium: true, premiumUntil: 1830000000000
- *   classAccess: { "2": 1830000000000 }
- *   traceAccess: 1830000000000
- *
- * Only the server can write claims, so the app just reads them from its signed
- * ID token.
+ * Resolution priority: lifetime > family_annual > single_annual > trial > free.
+ * Durations are never stacked. The free plan is not "locked classes": it opens
+ * Classes 1–5 with three activity starts per day (Asia/Kolkata).
  */
 const CACHE_TTL_MS = 7 * 24 * 60 * 60 * 1000;
 const BACKGROUND_RECHECK_MS = 60 * 1000;
-/** Which free games have been played, per class, on this device. */
-const TRIAL_KEY = 'kalquira.trial.v1';
+const DAY_MS = 24 * 60 * 60 * 1000;
 
 export const CLASS_GRADES: Grade[] = [1, 2, 3, 4, 5];
 
-export const freeActivitiesFor = (grade: Grade): ActivityId[] =>
-  CLASS_ACTIVITIES[grade].slice(0, freeActivitiesPerClass);
+export type EntitlementStatus =
+  | 'trial'
+  | 'active'
+  | 'grace'
+  | 'expired'
+  | 'refunded'
+  | 'blocked';
+
+export type AccessRequestStatus = 'none' | 'pending' | 'denied';
+
+export type ChildClass = Grade | 'nursery';
+
+export type EntitlementProfile = {
+  id: string;
+  name: string;
+  class: ChildClass;
+};
+
+export type EntitlementRecord = {
+  uid: string;
+  profiles: EntitlementProfile[];
+  plan: PlanId;
+  status: EntitlementStatus;
+  classes: number[];
+  source: string;
+  purchasedAt: string | null;
+  expiresAt: string | null;
+  graceUntil: string | null;
+  trial: { startedAt: string; endsAt: string } | null;
+  allowance: { date: string; used: number; limit: number; keys?: string[] };
+  lastVerifiedAt: string | null;
+  nursery?: boolean;
+  nurseryUntil?: string | null;
+  maxProfiles?: number;
+  accessRequest?: {
+    status?: AccessRequestStatus;
+    at?: number;
+    grade?: number | null;
+    plan?: 'full' | 'class';
+  } | null;
+  purchases?: unknown[];
+};
 
 export type ClassAccess = Partial<Record<Grade, number>>;
 
-/**
- * A user can ask the owner for full access (or one class). `pending` awaits a
- * decision and `denied` means the owner said no; the user may ask again later.
- */
-export type AccessRequestStatus = 'none' | 'pending' | 'denied';
+type Allowance = {
+  date: string;
+  used: number;
+  limit: number;
+  keys: string[];
+};
 
 type EntitlementState = {
-  /** Classes with a running paid year; every class for full access/owner. */
+  plan: PlanId;
+  status: EntitlementStatus;
+  /** Classes the plan opens without the daily allowance. Empty on free. */
+  classes: Grade[];
+  nursery: boolean;
+  source: string;
+  purchasedAt: number | null;
+  expiresAt: number | null;
+  graceUntil: number | null;
+  trialStartedAt: number | null;
+  trialEndsAt: number | null;
+  trialActive: boolean;
+  /** Whole days left in the reverse trial; 0 when not on a trial. */
+  trialDaysLeft: number;
+  allowance: Allowance;
+  allowanceRemaining: number;
+  maxProfiles: number;
+  /** Classes with unlimited access (paid or trial); empty for the free plan. */
   unlockedClasses: Grade[];
-  /** Expiry timestamp for each class the server has granted. */
   classAccess: ClassAccess;
-  /** The Trace & Write pack is paid for, or full access covers it. */
   traceUnlocked: boolean;
-  /** End of the paid Trace & Write year; `null` when there is none. */
   traceUntil: number | null;
-  /** A full-access claim is active: every class is open. */
   fullAccess: boolean;
-  /** End of the full-access year; `null` while the plan is active with no end. */
   fullAccessUntil: number | null;
   checking: boolean;
   checkedAt: number | null;
   offline: boolean;
   error: string | null;
-  /** The signed-in account is the app owner: always unlocked, always free. */
   owner: boolean;
   requestStatus: AccessRequestStatus;
   requestedAt: number | null;
   requestedGrade: Grade | null;
 };
 
-/** What one token read found: the classes and the Trace & Write pack. */
+/** What one refresh found: the paid classes and Nursery. */
 export type EntitlementSnapshot = { classes: Grade[]; trace: boolean };
 
 type EntitlementContextValue = EntitlementState & {
-  /** Re-reads the signed token and reports what is unlocked afterwards. */
+  /** Re-reads the record from Firestore/Play and reports what is unlocked. */
   refresh: (force?: boolean) => Promise<EntitlementSnapshot>;
   isUnlocked: (grade: Grade, activity: ActivityId) => boolean;
   isClassUnlocked: (grade: Grade) => boolean;
   classUntil: (grade: Grade) => number | null;
   freeActivities: (grade: Grade) => ActivityId[];
-  /** Both free games of that class have been played, so the class has closed. */
+  /** The free plan's three daily activity starts are used up. */
   trialExhausted: (grade: Grade) => boolean;
-  /** Remembers a free game as played. Replays do not use up another game. */
+  /** Remembers a free activity; replays in the same day are free. */
   markTrialPlayed: (grade: Grade, activity: ActivityId) => void;
+  /** Mirrors the device's child profiles into the server record. */
+  syncProfiles: (profiles: EntitlementProfile[]) => void;
 };
 
+const EMPTY_ALLOWANCE = (): Allowance => ({
+  date: todayKey(),
+  used: 0,
+  limit: FREE_DAILY_LIMIT,
+  keys: [],
+});
+
 const EMPTY_STATE: EntitlementState = {
+  plan: 'free',
+  status: 'active',
+  classes: [],
+  nursery: false,
+  source: 'none',
+  purchasedAt: null,
+  expiresAt: null,
+  graceUntil: null,
+  trialStartedAt: null,
+  trialEndsAt: null,
+  trialActive: false,
+  trialDaysLeft: 0,
+  allowance: EMPTY_ALLOWANCE(),
+  allowanceRemaining: FREE_DAILY_LIMIT,
+  maxProfiles: MAX_PROFILES,
   unlockedClasses: [],
   classAccess: {},
   traceUnlocked: false,
@@ -105,325 +187,750 @@ const EMPTY_STATE: EntitlementState = {
 };
 
 const OWNER_STATE: EntitlementState = {
+  ...EMPTY_STATE,
+  plan: 'lifetime',
+  status: 'active',
+  classes: CLASS_GRADES,
+  nursery: true,
+  source: 'owner',
+  maxProfiles: MAX_PROFILES,
   unlockedClasses: CLASS_GRADES,
-  classAccess: {},
   traceUnlocked: true,
-  traceUntil: null,
   fullAccess: true,
-  fullAccessUntil: null,
-  checking: false,
-  checkedAt: null,
-  offline: false,
-  error: null,
   owner: true,
-  requestStatus: 'none',
-  requestedAt: null,
-  requestedGrade: null,
 };
 
 const EntitlementContext = createContext<EntitlementContextValue | null>(null);
 
-const isFullActive = (premium: unknown, premiumUntil: number | null) =>
-  premium === true && (premiumUntil === null || premiumUntil > Date.now());
+/** The allowance day is the Indian calendar day, matching the server. */
+export function todayKey(at = Date.now()): string {
+  return new Intl.DateTimeFormat('en-CA', {
+    timeZone: 'Asia/Kolkata',
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+  }).format(new Date(at));
+}
 
-const readClassAccess = (raw: unknown): ClassAccess => {
-  const access: ClassAccess = {};
-  if (!raw || typeof raw !== 'object') return access;
-
-  for (const grade of CLASS_GRADES) {
-    const until = (raw as Record<string, unknown>)[String(grade)];
-    if (typeof until === 'number' && Number.isFinite(until)) access[grade] = until;
+const toMs = (value: unknown): number | null => {
+  if (typeof value === 'number' && Number.isFinite(value)) return value;
+  if (typeof value === 'string' && value) {
+    const parsed = Date.parse(value);
+    return Number.isFinite(parsed) ? parsed : null;
   }
-  return access;
+  return null;
 };
 
-const unlockedFrom = (access: ClassAccess, fullAccess: boolean): Grade[] =>
-  fullAccess
-    ? [...CLASS_GRADES]
-    : CLASS_GRADES.filter((grade) => (access[grade] ?? 0) > Date.now());
+const isPlan = (value: unknown): value is PlanId =>
+  value === 'free' ||
+  value === 'trial' ||
+  value === 'single_annual' ||
+  value === 'family_annual' ||
+  value === 'lifetime';
+
+const isStatus = (value: unknown): value is EntitlementStatus =>
+  value === 'trial' ||
+  value === 'active' ||
+  value === 'grace' ||
+  value === 'expired' ||
+  value === 'refunded' ||
+  value === 'blocked';
+
+const isGrade = (value: unknown): value is Grade =>
+  value === 1 || value === 2 || value === 3 || value === 4 || value === 5;
+
+const readClass = (value: unknown): ChildClass =>
+  value === 'nursery' ? 'nursery' : isGrade(value) ? value : 1;
+
+const normaliseProfiles = (raw: unknown): EntitlementProfile[] => {
+  if (!Array.isArray(raw)) return [];
+  const profiles: EntitlementProfile[] = [];
+  for (const entry of raw.slice(0, MAX_PROFILES)) {
+    if (!entry || typeof entry !== 'object') continue;
+    const profile = entry as Partial<EntitlementProfile> & { grade?: unknown };
+    if (typeof profile.id !== 'string' || !profile.id) continue;
+    profiles.push({
+      id: profile.id,
+      name: typeof profile.name === 'string' ? profile.name.slice(0, 24) : 'Child',
+      class: readClass(profile.class ?? profile.grade),
+    });
+  }
+  return profiles;
+};
+
+const normaliseRecord = (raw: unknown): EntitlementRecord | null => {
+  if (!raw || typeof raw !== 'object') return null;
+  const value = raw as Partial<EntitlementRecord>;
+  if (typeof value.uid !== 'string' || !value.uid) return null;
+  const trial =
+    value.trial && typeof value.trial === 'object'
+      ? {
+          startedAt: String(value.trial.startedAt ?? ''),
+          endsAt: String(value.trial.endsAt ?? ''),
+        }
+      : null;
+  const allowance =
+    value.allowance && typeof value.allowance === 'object'
+      ? {
+          date: String(value.allowance.date ?? todayKey()),
+          used: Math.max(0, Number(value.allowance.used) || 0),
+          limit: Math.max(1, Number(value.allowance.limit) || FREE_DAILY_LIMIT),
+          keys: Array.isArray(value.allowance.keys)
+            ? value.allowance.keys.map(String)
+            : [],
+        }
+      : EMPTY_ALLOWANCE();
+
+  return {
+    uid: value.uid,
+    profiles: normaliseProfiles(value.profiles),
+    plan: isPlan(value.plan) ? value.plan : 'free',
+    status: isStatus(value.status) ? value.status : 'active',
+    classes: Array.isArray(value.classes)
+      ? value.classes.map(Number).filter(isGrade)
+      : [],
+    source: typeof value.source === 'string' ? value.source : 'none',
+    purchasedAt: typeof value.purchasedAt === 'string' ? value.purchasedAt : null,
+    expiresAt: typeof value.expiresAt === 'string' ? value.expiresAt : null,
+    graceUntil: typeof value.graceUntil === 'string' ? value.graceUntil : null,
+    trial,
+    allowance,
+    lastVerifiedAt:
+      typeof value.lastVerifiedAt === 'string' ? value.lastVerifiedAt : null,
+    nursery: value.nursery === true,
+    nurseryUntil: typeof value.nurseryUntil === 'string' ? value.nurseryUntil : null,
+    maxProfiles: Number(value.maxProfiles) || MAX_PROFILES,
+    accessRequest: value.accessRequest ?? null,
+    purchases: Array.isArray(value.purchases) ? value.purchases : [],
+  };
+};
 
 const readRequest = (
-  raw: unknown,
+  raw: EntitlementRecord['accessRequest'],
 ): { status: AccessRequestStatus; at: number | null; grade: Grade | null } => {
   if (!raw || typeof raw !== 'object') return { status: 'none', at: null, grade: null };
-  const claim = raw as { status?: unknown; at?: unknown; grade?: unknown };
   const status =
-    claim.status === 'pending' || claim.status === 'denied' ? claim.status : 'none';
-  const gradeNumber = Number(claim.grade);
-  const grade =
-    Number.isInteger(gradeNumber) && gradeNumber >= 1 && gradeNumber <= 5
-      ? (gradeNumber as Grade)
-      : null;
-  return { status, at: typeof claim.at === 'number' ? claim.at : null, grade };
+    raw.status === 'pending' || raw.status === 'denied' ? raw.status : 'none';
+  const grade = Number(raw.grade);
+  return {
+    status,
+    at: typeof raw.at === 'number' ? raw.at : null,
+    grade: isGrade(grade) ? grade : null,
+  };
 };
+
+const cacheKeyFor = (uid: string) => `${ENTITLEMENT_CACHE_KEY}.${uid}`;
+const allowanceKeyFor = (uid: string) => `kalquira.allowance.v1.${uid}`;
+const localTrialKeyFor = (uid: string) => `kalquira.trial.v2.${uid}`;
+
+type ResolvedMirror = EntitlementState;
+
+/** Mirrors `resolve()` in server/entitlement.mjs for offline use. */
+function resolveMirror(
+  record: EntitlementRecord,
+  at: number,
+  localKeys: string[],
+): ResolvedMirror {
+  const trialEnds = toMs(record.trial?.endsAt);
+  const trialStart = toMs(record.trial?.startedAt);
+  const expires = toMs(record.expiresAt);
+  const grace = toMs(record.graceUntil);
+  const nurseryUntil = toMs(record.nurseryUntil);
+  const blocked = record.status === 'blocked';
+
+  let plan: PlanId = record.plan;
+  let status: EntitlementStatus = record.status;
+
+  if (blocked) {
+    plan = 'free';
+    status = 'blocked';
+  } else if (plan === 'lifetime') {
+    status = 'active';
+  } else if (plan === 'family_annual' || plan === 'single_annual') {
+    if (grace && grace > at) status = 'grace';
+    else if (!expires || expires > at) status = 'active';
+    else {
+      plan = 'free';
+      status = record.status === 'refunded' ? 'refunded' : 'expired';
+    }
+  } else if (plan === 'trial') {
+    if (trialEnds && trialEnds > at) status = 'trial';
+    else {
+      plan = 'free';
+      status = record.status === 'refunded' ? 'refunded' : 'expired';
+    }
+  } else {
+    plan = 'free';
+    status = record.status === 'refunded' ? 'refunded' : 'active';
+  }
+
+  const paidClasses: Grade[] =
+    plan === 'single_annual'
+      ? record.classes.filter(isGrade)
+      : plan === 'free'
+        ? []
+        : [...CLASS_GRADES];
+
+  const serverAllowance =
+    record.allowance.date === todayKey(at) ? record.allowance : EMPTY_ALLOWANCE();
+  const keys = [
+    ...new Set([
+      ...(serverAllowance.keys ?? []),
+      ...localKeys.filter((key) => typeof key === 'string'),
+    ]),
+  ].slice(-12);
+  const allowance: Allowance = {
+    date: todayKey(at),
+    used: Math.min(
+      FREE_DAILY_LIMIT,
+      Math.max(serverAllowance.used || 0, keys.length),
+    ),
+    limit: FREE_DAILY_LIMIT,
+    keys,
+  };
+
+  const nursery =
+    !blocked &&
+    (planIncludesNursery(plan) ||
+      Boolean(nurseryUntil && nurseryUntil > at) ||
+      record.nursery === true && plan !== 'free');
+
+  const fullAccess =
+    plan === 'trial' || plan === 'family_annual' || plan === 'lifetime';
+  const fullAccessUntil =
+    plan === 'lifetime'
+      ? null
+      : plan === 'trial'
+        ? trialEnds
+        : expires;
+
+  const request = readRequest(record.accessRequest);
+  const classAccess: ClassAccess = {};
+  const until = plan === 'trial' ? trialEnds : expires;
+  for (const grade of paidClasses) {
+    if (until) classAccess[grade] = until;
+  }
+
+  return {
+    plan,
+    status,
+    classes: paidClasses,
+    nursery,
+    source: record.source,
+    purchasedAt: toMs(record.purchasedAt),
+    expiresAt: plan === 'free' ? null : expires,
+    graceUntil: status === 'grace' ? grace : null,
+    trialStartedAt: trialStart,
+    trialEndsAt: trialEnds,
+    trialActive: plan === 'trial',
+    trialDaysLeft:
+      plan === 'trial' && trialEnds
+        ? Math.max(0, Math.ceil((trialEnds - at) / DAY_MS))
+        : 0,
+    allowance,
+    allowanceRemaining: Math.max(0, FREE_DAILY_LIMIT - allowance.used),
+    maxProfiles: plan === 'single_annual' ? 1 : MAX_PROFILES,
+    unlockedClasses: paidClasses,
+    classAccess,
+    traceUnlocked: nursery,
+    traceUntil: nursery
+      ? plan === 'trial'
+        ? trialEnds
+        : plan === 'lifetime'
+          ? null
+          : nurseryUntil && nurseryUntil > at
+            ? nurseryUntil
+            : expires
+      : null,
+    fullAccess,
+    fullAccessUntil,
+    checking: false,
+    checkedAt: toMs(record.lastVerifiedAt) ?? at,
+    offline: false,
+    error: null,
+    owner: false,
+    requestStatus: request.status,
+    requestedAt: request.at,
+    requestedGrade: request.grade,
+  };
+}
+
+const localTrialRecord = (uid: string, at: number): EntitlementRecord => ({
+  uid,
+  profiles: [],
+  plan: 'trial',
+  status: 'trial',
+  classes: [...CLASS_GRADES],
+  source: 'device-trial',
+  purchasedAt: new Date(at).toISOString(),
+  expiresAt: new Date(at + TRIAL_DAYS * DAY_MS).toISOString(),
+  graceUntil: null,
+  trial: {
+    startedAt: new Date(at).toISOString(),
+    endsAt: new Date(at + TRIAL_DAYS * DAY_MS).toISOString(),
+  },
+  allowance: EMPTY_ALLOWANCE(),
+  lastVerifiedAt: new Date(at).toISOString(),
+  nursery: true,
+});
 
 export function EntitlementProvider({ children }: { children: ReactNode }) {
   const { user } = useAuth();
   const owner = isOwnerEmail(user?.email);
-  const [state, setState] = useState<EntitlementState>(EMPTY_STATE);
-  const [trial, setTrial] = useState<Record<string, ActivityId[]>>({});
+  // The resolved state is paired with the uid it was read for, so switching
+  // accounts shows a clean slate on the very next render instead of an effect
+  // that resets and re-renders.
+  const [snapshot, setSnapshot] = useState<{
+    uid: string | null;
+    state: EntitlementState;
+  }>({ uid: null, state: EMPTY_STATE });
+  const state = snapshot.state;
+  const stateRef = useRef<EntitlementState>(EMPTY_STATE);
+  const userRef = useRef(user);
   const lastCheckedRef = useRef(0);
   const lastUnlockedRef = useRef<Grade[]>([]);
   const lastTraceRef = useRef(false);
+  const localKeysRef = useRef<{ date: string; keys: string[] }>({
+    date: todayKey(),
+    keys: [],
+  });
+  const bootstrappingRef = useRef(false);
 
   useEffect(() => {
-    AsyncStorage.getItem(TRIAL_KEY)
-      .then((raw) => {
-        if (!raw) return;
-        const parsed = JSON.parse(raw) as Record<string, ActivityId[]>;
-        if (parsed && typeof parsed === 'object') setTrial(parsed);
-      })
-      .catch(() => {
-        // A missing trial file just means no free game has been played yet.
-      });
+    userRef.current = user;
+  }, [user]);
+
+  const publish = useCallback((next: EntitlementState) => {
+    stateRef.current = next;
+    lastUnlockedRef.current = next.unlockedClasses;
+    lastTraceRef.current = next.traceUnlocked;
+    lastCheckedRef.current = next.checkedAt ?? Date.now();
+    setSnapshot({ uid: userRef.current?.uid ?? null, state: next });
   }, []);
 
-  const markTrialPlayed = useCallback((grade: Grade, activity: ActivityId) => {
-    setTrial((previous) => {
-      const used = previous[String(grade)] ?? [];
-      if (used.includes(activity)) return previous;
-      const next = { ...previous, [String(grade)]: [...used, activity] };
-      AsyncStorage.setItem(TRIAL_KEY, JSON.stringify(next)).catch(() => {
-        // In-memory is enough for this session; the class still locks.
-      });
-      return next;
-    });
-  }, []);
+  const applyRecord = useCallback(
+    (record: EntitlementRecord) => {
+      const local =
+        localKeysRef.current.date === todayKey() ? localKeysRef.current.keys : [];
+      const next = resolveMirror(record, Date.now(), local);
+      publish(next);
 
-  const trialExhausted = useCallback(
-    (grade: Grade) => {
-      const used = trial[String(grade)] ?? [];
-      const free = freeActivitiesFor(grade);
-      return free.length > 0 && free.every((activity) => used.includes(activity));
+      const uid = userRef.current?.uid;
+      if (uid) {
+        void AsyncStorage.setItem(
+          cacheKeyFor(uid),
+          JSON.stringify({ uid, record, cachedAt: Date.now() }),
+        ).catch(() => {});
+      }
     },
-    [trial],
+    [publish],
   );
+
+  const applyLocalTrial = useCallback(
+    async (uid: string) => {
+      const raw = await AsyncStorage.getItem(localTrialKeyFor(uid)).catch(() => null);
+      const parsed = raw ? (JSON.parse(raw) as { startedAt?: string }) : null;
+      let startedAt = toMs(parsed?.startedAt);
+      if (!startedAt) {
+        startedAt = Date.now();
+        await AsyncStorage.setItem(
+          localTrialKeyFor(uid),
+          JSON.stringify({ startedAt: new Date(startedAt).toISOString() }),
+        ).catch(() => {});
+      }
+      applyRecord(localTrialRecord(uid, startedAt));
+    },
+    [applyRecord],
+  );
+
+  /**
+   * Creates the record on first use and returns the resolved entitlement. This
+   * is the only path that can start the reverse trial; the client never writes
+   * Firestore itself.
+   */
+  const bootstrap = useCallback(async (): Promise<EntitlementRecord | null> => {
+    const current = userRef.current;
+    if (!current || !paymentServerUrl || bootstrappingRef.current) return null;
+    bootstrappingRef.current = true;
+    try {
+      const idToken = await current.getIdToken();
+      const response = await fetch(`${paymentServerUrl}/api/entitlement/bootstrap`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${idToken}`,
+        },
+        body: '{}',
+      });
+      if (!response.ok) return null;
+      const data = (await response.json().catch(() => null)) as {
+        entitlement?: unknown;
+      } | null;
+      return normaliseRecord(data?.entitlement);
+    } catch {
+      return null;
+    } finally {
+      bootstrappingRef.current = false;
+    }
+  }, []);
 
   const refresh = useCallback(
     async (force = true): Promise<EntitlementSnapshot> => {
-      const current = user;
+      const current = userRef.current;
       if (!current) {
-        lastUnlockedRef.current = [];
-        lastTraceRef.current = false;
-        setState(EMPTY_STATE);
+        publish({ ...EMPTY_STATE, allowance: EMPTY_ALLOWANCE() });
         return { classes: [], trace: false };
       }
 
-      // The owner never pays and never waits on a network round-trip.
       if (owner) {
-        lastCheckedRef.current = Date.now();
-        lastUnlockedRef.current = [...CLASS_GRADES];
-        lastTraceRef.current = true;
-        setState({ ...OWNER_STATE, checkedAt: lastCheckedRef.current });
+        publish({ ...OWNER_STATE, checkedAt: Date.now() });
         return { classes: [...CLASS_GRADES], trace: true };
       }
 
-      setState((previous) => ({ ...previous, checking: true, error: null }));
-      try {
-        const token = await current.getIdTokenResult(force);
-        const claims = token.claims as {
-          premium?: unknown;
-          premiumUntil?: unknown;
-          classAccess?: unknown;
-          traceAccess?: unknown;
-          accessRequest?: unknown;
-        };
-        const premiumUntil =
-          typeof claims.premiumUntil === 'number' ? claims.premiumUntil : null;
-        const fullAccess = isFullActive(claims.premium, premiumUntil);
-        const classAccess = readClassAccess(claims.classAccess);
-        const unlockedClasses = unlockedFrom(classAccess, fullAccess);
-        // The Trace & Write pack has its own claim; full access includes it.
-        const traceUntil =
-          typeof claims.traceAccess === 'number' && claims.traceAccess > Date.now()
-            ? claims.traceAccess
-            : null;
-        const traceUnlocked = fullAccess || traceUntil !== null;
-        const request = readRequest(claims.accessRequest);
+      setSnapshot((previous) => ({
+        ...previous,
+        state: { ...previous.state, checking: true, error: null },
+      }));
 
-        lastCheckedRef.current = Date.now();
-        lastUnlockedRef.current = unlockedClasses;
-        lastTraceRef.current = traceUnlocked;
-        setState({
-          unlockedClasses,
-          classAccess,
-          traceUnlocked,
-          traceUntil,
-          fullAccess,
-          fullAccessUntil: fullAccess ? premiumUntil : null,
-          checking: false,
-          checkedAt: lastCheckedRef.current,
-          offline: false,
-          error: null,
-          owner: false,
-          requestStatus: request.status,
-          requestedAt: request.at,
-          requestedGrade: request.grade,
-        });
-        await AsyncStorage.setItem(
-          CACHE_KEY,
-          JSON.stringify({
-            uid: current.uid,
-            classAccess,
-            traceUntil: fullAccess ? null : traceUntil,
-            fullAccess,
-            fullAccessUntil: fullAccess ? premiumUntil : null,
-            requestStatus: request.status,
-            requestedAt: request.at,
-            requestedGrade: request.grade,
-            verifiedAt: lastCheckedRef.current,
-          }),
-        );
-        return { classes: unlockedClasses, trace: traceUnlocked };
-      } catch (error) {
-        // Offline: keep whatever access we already know about instead of
-        // locking a paying family out of a game they opened on a bus.
-        setState((previous) => ({
-          ...previous,
+      // Read the document directly; Firestore is the source of truth and the
+      // live subscription below picks up RTDN writes without a refresh.
+      try {
+        const snapshot = await getDoc(doc(firebaseDb, 'entitlements', current.uid));
+        if (snapshot.exists()) {
+          const record = normaliseRecord(snapshot.data());
+          if (record) {
+            applyRecord(record);
+            return {
+              classes: lastUnlockedRef.current,
+              trace: lastTraceRef.current,
+            };
+          }
+        }
+      } catch {
+        // Rules not deployed or offline: the server endpoint below is a
+        // read-only fallback, then the cached record keeps the app usable.
+      }
+
+      if (paymentServerUrl) {
+        const booted = await bootstrap();
+        if (booted) {
+          applyRecord(booted);
+          return { classes: lastUnlockedRef.current, trace: lastTraceRef.current };
+        }
+        try {
+          const idToken = await current.getIdToken();
+          const response = await fetch(`${paymentServerUrl}/api/entitlement`, {
+            headers: { Authorization: `Bearer ${idToken}` },
+          });
+          if (response.ok) {
+            const data = (await response.json().catch(() => null)) as {
+              entitlement?: unknown;
+            } | null;
+            const record = normaliseRecord(data?.entitlement);
+            if (record) {
+              applyRecord(record);
+              return { classes: lastUnlockedRef.current, trace: lastTraceRef.current };
+            }
+          }
+        } catch {
+          // Fall through to the cached record.
+        }
+      }
+
+      setSnapshot((previous) => ({
+        ...previous,
+        state: {
+          ...previous.state,
           checking: false,
           offline: true,
-          error: error instanceof Error ? error.message : 'Could not check your classes.',
-        }));
-        return { classes: lastUnlockedRef.current, trace: lastTraceRef.current };
-      }
+          error:
+            previous.state.error ?? 'Could not check your plan. Using the saved copy.',
+        },
+      }));
+      return { classes: lastUnlockedRef.current, trace: lastTraceRef.current };
     },
-    [owner, user],
+    [applyRecord, bootstrap, owner, publish],
   );
 
+  // Load the cached record and the local allowance keys on sign-in, then start
+  // the reverse trial or read the server record.
   useEffect(() => {
     let alive = true;
+    localKeysRef.current = { date: todayKey(), keys: [] };
+
     if (!user) {
+      // Signed out: the mirror below is what screens read, so only the
+      // imperative refs need clearing here.
+      stateRef.current = EMPTY_STATE;
       lastUnlockedRef.current = [];
       lastTraceRef.current = false;
-      setState(EMPTY_STATE);
       return;
     }
 
-    if (owner) {
-      lastCheckedRef.current = Date.now();
-      lastUnlockedRef.current = [...CLASS_GRADES];
-      lastTraceRef.current = true;
-      setState({ ...OWNER_STATE, checkedAt: lastCheckedRef.current });
-      return;
-    }
+    // The owner's plan is derived below, so there is nothing to read.
+    if (owner) return;
 
-    const restore = async () => {
-      try {
-        const raw = await AsyncStorage.getItem(CACHE_KEY);
-        if (!alive || !raw) return;
-        const cached = JSON.parse(raw) as {
-          uid?: string;
-          classAccess?: unknown;
-          traceUntil?: number | null;
-          fullAccess?: boolean;
-          /** Older cache entries used this name for the same full pack. */
-          legacyFullAccess?: boolean;
-          fullAccessUntil?: number | null;
-          requestStatus?: AccessRequestStatus;
-          requestedAt?: number | null;
-          requestedGrade?: Grade | null;
-          verifiedAt?: number;
-        };
-        const fresh =
-          typeof cached.verifiedAt === 'number' &&
-          Date.now() - cached.verifiedAt < CACHE_TTL_MS;
-        if (cached.uid !== user.uid || !fresh) return;
+    const uid = user.uid;
 
-        const classAccess = readClassAccess(cached.classAccess);
-        const cachedUntil =
-          typeof cached.fullAccessUntil === 'number' ? cached.fullAccessUntil : null;
-        // A cached plan can expire before the cache itself does.
-        const fullAccess =
-          (cached.fullAccess === true || cached.legacyFullAccess === true) &&
-          (cachedUntil === null || cachedUntil > Date.now());
-        const unlockedClasses = unlockedFrom(classAccess, fullAccess);
-        const traceUntil =
-          typeof cached.traceUntil === 'number' && cached.traceUntil > Date.now()
-            ? cached.traceUntil
-            : null;
-        const traceUnlocked = fullAccess || traceUntil !== null;
-        lastUnlockedRef.current = unlockedClasses;
-        lastTraceRef.current = traceUnlocked;
-        setState({
-          unlockedClasses,
-          classAccess,
-          traceUnlocked,
-          traceUntil,
-          fullAccess,
-          fullAccessUntil: fullAccess ? cachedUntil : null,
-          checking: false,
-          checkedAt: cached.verifiedAt ?? null,
-          offline: false,
-          error: null,
-          owner: false,
-          requestStatus: cached.requestStatus ?? 'none',
-          requestedAt: cached.requestedAt ?? null,
-          requestedGrade: cached.requestedGrade ?? null,
-        });
-      } catch {
-        // Ignore a corrupt cache; the live check below is the source of truth.
+    void (async () => {
+      const rawAllowance = await AsyncStorage.getItem(allowanceKeyFor(uid)).catch(
+        () => null,
+      );
+      if (rawAllowance) {
+        try {
+          const parsed = JSON.parse(rawAllowance) as {
+            date?: string;
+            keys?: string[];
+          };
+          if (parsed.date === todayKey() && Array.isArray(parsed.keys)) {
+            localKeysRef.current = { date: parsed.date, keys: parsed.keys.map(String) };
+          }
+        } catch {
+          // A corrupt allowance file simply starts today at zero.
+        }
       }
-    };
 
-    restore().finally(() => {
-      if (alive) void refresh(false);
-    });
+      const rawCache = await AsyncStorage.getItem(cacheKeyFor(uid)).catch(() => null);
+      if (rawCache && alive) {
+        try {
+          const parsed = JSON.parse(rawCache) as {
+            uid?: string;
+            record?: unknown;
+            cachedAt?: number;
+          };
+          const fresh =
+            typeof parsed.cachedAt === 'number' &&
+            Date.now() - parsed.cachedAt < CACHE_TTL_MS;
+          const record = normaliseRecord(parsed.record);
+          if (parsed.uid === uid && record && fresh) applyRecord(record);
+        } catch {
+          // Ignore a corrupt cache; the live check is the source of truth.
+        }
+      }
+
+      if (!alive) return;
+
+      if (paymentServerUrl) {
+        await refresh(false);
+      } else {
+        // A build without the payment server still gets a local trial, so the
+        // games are usable; there is nothing server-authoritative to read.
+        await applyLocalTrial(uid);
+      }
+    })();
 
     return () => {
       alive = false;
     };
-  }, [owner, user, refresh]);
+  }, [applyLocalTrial, applyRecord, owner, publish, refresh, user?.uid]);
+
+  // Live document updates: RTDN writes reach every signed-in device here.
+  useEffect(() => {
+    if (!user || owner) return;
+    let alive = true;
+    const unsubscribe = onSnapshot(
+      doc(firebaseDb, 'entitlements', user.uid),
+      (snapshot) => {
+        if (!alive || !snapshot.exists()) return;
+        const record = normaliseRecord(snapshot.data());
+        if (record) applyRecord(record);
+      },
+      (error) => {
+        if (!alive) return;
+        // Firestore rules not deployed yet, or offline. The bootstrap/GET
+        // fallback still works, so this is not fatal.
+        stateRef.current = {
+          ...stateRef.current,
+          offline: true,
+          error: error.message,
+        };
+        setSnapshot((previous) => ({ ...previous, state: stateRef.current }));
+      },
+    );
+    return () => {
+      alive = false;
+      unsubscribe();
+    };
+  }, [applyRecord, owner, user?.uid]);
 
   useEffect(() => {
     const subscription = AppState.addEventListener('change', (status) => {
       if (status !== 'active' || !user) return;
       if (Date.now() - lastCheckedRef.current < BACKGROUND_RECHECK_MS) return;
-      // Force a fresh token so an owner approval or a payment made while the
-      // app was in the background shows up on this return, not an hour later.
       void refresh(true);
     });
     return () => subscription.remove();
   }, [refresh, user]);
 
   const isUnlocked = useCallback(
-    (grade: Grade, activity: ActivityId) =>
-      owner ||
-      state.unlockedClasses.includes(grade) ||
-      // Both free games played: the class closes until it is bought.
-      (!trialExhausted(grade) && freeActivitiesFor(grade).includes(activity)),
-    [owner, state.unlockedClasses, trialExhausted],
+    (grade: Grade, activity: ActivityId) => {
+      if (owner) return true;
+      const current = stateRef.current;
+      if (current.status === 'blocked') return false;
+      if (current.plan === 'free') {
+        const key = `${grade}:${activity}`;
+        return (
+          current.allowance.keys.includes(key) ||
+          current.allowance.used < current.allowance.limit
+        );
+      }
+      return current.classes.includes(grade);
+    },
+    [owner],
   );
 
   const isClassUnlocked = useCallback(
-    (grade: Grade) => owner || state.unlockedClasses.includes(grade),
-    [owner, state.unlockedClasses],
+    (grade: Grade) => {
+      if (owner) return true;
+      const current = stateRef.current;
+      return current.plan !== 'free' && current.classes.includes(grade);
+    },
+    [owner],
   );
 
   const classUntil = useCallback(
     (grade: Grade) => {
-      // The full-access plan covers every class with a single expiry.
-      if (state.fullAccess) return state.fullAccessUntil;
-      const until = state.classAccess[grade];
-      return typeof until === 'number' && until > Date.now() ? until : null;
+      const current = stateRef.current;
+      if (current.plan === 'free') return null;
+      if (current.plan === 'lifetime') return null;
+      return current.classAccess[grade] ?? current.expiresAt ?? null;
     },
-    [state.classAccess, state.fullAccess, state.fullAccessUntil],
+    [],
   );
+
+  const trialExhausted = useCallback((_grade: Grade) => {
+    const current = stateRef.current;
+    return (
+      current.plan === 'free' &&
+      current.allowance.used >= current.allowance.limit
+    );
+  }, []);
+
+  const freeActivities = useCallback(
+    (grade: Grade) => CLASS_ACTIVITIES[grade].slice(0, FREE_DAILY_LIMIT),
+    [],
+  );
+
+  const markTrialPlayed = useCallback(
+    (grade: Grade, activity: ActivityId) => {
+      if (owner) return;
+      const current = stateRef.current;
+      if (current.plan !== 'free' || current.status === 'blocked') return;
+      const key = `${grade}:${activity}`;
+      if (current.allowance.keys.includes(key)) return;
+      if (current.allowance.used >= current.allowance.limit) return;
+
+      const date = todayKey();
+      const keys = [...localKeysRef.current.keys, key];
+      localKeysRef.current = { date, keys };
+      const uid = userRef.current?.uid;
+      if (uid) {
+        void AsyncStorage.setItem(
+          allowanceKeyFor(uid),
+          JSON.stringify(localKeysRef.current),
+        ).catch(() => {});
+      }
+
+      const allowance: Allowance = {
+        ...current.allowance,
+        date,
+        keys: [...new Set([...current.allowance.keys, key])],
+        used: Math.min(FREE_DAILY_LIMIT, current.allowance.used + 1),
+      };
+      const optimistic: EntitlementState = {
+        ...current,
+        allowance,
+        allowanceRemaining: Math.max(0, allowance.limit - allowance.used),
+      };
+      stateRef.current = optimistic;
+      setSnapshot({ uid: userRef.current?.uid ?? null, state: optimistic });
+
+      // Confirm with the server when possible. Offline, the local count above
+      // is what enforces the limit; the next successful consume reconciles it.
+      if (!paymentServerUrl) return;
+      void (async () => {
+        const user = userRef.current;
+        if (!user) return;
+        try {
+          const idToken = await user.getIdToken();
+          const response = await fetch(`${paymentServerUrl}/api/entitlement/consume`, {
+            method: 'POST',
+            headers: {
+              'Content-Type': 'application/json',
+              Authorization: `Bearer ${idToken}`,
+            },
+            body: JSON.stringify({ key }),
+          });
+          if (!response.ok) return;
+          const data = (await response.json().catch(() => null)) as {
+            entitlement?: unknown;
+          } | null;
+          const record = normaliseRecord(data?.entitlement);
+          if (record) applyRecord(record);
+        } catch {
+          // The activity is already open; the local allowance remains.
+        }
+      })();
+    },
+    [applyRecord, owner],
+  );
+
+  const syncProfiles = useCallback((profiles: EntitlementProfile[]) => {
+    const current = userRef.current;
+    if (!current || !paymentServerUrl) return;
+    void (async () => {
+      try {
+        const idToken = await current.getIdToken();
+        await fetch(`${paymentServerUrl}/api/entitlement/profiles`, {
+          method: 'PUT',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${idToken}`,
+          },
+          body: JSON.stringify({ profiles }),
+        });
+      } catch {
+        // Profiles stay local if the sync fails; the next change retries.
+      }
+    })();
+  }, []);
+
+  // A signed-out device, or one whose state belongs to a different account,
+  // never shows the previous account's plan.
+  const visible =
+    snapshot.uid === (user?.uid ?? null)
+      ? state
+      : owner
+        ? OWNER_STATE
+        : EMPTY_STATE;
 
   const value = useMemo(
     () => ({
-      ...state,
-      // Owner access is known locally, so it is true from the very first render.
-      unlockedClasses: owner ? [...CLASS_GRADES] : state.unlockedClasses,
+      ...visible,
+      unlockedClasses: owner ? [...CLASS_GRADES] : visible.unlockedClasses,
+      traceUnlocked: owner ? true : visible.traceUnlocked,
       owner,
       refresh,
       isUnlocked,
       isClassUnlocked,
       classUntil,
-      freeActivities: freeActivitiesFor,
+      freeActivities,
       trialExhausted,
       markTrialPlayed,
+      syncProfiles,
     }),
-    [owner, state, refresh, isUnlocked, isClassUnlocked, classUntil, trialExhausted, markTrialPlayed],
+    [
+      owner,
+      visible,
+      refresh,
+      isUnlocked,
+      isClassUnlocked,
+      classUntil,
+      freeActivities,
+      trialExhausted,
+      markTrialPlayed,
+      syncProfiles,
+    ],
   );
 
   return <EntitlementContext.Provider value={value}>{children}</EntitlementContext.Provider>;

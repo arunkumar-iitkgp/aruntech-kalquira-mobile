@@ -1,7 +1,7 @@
 import { useRouter } from 'expo-router';
 import { useEffect, useState } from 'react';
 import { AppState, Image, ScrollView, Pressable, StyleSheet, Text, View } from 'react-native';
-import { freeActivitiesPerClass } from '@/config/firebase';
+import { freeActivitiesPerDay } from '@/config/firebase';
 import { adminConfigured, listUsers } from '@/lib/admin';
 import { ACTIVITIES, CLASS_ACTIVITIES, type ActivityId } from '@/data/activities';
 import { classGif } from '@/data/classGifs';
@@ -32,9 +32,20 @@ export default function HomeScreen() {
   const { activeChild } = useChildren();
   const { user } = useAuth();
   const { priceFor } = useBilling();
-  const familyPrice = priceFor('kalquira_tier_2');
-  const { unlockedClasses, owner, requestStatus, requestedGrade, classUntil, trialExhausted } =
-    useEntitlement();
+  const familyPrice = priceFor('family_annual');
+  const {
+    unlockedClasses,
+    owner,
+    requestStatus,
+    requestedGrade,
+    classUntil,
+    trialExhausted,
+    plan,
+    trialEndsAt,
+    trialDaysLeft,
+    traceUnlocked,
+    allowanceRemaining,
+  } = useEntitlement();
   const [pendingRequests, setPendingRequests] = useState(0);
 
   useEffect(() => {
@@ -93,7 +104,7 @@ export default function HomeScreen() {
     ? 'Trace & write · A–Z, a–z and 1–20'
     : continueActivity
       ? `${ACTIVITIES[continueActivity].title} · best ${continueRecord?.bestPercent ?? 0}%`
-      : `${freeActivitiesPerClass} free games to get started`;
+      : `${freeActivitiesPerDay} free activities a day to get started`;
 
   const goContinue = () => {
     if (isNurseryChild) {
@@ -107,8 +118,12 @@ export default function HomeScreen() {
     router.push(`/class/${focusGrade ?? 1}`);
   };
 
-  const planActive = owner || unlockedClasses.length > 0;
+  const planActive = owner || unlockedClasses.length > 0 || traceUnlocked;
   const activeGrade = unlockedClasses[0];
+  // Nursery can be bought as its own single-class plan, so that plan may have
+  // no numbered class at all.
+  const singleLabel = traceUnlocked && !activeGrade ? 'Nursery' : `Class ${activeGrade}`;
+  const singleGrade = activeGrade ?? 1;
   const formatUntil = (value: number | null) =>
     value ? new Date(value).toLocaleDateString() : '--';
 
@@ -213,39 +228,47 @@ export default function HomeScreen() {
             ]}
           >
             <Text style={styles.planEmoji}>
-              {owner ? '👑' : unlockedClasses.length > 0 ? '🏆' : '🎁'}
+              {owner ? '👑' : planActive ? '🏆' : '🎁'}
             </Text>
             <View style={styles.planText}>
               <Text style={styles.planTitle}>
                 {owner
                   ? 'Owner access'
-                  : unlockedClasses.length === 1
-                    ? `Class ${activeGrade} active`
-                    : unlockedClasses.length > 1
-                      ? `${unlockedClasses.length} classes active`
-                      : 'Unlock Trace & Write or a class'}
+                  : plan === 'trial'
+                    ? 'Trial active'
+                    : plan === 'lifetime'
+                      ? 'Lifetime access'
+                      : plan === 'family_annual'
+                        ? 'Family Pass active'
+                        : plan === 'single_annual'
+                          ? `${singleLabel} active`
+                          : 'Choose a plan'}
               </Text>
               <Text style={styles.planSub} numberOfLines={2}>
                 {owner
                   ? `Every class is unlocked free for ${user?.email ?? 'you'}`
-                  : unlockedClasses.length === 1
-                    ? `Access until ${formatUntil(classUntil(activeGrade))} -- one payment`
-                    : unlockedClasses.length > 1
-                      ? `${unlockedClasses.length} classes active`
-                      : requestStatus === 'pending' && requestedGrade
-                        ? `Class ${requestedGrade} request sent -- waiting for the owner`
-                        : requestStatus === 'pending'
-                          ? 'Full access request sent -- waiting for the owner'
-                          : requestStatus === 'denied' && requestedGrade
-                            ? `Class ${requestedGrade} not approved -- pay or ask the owner again`
-                            : requestStatus === 'denied'
-                              ? 'Request not approved -- pay or ask the owner again'
-                              : `Unlock every class with one payment${familyPrice ? ` -- from ${familyPrice}` : ''} -- ${freeActivitiesPerClass} free games in each class`}
+                  : plan === 'trial'
+                    ? `Every class + Nursery until ${formatUntil(trialEndsAt)}`
+                    : plan === 'lifetime'
+                      ? 'Every class + Nursery, forever'
+                      : plan === 'family_annual'
+                        ? `Every class + Nursery until ${formatUntil(classUntil(activeGrade))}`
+                        : plan === 'single_annual'
+                          ? `${singleLabel} until ${formatUntil(classUntil(singleGrade))}`
+                          : requestStatus === 'pending' && requestedGrade
+                            ? `Class ${requestedGrade} request sent -- waiting for the owner`
+                            : requestStatus === 'pending'
+                              ? 'Full access request sent -- waiting for the owner'
+                              : requestStatus === 'denied' && requestedGrade
+                                ? `Class ${requestedGrade} not approved -- pay or ask the owner again`
+                                : requestStatus === 'denied'
+                                  ? 'Request not approved -- pay or ask the owner again'
+                                  : `${allowanceRemaining} of ${freeActivitiesPerDay} free activities left today${familyPrice ? ` -- Family Pass ${familyPrice}` : ''}`}
               </Text>
             </View>
             <View style={[styles.planPill, planActive && styles.planPillActive]}>
               <Text style={[styles.planPillText, planActive && styles.planPillTextActive]}>
-                {unlockedClasses.length > 0 ? 'Active' : 'Choose'}
+                {plan !== 'free' ? 'Active' : 'Choose'}
               </Text>
             </View>
           </Pressable>
@@ -271,7 +294,7 @@ export default function HomeScreen() {
                   accessibilityLabel={
                     unlocked
                       ? info.name
-                      : `${info.name}: locked, ${freeActivitiesPerClass} free games, unlock with the Family Pass`
+                      : `${info.name}: ${freeActivitiesPerDay} free activities a day, unlock with the Family Pass`
                   }
                   onPress={() => router.push(`/class/${grade}`)}
                   style={({ pressed }) => [
@@ -293,8 +316,8 @@ export default function HomeScreen() {
                     ) : (
                       <Text style={styles.lockedNote}>
                         {trialExhausted(grade)
-                          ? 'Free games used -- see plans'
-                          : `${freeActivitiesPerClass} free games -- see plans`}
+                          ? `Today's ${freeActivitiesPerDay} free activities used`
+                          : `${freeActivitiesPerDay} free activities a day`}
                       </Text>
                     )}
                   </View>
@@ -383,15 +406,19 @@ export default function HomeScreen() {
               <Text style={styles.accountPlan}>
                 {owner
                   ? 'Owner -- every class is free'
-                  : unlockedClasses.length === 1
-                    ? `Class ${activeGrade} -- until ${formatUntil(classUntil(activeGrade))}`
-                    : unlockedClasses.length > 1
-                      ? 'Full access -- every class, one year'
-                      : requestStatus === 'pending' && requestedGrade
-                        ? `Free preview -- Class ${requestedGrade} requested`
-                        : requestStatus === 'pending'
-                          ? 'Free preview -- full access requested'
-                          : 'Free preview -- 2 games per class'}
+                  : plan === 'trial'
+                    ? `Trial -- ${trialDaysLeft} days left`
+                    : plan === 'lifetime'
+                      ? 'Lifetime -- every class, forever'
+                      : plan === 'family_annual'
+                        ? `Family Pass -- until ${formatUntil(classUntil(activeGrade))}`
+                        : plan === 'single_annual'
+                          ? `${singleLabel} -- until ${formatUntil(classUntil(singleGrade))}`
+                          : requestStatus === 'pending' && requestedGrade
+                            ? `Free plan -- Class ${requestedGrade} requested`
+                            : requestStatus === 'pending'
+                              ? 'Free plan -- full access requested'
+                              : `Free plan -- ${allowanceRemaining} of ${freeActivitiesPerDay} activities left today`}
               </Text>
             </View>
             <Text style={styles.accountChevron}>›</Text>

@@ -1,10 +1,10 @@
 import { useMemo, type ReactNode } from 'react';
-import type { Grade } from '@/theme';
 import {
   BillingContext,
   type BillingContextValue,
   type PurchaseOutcome,
   type RestoreOutcome,
+  type SingleClassId,
   type TierId,
 } from './catalog';
 
@@ -35,7 +35,10 @@ export function BillingProvider({ children }: { children: ReactNode }) {
       error: null,
       clearError: () => {},
       priceFor: () => null,
-      buy: async (_tierId: TierId, _options?: { grade?: Grade }): Promise<PurchaseOutcome> => {
+      buy: async (
+        _tierId: TierId,
+        _options?: { grade?: SingleClassId },
+      ): Promise<PurchaseOutcome> => {
         throw new Error(
           'Purchases open in Google Play on the Android app. Install kalquira on your phone to unlock a plan.',
         );

@@ -36,5 +36,5 @@ export const googleWebClientId = process.env.EXPO_PUBLIC_GOOGLE_WEB_CLIENT_ID ??
  */
 export const paymentServerUrl = (process.env.EXPO_PUBLIC_PAYMENT_SERVER_URL ?? '').replace(/\/+$/, '');
 
-/** Games every signed-in account can play for free, per class. */
-export const freeActivitiesPerClass = 2;
+/** Activity starts the free plan gets per day, across the whole app. */
+export const freeActivitiesPerDay = 3;

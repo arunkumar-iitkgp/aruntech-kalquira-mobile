@@ -49,7 +49,7 @@ export default function TracingScreen() {
   useActivityTimer('nursery');
   const { traceUnlocked } = useEntitlement();
   const { priceFor } = useBilling();
-  const nurseryPrice = priceFor('kalquira_nursery');
+  const familyPrice = priceFor('family_annual');
   const { width, height } = useWindowDimensions();
   const { stroke: playStroke, pop: playPop, cheer: playCheer } = useTraceSounds();
   const { say } = useVoice();
@@ -66,7 +66,7 @@ export default function TracingScreen() {
 
   const group = TRACE_GROUPS[groupIndex];
   const item = group.items[charIndex];
-  // Trace & Write is bought on its own; full access includes it.
+  // Nursery is included in the trial, the Family Pass and Lifetime.
   const traceAccess = traceUnlocked;
   const locked = !traceAccess && !isFreeTraceItem(item.id);
   const doneCount = reps.filter(Boolean).length;
@@ -254,12 +254,12 @@ export default function TracingScreen() {
             {traceAccess ? null : (
               <Pressable
                 accessibilityRole="button"
-                accessibilityLabel="Unlock Nursery"
-                onPress={() => router.push('/paywall?target=nursery')}
+                accessibilityLabel="Unlock Nursery with the Family Pass"
+                onPress={() => router.push('/paywall')}
                 style={({ pressed }) => [styles.unlockPill, pressed && styles.pressed]}
               >
                 <Text style={styles.unlockPillText}>
-                  🔒 Unlock · {nurseryPrice ?? 'Nursery'}
+                  🔒 Unlock · {familyPrice ?? 'Family Pass'}
                 </Text>
               </Pressable>
             )}
@@ -330,17 +330,16 @@ export default function TracingScreen() {
                 <View style={styles.lockPanel}>
                   <Text style={styles.lockEmoji}>🔒</Text>
                   <Text style={styles.lockTitle}>
-                    {item.caption} is in the Nursery plan
+                    {item.caption} is in the Family Pass
                   </Text>
                   <Text style={styles.lockText}>
-                    A, B, C, a, b, c and 1, 2, 3 are free. The Nursery plan opens every
-                    other capital letter, small letter and number in Trace & Write for one
-                    year. Classes 1–5 are separate.
+                    A, B, C, a, b, c and 1, 2, 3 are free. Nursery Trace &amp; Write is
+                    included in the Family Pass and Lifetime, along with every class.
                   </Text>
                   <Pressable
                     accessibilityRole="button"
-                    accessibilityLabel="Unlock Nursery"
-                    onPress={() => router.push('/paywall?target=nursery')}
+                    accessibilityLabel="Unlock Nursery with the Family Pass"
+                    onPress={() => router.push('/paywall')}
                     style={({ pressed }) => [
                       styles.lockButton,
                       { backgroundColor: group.accent },
@@ -348,7 +347,7 @@ export default function TracingScreen() {
                     ]}
                   >
                     <Text style={styles.lockButtonText}>
-                      Unlock Nursery{nurseryPrice ? ` · ${nurseryPrice}` : ''}
+                      Unlock with the Family Pass{familyPrice ? ` · ${familyPrice}` : ''}
                     </Text>
                   </Pressable>
                 </View>

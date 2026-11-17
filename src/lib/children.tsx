@@ -9,6 +9,7 @@ import {
   type ReactNode,
 } from 'react';
 import { useAuth } from '@/lib/auth';
+import { useEntitlement, type EntitlementProfile } from '@/lib/entitlement';
 import type { Grade } from '@/theme';
 
 /**
@@ -47,7 +48,11 @@ type ChildrenState = {
 type ChildrenContextValue = ChildrenState & {
   ready: boolean;
   activeChild: ChildProfile | null;
-  /** False once three profiles exist. */
+  /** 1 on the Single class plan, otherwise 3. */
+  maxProfiles: number;
+  /** Profiles kept on the device but not usable on the current plan. */
+  lockedChildIds: string[];
+  /** False once the plan's profile allowance is used. */
   canAdd: boolean;
   addChild: (name: string, grade: ChildGrade) => void;
   updateChild: (id: string, patch: { name?: string; grade?: ChildGrade }) => void;
@@ -108,6 +113,7 @@ function normalise(raw: unknown, uid: string): ChildrenState | null {
 
 export function ChildrenProvider({ children }: { children: ReactNode }) {
   const { user } = useAuth();
+  const { maxProfiles, syncProfiles } = useEntitlement();
   const [state, setState] = useState<ChildrenState>({
     uid: null,
     children: [],
@@ -153,7 +159,7 @@ export function ChildrenProvider({ children }: { children: ReactNode }) {
 
   const addChild = useCallback((name: string, grade: ChildGrade) => {
     setState((previous) => {
-      if (previous.children.length >= MAX_CHILDREN) return previous;
+      if (previous.children.length >= maxProfiles) return previous;
       const index = previous.children.length;
       const child: ChildProfile = {
         id: newId(),
@@ -169,7 +175,7 @@ export function ChildrenProvider({ children }: { children: ReactNode }) {
         activeId: child.id,
       };
     });
-  }, []);
+  }, [maxProfiles]);
 
   const updateChild = useCallback(
     (id: string, patch: { name?: string; grade?: ChildGrade }) => {
@@ -189,13 +195,18 @@ export function ChildrenProvider({ children }: { children: ReactNode }) {
     [],
   );
 
-  const switchChild = useCallback((id: string) => {
-    setState((previous) =>
-      previous.children.some((child) => child.id === id)
-        ? { ...previous, activeId: id }
-        : previous,
-    );
-  }, []);
+  const switchChild = useCallback(
+    (id: string) => {
+      setState((previous) => {
+        const index = previous.children.findIndex((child) => child.id === id);
+        // Extra profiles are kept, never deleted, but a single-class plan only
+        // lets the parent use the first one.
+        if (index < 0 || index >= maxProfiles) return previous;
+        return { ...previous, activeId: id };
+      });
+    },
+    [maxProfiles],
+  );
 
   const removeChild = useCallback((id: string) => {
     setState((previous) => {
@@ -210,24 +221,43 @@ export function ChildrenProvider({ children }: { children: ReactNode }) {
     });
   }, []);
 
+  // Mirror the profiles into the entitlement record. The device remains the
+  // owner of names and classes; the server keeps a copy for support and the
+  // plan's profile limit.
+  useEffect(() => {
+    if (!user || state.uid !== user.uid || loadedUid !== user.uid) return;
+    const profiles: EntitlementProfile[] = state.children.map((child) => ({
+      id: child.id,
+      name: child.name,
+      class: child.grade,
+    }));
+    const timer = setTimeout(() => syncProfiles(profiles), 700);
+    return () => clearTimeout(timer);
+  }, [loadedUid, state.children, state.uid, syncProfiles, user]);
+
   const value = useMemo<ChildrenContextValue>(() => {
     const visible =
       user && state.uid === user.uid ? state : { uid: null, children: [], activeId: null };
+    const lockedChildIds = visible.children.slice(maxProfiles).map((child) => child.id);
+    const usable = visible.children.filter((child) => !lockedChildIds.includes(child.id));
     const activeChild =
-      visible.children.find((child) => child.id === visible.activeId) ??
-      visible.children[0] ??
+      usable.find((child) => child.id === visible.activeId) ??
+      usable[0] ??
       null;
     return {
       ...visible,
+      activeId: activeChild?.id ?? visible.activeId,
       ready: Boolean(user && state.uid === user.uid && loadedUid === user.uid),
       activeChild,
-      canAdd: visible.children.length < MAX_CHILDREN,
+      maxProfiles,
+      lockedChildIds,
+      canAdd: visible.children.length < maxProfiles,
       addChild,
       updateChild,
       switchChild,
       removeChild,
     };
-  }, [state, loadedUid, user, addChild, updateChild, switchChild, removeChild]);
+  }, [state, loadedUid, user, maxProfiles, addChild, updateChild, switchChild, removeChild]);
 
   return <ChildrenContext.Provider value={value}>{children}</ChildrenContext.Provider>;
 }

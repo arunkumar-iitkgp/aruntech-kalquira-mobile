@@ -1,26 +1,38 @@
 import crypto from 'node:crypto';
 import { adminAuth } from './firebase.mjs';
-import { grantClassAccess, grantFullAccess, grantTraceAccess, parseGrade } from './premium.mjs';
+import {
+  applyNurseryAccess,
+  clearNurseryAccess,
+  grantPurchase,
+  getEntitlement,
+  getPurchaseLink,
+  PLAN,
+  setPurchaseStatus,
+} from './entitlement.mjs';
 
 /**
- * Google Play one-time products this server accepts. The IDs must match the
- * app's `src/lib/billing/catalog.ts` exactly.
+ * Google Play products this build sells.
  *
- *   kalquira_tier_1  one class for a year
- *   kalquira_nursery Nursery Trace & Write for a year
- *   kalquira_tier_2  every class + Nursery Trace & Write for a year
- *   kalquira_tier_3  every class + Nursery Trace & Write, lifetime
+ *   kalquira_annual  one auto-renewing subscription with two base plans:
+ *                    single_annual  one class + 1 child profile
+ *                    family_annual  all 5 classes + Nursery + 3 profiles
+ *   lifetime         one one-time product, every class forever
  *
- * Prices are set in the Play Console; nothing here depends on an amount.
+ * The four `kalquira_tier_*` products from the previous release stay accepted
+ * so a restore on an old purchase still works and is migrated once.
  */
-export const PLAY_PRODUCTS = {
-  kalquira_tier_1: { kind: 'single', days: 365 },
-  kalquira_nursery: { kind: 'nursery', days: 365 },
-  kalquira_tier_2: { kind: 'family', days: 365 },
-  kalquira_tier_3: { kind: 'lifetime' },
+export const PLAY_SUBSCRIPTION_ID = 'kalquira_annual';
+export const PLAY_LIFETIME_ID = 'lifetime';
+export const PLAY_BASE_PLANS = [PLAN.SINGLE, PLAN.FAMILY];
+
+export const LEGACY_PRODUCTS = {
+  kalquira_tier_1: { plan: PLAN.SINGLE, days: 365 },
+  kalquira_nursery: { plan: 'nursery', days: 365 },
+  kalquira_tier_2: { plan: PLAN.FAMILY, days: 365 },
+  kalquira_tier_3: { plan: PLAN.LIFETIME, days: null },
 };
 
-const CLASS_GRADES = [1, 2, 3, 4, 5];
+const DAY_MS = 24 * 60 * 60 * 1000;
 
 /** A verification failure that can be shown to the parent as-is. */
 export class PlayError extends Error {
@@ -31,7 +43,8 @@ export class PlayError extends Error {
   }
 }
 
-const packageName = () => process.env.GOOGLE_PLAY_PACKAGE_NAME ?? 'com.yourname.kidsplay';
+export const packageName = () =>
+  process.env.GOOGLE_PLAY_PACKAGE_NAME ?? 'com.yourname.kidsplay';
 
 function serviceAccount() {
   const raw = process.env.GOOGLE_PLAY_SERVICE_ACCOUNT_JSON;
@@ -103,7 +116,7 @@ async function accessToken() {
   return tokenCache.value;
 }
 
-async function playRequest(path, method = 'GET') {
+async function playRequest(path, method = 'GET', payload = null) {
   const token = await accessToken();
   const response = await fetch(
     `https://androidpublisher.googleapis.com/androidpublisher/v3/applications/${encodeURIComponent(
@@ -115,6 +128,7 @@ async function playRequest(path, method = 'GET') {
         Authorization: `Bearer ${token}`,
         'Content-Type': 'application/json',
       },
+      ...(payload ? { body: JSON.stringify(payload) } : {}),
     },
   );
   const body = await response.json().catch(() => null);
@@ -127,72 +141,160 @@ async function playRequest(path, method = 'GET') {
   return body;
 }
 
-/** The purchase as Google Play recorded it for this product and token. */
+/** The one-time purchase as Google Play recorded it. */
 export const getProductPurchase = (productId, purchaseToken) =>
   playRequest(
     `/purchases/products/${encodeURIComponent(productId)}/tokens/${encodeURIComponent(purchaseToken)}`,
   );
 
-/**
- * Acknowledges a one-time purchase. Google auto-refunds anything left
- * unacknowledged after three days, so the server does this itself as soon as
- * the entitlement is written — the device may be closed before its callback.
- */
+/** The subscription as Google Play recorded it. */
+export const getSubscriptionPurchase = (purchaseToken) =>
+  playRequest(`/purchases/subscriptionsv2/tokens/${encodeURIComponent(purchaseToken)}`);
+
 export const acknowledgeProductPurchase = (productId, purchaseToken) =>
   playRequest(
     `/purchases/products/${encodeURIComponent(productId)}/tokens/${encodeURIComponent(
       purchaseToken,
-    )}/acknowledge`,
+    )}:acknowledge`,
     'POST',
+    {},
   );
 
-/** What the account already owns, read from its signed claims. */
-function entitlementSnapshot(claims) {
-  const now = Date.now();
-  const lifetime =
-    claims.premium === true &&
-    (typeof claims.premiumUntil !== 'number' || claims.premiumUntil > now);
-  const classes = CLASS_GRADES.filter((grade) => {
-    if (lifetime) return true;
-    const until = claims.classAccess?.[String(grade)];
-    return typeof until === 'number' && until > now;
-  });
-  const trace =
-    lifetime ||
-    (typeof claims.traceAccess === 'number' && claims.traceAccess > now) ||
-    false;
-  return { classes, trace };
+export const acknowledgeSubscriptionPurchase = (subscriptionId, purchaseToken) =>
+  playRequest(
+    `/purchases/subscriptions/${encodeURIComponent(subscriptionId)}/tokens/${encodeURIComponent(
+      purchaseToken,
+    )}:acknowledge`,
+    'POST',
+    {},
+  );
+
+const subscriptionState = (state, expiryMs) => {
+  switch (String(state)) {
+    case 'SUBSCRIPTION_STATE_ACTIVE':
+      return 'active';
+    case 'SUBSCRIPTION_STATE_IN_GRACE_PERIOD':
+      return 'grace';
+    case 'SUBSCRIPTION_STATE_CANCELED':
+      return expiryMs && expiryMs > Date.now() ? 'active' : 'expired';
+    case 'SUBSCRIPTION_STATE_ON_HOLD':
+    case 'SUBSCRIPTION_STATE_PAUSED':
+    case 'SUBSCRIPTION_STATE_EXPIRED':
+      return 'expired';
+    case 'SUBSCRIPTION_STATE_REVOKED':
+      return 'refunded';
+    case 'SUBSCRIPTION_STATE_PENDING':
+      return 'pending';
+    default:
+      return expiryMs && expiryMs > Date.now() ? 'active' : 'expired';
+  }
+};
+
+const isAcknowledged = (value) =>
+  value === 'ACKNOWLEDGEMENT_STATE_ACKNOWLEDGED' || value === 1;
+
+function lineItemFor(purchase) {
+  const items = Array.isArray(purchase?.lineItems) ? purchase.lineItems : [];
+  return (
+    items.find((item) => item.productId === PLAY_SUBSCRIPTION_ID) ??
+    items[0] ??
+    null
+  );
 }
 
-/**
- * Verifies a purchase token with Google Play and grants what it bought.
- *
- * Safe to call twice: the same token is recorded in the account's paid
- * purchases, and a repeat (app retry, restore, second device) returns the
- * existing entitlement instead of adding another year.
- */
-export async function verifyPlayPurchase({ uid, productId, purchaseToken, grade }) {
-  const product = PLAY_PRODUCTS[productId];
-  if (!product) throw new PlayError('Unknown product.');
-  if (!purchaseToken || typeof purchaseToken !== 'string') {
-    throw new PlayError('Missing purchase token.');
+/** What the single base plan can open: class 1-5, or Nursery. */
+const readSingleGrade = (value) => {
+  if (value === 'nursery') return 'nursery';
+  const grade = Number(value);
+  return Number.isInteger(grade) && grade >= 1 && grade <= 5 ? grade : null;
+};
+
+function subscriptionEntry({ purchase, purchaseToken, uid, gradeHint, source = 'play' }) {
+  const item = lineItemFor(purchase);
+  if (!item) throw new PlayError('Google Play did not return a subscription item.');
+
+  const basePlanId = item.offerDetails?.basePlanId ?? null;
+  if (!PLAY_BASE_PLANS.includes(basePlanId)) {
+    throw new PlayError('That subscription plan is not one of ours.');
   }
 
-  const auth = adminAuth();
-  const user = await auth.getUser(uid);
-  const claims = user.customClaims ?? {};
-  const paid = Array.isArray(claims.paidPayments) ? claims.paidPayments.map(String) : [];
+  const accountId = purchase.externalAccountIdentifiers?.obfuscatedExternalAccountId;
+  if (accountId && accountId !== uid) {
+    throw new PlayError('This subscription belongs to a different kalquira account.');
+  }
 
-  if (paid.includes(purchaseToken)) {
-    return { ok: true, duplicate: true, plan: product.kind, ...entitlementSnapshot(claims) };
+  const expiryMs = item.expiryTime ? Date.parse(item.expiryTime) : null;
+  const status = subscriptionState(purchase.subscriptionState, expiryMs);
+  const gradeCandidate =
+    gradeHint ??
+    purchase.externalAccountIdentifiers?.obfuscatedExternalProfileId ??
+    null;
+  const grade = basePlanId === PLAN.SINGLE ? readSingleGrade(gradeCandidate) : null;
+
+  if (basePlanId === PLAN.SINGLE && grade === null) {
+    throw new PlayError('Choose the class or Nursery this plan should open, then try again.');
+  }
+
+  return {
+    plan: basePlanId,
+    status,
+    expiresAt: expiryMs,
+    purchasedAt: purchase.startTime ? Date.parse(purchase.startTime) : Date.now(),
+    orderId: purchase.latestOrderId ?? item.latestSuccessfulOrderId ?? null,
+    grade: basePlanId === PLAN.SINGLE ? grade : null,
+    basePlanId,
+    autoRenewing: item.autoRenewingPlan?.autoRenewEnabled ?? null,
+    acknowledged: isAcknowledged(purchase.acknowledgementState),
+    raw: purchase,
+  };
+}
+
+async function applySubscription({ uid, purchaseToken, grade = null, source = 'play' }) {
+  const purchase = await getSubscriptionPurchase(purchaseToken);
+  const entry = subscriptionEntry({ purchase, purchaseToken, uid, gradeHint: grade, source });
+
+  if (entry.status === 'pending') {
+    throw new PlayError('Google Play is still processing this payment. Try again in a moment.');
+  }
+  if (entry.status === 'refunded') {
+    throw new PlayError('Google Play revoked this subscription.');
+  }
+
+  await grantPurchase({
+    uid,
+    plan: entry.plan,
+    grade: entry.grade,
+    purchaseToken,
+    productId: PLAY_SUBSCRIPTION_ID,
+    basePlanId: entry.basePlanId,
+    orderId: entry.orderId,
+    purchasedAt: entry.purchasedAt,
+    expiresAt: entry.expiresAt,
+    status: entry.status,
+    source,
+    kind: 'subscription',
+    autoRenewing: entry.autoRenewing,
+  });
+
+  if (!entry.acknowledged && (entry.status === 'active' || entry.status === 'grace')) {
+    await acknowledgeSubscriptionPurchase(PLAY_SUBSCRIPTION_ID, purchaseToken).catch((error) => {
+      // The client acknowledges too; a failed server ack must not undo a
+      // purchase that was already recorded.
+      console.warn('play subscription acknowledge failed', error.message);
+    });
+  }
+
+  return getEntitlement(uid);
+}
+
+async function applyOneTime({ uid, productId, purchaseToken, grade = null, source = 'play' }) {
+  const product = LEGACY_PRODUCTS[productId];
+  if (productId !== PLAY_LIFETIME_ID && !product) {
+    throw new PlayError('Unknown product.');
   }
 
   const purchase = await getProductPurchase(productId, purchaseToken);
-
-  // 0 = purchased, 1 = cancelled, 2 = pending. Only a finished payment grants.
-  if (purchase.purchaseState === 1) {
-    throw new PlayError('Google Play cancelled this purchase.');
-  }
+  if (purchase.purchaseState === 1) throw new PlayError('Google Play cancelled this purchase.');
   if (purchase.purchaseState !== 0) {
     throw new PlayError('Google Play is still processing this payment. Try again in a moment.');
   }
@@ -203,50 +305,119 @@ export async function verifyPlayPurchase({ uid, productId, purchaseToken, grade 
     throw new PlayError('This purchase belongs to a different kalquira account.');
   }
 
-  const payment = {
-    orderId: purchase.orderId ?? purchaseToken,
-    paymentId: purchaseToken,
-  };
+  const purchasedAt = Number(purchase.purchaseTime) || Date.now();
+  const gradeCandidate = grade ?? purchase.obfuscatedExternalProfileId;
+  const gradeNumber =
+    productId === PLAY_LIFETIME_ID ? null : readSingleGrade(gradeCandidate);
 
-  if (product.kind === 'single') {
-    // The app sends the class it is unlocking; a restore falls back to the
-    // class Play stored with the receipt.
-    const chosen = grade ?? purchase.obfuscatedExternalProfileId;
-    let gradeNumber;
-    try {
-      gradeNumber = parseGrade(chosen);
-    } catch {
-      throw new PlayError('Choose the class this plan should open, then try again.');
-    }
-    await grantClassAccess(uid, {
-      grade: gradeNumber,
-      days: product.days,
-      via: 'google-play',
-      payment,
+  if (productId === PLAY_LIFETIME_ID) {
+    await grantPurchase({
+      uid,
+      plan: PLAN.LIFETIME,
+      purchaseToken,
+      productId,
+      orderId: purchase.orderId ?? null,
+      purchasedAt,
+      expiresAt: null,
+      status: 'active',
+      source,
+      kind: 'one_time',
     });
-  } else if (product.kind === 'nursery') {
-    // Nursery is its own product and writes the same `traceAccess` claim the
-    // Family Pass covers, so one reader serves both.
-    await grantTraceAccess(uid, { days: product.days, via: 'google-play', payment });
-  } else if (product.kind === 'family') {
-    await grantFullAccess(uid, { days: product.days, via: 'google-play', payment });
+  } else if (product.plan === 'nursery') {
+    await applyNurseryAccess({
+      uid,
+      until: purchasedAt + product.days * DAY_MS,
+      source,
+      token: purchaseToken,
+    });
   } else {
-    await grantFullAccess(uid, { lifetime: true, via: 'google-play', payment });
+    if (product.plan === PLAN.SINGLE && gradeNumber === null) {
+      throw new PlayError('Choose the class or Nursery this plan should open, then try again.');
+    }
+    await grantPurchase({
+      uid,
+      plan: product.plan,
+      grade: product.plan === PLAN.SINGLE ? gradeNumber : null,
+      purchaseToken,
+      productId,
+      basePlanId: null,
+      orderId: purchase.orderId ?? null,
+      purchasedAt,
+      expiresAt: product.days
+        ? purchasedAt + product.days * DAY_MS
+        : null,
+      status: 'active',
+      source,
+      kind: 'legacy',
+    });
   }
 
   if (purchase.acknowledgementState === 0) {
     await acknowledgeProductPurchase(productId, purchaseToken).catch((error) => {
-      // The client acknowledges as well; a failed server ack must not undo a
-      // purchase that was already recorded.
       console.warn('play acknowledge failed', error.message);
     });
   }
 
-  const updated = await auth.getUser(uid);
+  return getEntitlement(uid);
+}
+
+/**
+ * Verifies a purchase token with Google Play and writes the entitlement.
+ * Safe to call twice: the token is the idempotency key.
+ */
+export async function verifyPlayPurchase({
+  uid,
+  productId,
+  purchaseToken,
+  grade = null,
+  basePlanId = null,
+}) {
+  if (!purchaseToken || typeof purchaseToken !== 'string') {
+    throw new PlayError('Missing purchase token.');
+  }
+  if (!productId || typeof productId !== 'string') {
+    throw new PlayError('Missing product ID.');
+  }
+
+  const entitlement =
+    productId === PLAY_SUBSCRIPTION_ID
+      ? await applySubscription({ uid, purchaseToken, grade, source: 'play' })
+      : await applyOneTime({ uid, productId, purchaseToken, grade, source: 'play' });
+
   return {
     ok: true,
-    plan: product.kind,
-    grade: product.kind === 'single' ? parseGrade(grade ?? purchase.obfuscatedExternalProfileId) : null,
-    ...entitlementSnapshot(updated.customClaims ?? {}),
+    plan: entitlement?.plan ?? null,
+    status: entitlement?.status ?? null,
+    classes: entitlement?.classes ?? [],
+    nursery: Boolean(entitlement?.nursery),
+    expiresAt: entitlement?.expiresAt ?? null,
+    basePlanId: basePlanId ?? null,
+    entitlement: entitlement ?? null,
   };
+}
+
+/** Re-reads a subscription for RTDN. Unknown tokens are ignored by the caller. */
+export async function refreshSubscription(uid, purchaseToken, { source = 'play' } = {}) {
+  return applySubscription({ uid, purchaseToken, source });
+}
+
+/** Re-reads a one-time purchase for RTDN. */
+export async function refreshOneTimePurchase(uid, productId, purchaseToken) {
+  return applyOneTime({ uid, productId, purchaseToken, source: 'play' });
+}
+
+/**
+ * A voided purchase (refund, chargeback or revocation). The entitlement is
+ * recalculated rather than blindly downgraded, so another active plan still
+ * counts.
+ */
+export async function refundPurchase(purchaseToken) {
+  const link = await getPurchaseLink(purchaseToken);
+  if (!link?.uid) return null;
+
+  if (link.plan === 'nursery') {
+    return clearNurseryAccess(link.uid);
+  }
+  await setPurchaseStatus(link.uid, purchaseToken, 'refunded');
+  return getEntitlement(link.uid);
 }

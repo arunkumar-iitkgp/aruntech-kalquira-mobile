@@ -9,7 +9,7 @@ import { colors, shadow } from '@/theme';
  */
 export function ChildSwitcher({ subtitle = 'Playing as' }: { subtitle?: string }) {
   const router = useRouter();
-  const { children, activeId, switchChild, canAdd, ready } = useChildren();
+  const { children, activeId, switchChild, canAdd, ready, lockedChildIds } = useChildren();
 
   if (!ready || children.length === 0) return null;
 
@@ -34,16 +34,26 @@ export function ChildSwitcher({ subtitle = 'Playing as' }: { subtitle?: string }
       >
         {children.map((child) => {
           const active = child.id === activeId;
+          const locked = lockedChildIds.includes(child.id);
           return (
             <Pressable
               key={child.id}
               accessibilityRole="button"
-              accessibilityState={{ selected: active }}
-              accessibilityLabel={`${child.name}, ${classLabel(child.grade)}${active ? ', selected' : ''}`}
-              onPress={() => switchChild(child.id)}
+              accessibilityState={{ selected: active, disabled: locked }}
+              accessibilityLabel={`${child.name}, ${classLabel(child.grade)}${
+                active ? ', selected' : locked ? ', locked on the Single class plan' : ''
+              }`}
+              onPress={() => {
+                if (locked) {
+                  router.push('/paywall');
+                  return;
+                }
+                switchChild(child.id);
+              }}
               style={({ pressed }) => [
                 styles.chip,
                 active && styles.chipActive,
+                locked && styles.chipLocked,
                 pressed && styles.pressed,
               ]}
             >
@@ -53,11 +63,18 @@ export function ChildSwitcher({ subtitle = 'Playing as' }: { subtitle?: string }
                 </Text>
               </View>
               <View style={styles.chipText}>
-                <Text style={[styles.name, active && styles.nameActive]} numberOfLines={1}>
+                <Text
+                  style={[styles.name, active && styles.nameActive, locked && styles.nameLocked]}
+                  numberOfLines={1}
+                >
+                  {locked ? '🔒 ' : ''}
                   {child.name}
                 </Text>
-                <Text style={[styles.grade, active && styles.gradeActive]} numberOfLines={1}>
-                  {classLabel(child.grade)}
+                <Text
+                  style={[styles.grade, active && styles.gradeActive, locked && styles.nameLocked]}
+                  numberOfLines={1}
+                >
+                  {locked ? 'Family Pass only' : classLabel(child.grade)}
                 </Text>
               </View>
             </Pressable>
@@ -113,6 +130,13 @@ const styles = StyleSheet.create({
   chipActive: {
     borderColor: '#7048E8',
     backgroundColor: '#F3EEFF',
+  },
+  chipLocked: {
+    opacity: 0.65,
+    borderStyle: 'dashed',
+  },
+  nameLocked: {
+    color: colors.muted,
   },
   avatar: {
     width: 30,

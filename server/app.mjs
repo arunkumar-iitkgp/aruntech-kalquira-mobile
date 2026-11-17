@@ -1,16 +1,22 @@
 import express from 'express';
 import { adminAuth, findUser } from './firebase.mjs';
+import { parseGrade } from './premium.mjs';
 import {
-  activeClassAccess,
-  fullAccessUntil,
-  grantClassAccess,
-  grantFullAccess,
-  hasFullAccess,
-  isPremium,
-  parseGrade,
-  revokeClassAccess,
+  adminView,
+  consumeAllowance,
+  deleteEntitlement,
+  ensureEntitlement,
+  entitledToClass,
+  getEntitlement,
+  getEntitlementForUser,
+  grantOwnerPlan,
+  listEntitlements,
+  PLAN,
+  revokeAccess,
   setAccessRequest,
-} from './premium.mjs';
+  syncProfiles,
+} from './entitlement.mjs';
+import { handleRtdn } from './rtdn.mjs';
 import {
   buildOfflinePack,
   getPaper,
@@ -88,9 +94,7 @@ async function requireOwner(req, res, next) {
   }
 }
 
-function publicUser(user) {
-  const claims = user.customClaims ?? {};
-  const classAccess = activeClassAccess(user);
+function publicUser(user, entitlement) {
   return {
     uid: user.uid,
     email: user.email ?? null,
@@ -98,23 +102,9 @@ function publicUser(user) {
     disabled: Boolean(user.disabled),
     createdAt: user.metadata?.creationTime ?? null,
     lastSignInAt: user.metadata?.lastSignInTime ?? null,
-    /** The ₹499 full-access plan: every class, one year. */
-    premium: isPremium(user),
-    fullAccess: hasFullAccess(user),
-    fullAccessUntil: fullAccessUntil(user),
-    premiumUntil: typeof claims.premiumUntil === 'number' ? claims.premiumUntil : null,
-    premiumSince: typeof claims.premiumSince === 'number' ? claims.premiumSince : null,
-    premiumVia: claims.premiumVia ?? null,
-    /** Only classes whose one-year access is still running. */
-    classAccess,
-    unlockedClasses: Object.keys(classAccess).map(Number).sort((a, b) => a - b),
-    requestStatus: claims.accessRequest?.status ?? 'none',
-    requestedAt:
-      typeof claims.accessRequest?.at === 'number' ? claims.accessRequest.at : null,
-    requestedGrade:
-      typeof claims.accessRequest?.grade === 'number' ? claims.accessRequest.grade : null,
-    requestedPlan:
-      claims.accessRequest?.plan ?? (claims.accessRequest?.grade ? 'class' : null),
+    premiumSince: entitlement?.purchasedAt ? Date.parse(entitlement.purchasedAt) : null,
+    premiumVia: entitlement?.source ?? null,
+    ...adminView(entitlement),
   };
 }
 
@@ -128,10 +118,16 @@ app.get('/api/admin/users', requireOwner, async (_req, res) => {
   try {
     const auth = adminAuth();
     const users = [];
+    const entitlements = await listEntitlements();
     let pageToken;
     do {
       const result = await auth.listUsers(1000, pageToken);
-      for (const user of result.users) users.push(publicUser(user));
+      for (const user of result.users) {
+        const entitlement =
+          entitlements.get(user.uid) ??
+          (await getEntitlementForUser(user.uid, user.customClaims ?? {}));
+        users.push(publicUser(user, entitlement));
+      }
       pageToken = result.pageToken;
     } while (pageToken);
 
@@ -163,14 +159,25 @@ app.post('/api/access/request', requireUser, async (req, res) => {
   try {
     const auth = adminAuth();
     const user = await auth.getUser(req.firebaseUser.uid);
-    if (wantsFull && hasFullAccess(user)) {
+    const email = user.email ?? req.firebaseUser.email ?? null;
+    const entitlement = await ensureEntitlement({
+      uid: user.uid,
+      email,
+      owner: Boolean(email && ownerEmails().includes(email.toLowerCase())),
+      claims: req.firebaseUser,
+    });
+
+    if (
+      wantsFull &&
+      (entitlement.plan === PLAN.FAMILY || entitlement.plan === PLAN.LIFETIME)
+    ) {
       return res.json({ ok: true, status: 'approved', plan: 'full' });
     }
-    if (!wantsFull && activeClassAccess(user)[grade]) {
+    if (!wantsFull && entitlement.plan === PLAN.SINGLE && entitlement.classes.includes(grade)) {
       return res.json({ ok: true, status: 'approved', plan: 'class', grade });
     }
 
-    const existing = user.customClaims?.accessRequest;
+    const existing = entitlement.accessRequest;
     const sameTarget = wantsFull ? existing?.plan === 'full' : existing?.grade === grade;
     if (existing?.status === 'pending' && sameTarget) {
       return res.json({
@@ -188,7 +195,6 @@ app.post('/api/access/request', requireUser, async (req, res) => {
     }
 
     const requestedAt = Date.now();
-    const email = user.email ?? req.firebaseUser.email ?? null;
     const request = {
       status: 'pending',
       at: requestedAt,
@@ -224,6 +230,11 @@ app.post('/api/access/request', requireUser, async (req, res) => {
 app.post('/api/account/delete', requireUser, async (req, res) => {
   const { uid } = req.firebaseUser;
   try {
+    // Remove the entitlement document and its purchase links first; the
+    // account's auth record is the last thing to go, so a retry can finish.
+    await deleteEntitlement(uid).catch((error) => {
+      console.warn('entitlement delete failed', uid, error.message);
+    });
     await adminAuth().deleteUser(uid);
     console.log('account deleted', uid);
     res.json({ deleted: true });
@@ -263,14 +274,20 @@ app.post('/api/admin/approve', requireOwner, async (req, res) => {
 
   try {
     const user = await findUser(email || uid);
-    const request = user.customClaims?.accessRequest;
+    const current = await getEntitlement(user.uid);
+    const request = current?.accessRequest;
     const chosen = grade ?? request?.grade;
-    const wantsFull = plan ? plan === 'full' : chosen === undefined || chosen === null;
+    const wantsFull =
+      plan === 'full' ||
+      plan === PLAN.FAMILY ||
+      plan === PLAN.LIFETIME ||
+      (!plan && (chosen === undefined || chosen === null));
 
     const result = wantsFull
-      ? await grantFullAccess(user.uid, { via: 'owner-approval' })
-      : await grantClassAccess(user.uid, { grade: chosen, via: 'owner-approval' });
-    res.json({ ok: true, ...result });
+      ? await grantOwnerPlan(user.uid, { plan: PLAN.FAMILY })
+      : await grantOwnerPlan(user.uid, { plan: PLAN.SINGLE, grade: chosen });
+    await setAccessRequest(user.uid, null);
+    res.json({ ok: true, plan: result.plan, status: result.status });
   } catch (error) {
     console.error('admin approve failed', error);
     res.status(404).json({ error: error.message ?? 'Could not approve that account.' });
@@ -313,21 +330,20 @@ app.post('/api/admin/grant', requireOwner, async (req, res) => {
       return res.status(400).json({ error: error.message });
     }
   }
-  const wantsFull = plan === 'full' || !hasGrade;
-
   try {
     const user = await findUser(email);
-    const result = wantsFull
-      ? await grantFullAccess(user.uid, {
-          days: Number(days) || undefined,
-          via: 'owner-dashboard',
-        })
-      : await grantClassAccess(user.uid, {
-          grade: gradeNumber,
-          days: Number(days) || undefined,
-          via: 'owner-dashboard',
-        });
-    res.json({ ok: true, ...result });
+    const chosenPlan =
+      plan === PLAN.LIFETIME || plan === 'lifetime'
+        ? PLAN.LIFETIME
+        : hasGrade || plan === PLAN.SINGLE || plan === 'class'
+          ? PLAN.SINGLE
+          : PLAN.FAMILY;
+    const result = await grantOwnerPlan(user.uid, {
+      plan: chosenPlan,
+      grade: gradeNumber,
+      days: Number(days) || 365,
+    });
+    res.json({ ok: true, plan: result.plan, status: result.status, ...adminView(result) });
   } catch (error) {
     console.error('admin grant failed', error);
     res.status(404).json({ error: error.message ?? 'Could not find that account.' });
@@ -350,18 +366,18 @@ app.post('/api/admin/revoke', requireOwner, async (req, res) => {
 
   try {
     const user = await findUser(email);
-    const result = await revokeClassAccess(user.uid, { grade: gradeNumber });
-    res.json({ ok: true, ...result });
+    const result = await revokeAccess(user.uid, { grade: gradeNumber });
+    res.json({ ok: true, plan: result?.plan ?? PLAN.FREE, ...adminView(result) });
   } catch (error) {
     console.error('admin revoke failed', error);
     res.status(404).json({ error: error.message ?? 'Could not find that account.' });
   }
 });
 
-/** The signed token's claims, read the same way as a Firebase user record. */
-function tokenEntitled(user, grade) {
-  const wrapper = { customClaims: user };
-  return hasFullAccess(wrapper) || Boolean(activeClassAccess(wrapper)[grade]);
+/** Test papers follow the Firestore entitlement, not the signed token claims. */
+async function userEntitledToClass(uid, grade) {
+  const entitlement = await getEntitlement(uid);
+  return entitledToClass(entitlement, grade);
 }
 
 /** Test-paper list for one class. Metadata only; questions need entitlement. */
@@ -387,7 +403,7 @@ app.get('/api/content/papers/:id', requireUser, async (req, res) => {
   try {
     const paper = await getPaper(req.params.id);
     if (!paper) return res.status(404).json({ error: 'That test paper was not found.' });
-    if (!tokenEntitled(req.firebaseUser, paper.grade)) {
+    if (!(await userEntitledToClass(req.firebaseUser.uid, paper.grade))) {
       return res.status(403).json({
         error: 'Test papers are included with class access. Unlock this class to continue.',
       });
@@ -411,7 +427,7 @@ app.post('/api/content/offline', requireUser, async (req, res) => {
   } catch (error) {
     return res.status(400).json({ error: error.message });
   }
-  if (!tokenEntitled(req.firebaseUser, grade)) {
+  if (!(await userEntitledToClass(req.firebaseUser.uid, grade))) {
     return res.status(403).json({
       error: 'Test-paper downloads are included with class access. Unlock this class to continue.',
     });
@@ -457,25 +473,116 @@ app.get('/admin', (_req, res) => {
 });
 
 app.get('/health', (_req, res) => {
-  res.json({ ok: true, store: 'google-play' });
+  res.json({ ok: true, store: 'google-play', entitlements: 'firestore' });
 });
 
 /**
- * Verifies one Google Play purchase and records it as a signed claim.
+ * Creates the Firestore entitlement record on first use and migrates any old
+ * custom claims. The app calls this once per sign-in before reading its
+ * document; it is safe to call every time.
+ */
+app.post('/api/entitlement/bootstrap', requireUser, async (req, res) => {
+  try {
+    const email = req.firebaseUser.email ?? null;
+    const entitlement = await ensureEntitlement({
+      uid: req.firebaseUser.uid,
+      email,
+      owner: Boolean(email && ownerEmails().includes(email.toLowerCase())),
+      claims: req.firebaseUser,
+    });
+    res.setHeader('Cache-Control', 'no-store');
+    res.json({ ok: true, entitlement });
+  } catch (error) {
+    console.error('entitlement bootstrap failed', error);
+    res.status(500).json({ error: 'Could not open the entitlement record.' });
+  }
+});
+
+/** The signed-in account's resolved entitlement, for debugging and fallback. */
+app.get('/api/entitlement', requireUser, async (req, res) => {
+  try {
+    const entitlement = await getEntitlement(req.firebaseUser.uid);
+    if (!entitlement) return res.status(404).json({ error: 'No entitlement record yet.' });
+    res.setHeader('Cache-Control', 'no-store');
+    res.json({ ok: true, entitlement });
+  } catch (error) {
+    console.error('entitlement read failed', error);
+    res.status(500).json({ error: 'Could not read the entitlement.' });
+  }
+});
+
+/** Consumes one free-plan activity for today. Paid and trial plans are unlimited. */
+app.post('/api/entitlement/consume', requireUser, async (req, res) => {
+  try {
+    const result = await consumeAllowance(req.firebaseUser.uid, req.body?.key);
+    res.setHeader('Cache-Control', 'no-store');
+    res.json({
+      ok: result.allowed,
+      allowed: result.allowed,
+      consumed: Boolean(result.consumed),
+      remaining: result.remaining ?? 0,
+      reason: result.reason ?? null,
+      entitlement: result.entitlement,
+    });
+  } catch (error) {
+    console.error('allowance consume failed', error);
+    res.status(400).json({ error: error.message ?? 'Could not use a free activity.' });
+  }
+});
+
+/** Mirrors the device's child profiles into the entitlement record. */
+app.put('/api/entitlement/profiles', requireUser, async (req, res) => {
+  try {
+    const entitlement = await syncProfiles(req.firebaseUser.uid, req.body?.profiles);
+    if (!entitlement) return res.status(404).json({ error: 'No entitlement record yet.' });
+    res.json({ ok: true, entitlement });
+  } catch (error) {
+    console.error('profile sync failed', error);
+    res.status(500).json({ error: 'Could not save the child profiles.' });
+  }
+});
+
+/**
+ * Google Play RTDN push endpoint. Configure the Pub/Sub push URL as
+ *   https://<server>/api/rtdn?token=<RTDN_WEBHOOK_SECRET>
+ * so a stranger cannot post fake lifecycle events.
+ */
+app.post('/api/rtdn', async (req, res) => {
+  const secret = process.env.RTDN_WEBHOOK_SECRET;
+  if (!secret) {
+    return res.status(503).json({ error: 'RTDN_WEBHOOK_SECRET is not configured.' });
+  }
+  if (req.query.token !== secret) {
+    return res.status(401).json({ error: 'Unauthorized.' });
+  }
+  try {
+    const result = await handleRtdn(req.body ?? {});
+    res.json({ ok: true, ...result });
+  } catch (error) {
+    console.error('rtdn failed', error);
+    // A non-2xx makes Pub/Sub retry, which is what we want for a transient
+    // Firestore or Play failure.
+    res.status(500).json({ error: 'Notification could not be processed.' });
+  }
+});
+
+/**
+ * Verifies one Google Play purchase and writes the Firestore entitlement.
  *
  * The app posts the product ID and purchase token it received from Play. The
  * token is checked with the Play Developer API here — a receipt is never
- * trusted from the device — and the account's claims are written only after
- * Google says the payment completed.
+ * trusted from the device — and the entitlement is written only after Google
+ * says the payment completed.
  */
 app.post('/api/play/verify', requireUser, async (req, res) => {
-  const { productId, purchaseToken, grade } = req.body ?? {};
+  const { productId, purchaseToken, grade, basePlanId } = req.body ?? {};
   try {
     const result = await verifyPlayPurchase({
       uid: req.firebaseUser.uid,
       productId,
       purchaseToken,
       grade,
+      basePlanId,
     });
     res.json(result);
   } catch (error) {

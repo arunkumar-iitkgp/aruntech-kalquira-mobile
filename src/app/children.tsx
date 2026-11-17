@@ -4,7 +4,6 @@ import { PageWrap, Screen, TopBar } from '@/components/ui';
 import { useProgress } from '@/lib/progress';
 import { clearTracingProgress } from '@/lib/tracingProgress';
 import {
-  MAX_CHILDREN,
   classLabel,
   useChildren,
   type ChildGrade,
@@ -15,15 +14,27 @@ import { classInfo, colors, shadow } from '@/theme';
 const GRADES: ChildGrade[] = ['nursery', 1, 2, 3, 4, 5];
 
 export default function ChildrenScreen() {
-  const { children, activeId, canAdd, addChild, updateChild, switchChild, removeChild } =
-    useChildren();
+  const {
+    children,
+    activeId,
+    canAdd,
+    addChild,
+    updateChild,
+    switchChild,
+    removeChild,
+    maxProfiles,
+    lockedChildIds,
+  } = useChildren();
   const { forgetChild } = useProgress();
   const [newName, setNewName] = useState('');
   const [newGrade, setNewGrade] = useState<ChildGrade>(1);
 
   return (
     <Screen>
-      <TopBar title="Children" subtitle="Up to three profiles on this account" />
+      <TopBar
+        title="Children"
+        subtitle={`Up to ${maxProfiles} profile${maxProfiles === 1 ? '' : 's'} on this plan`}
+      />
       <ScrollView contentContainerStyle={styles.scroll} showsVerticalScrollIndicator={false}>
         <PageWrap>
           <Text style={styles.intro}>
@@ -36,6 +47,7 @@ export default function ChildrenScreen() {
               key={child.id}
               child={child}
               active={child.id === activeId}
+              locked={lockedChildIds.includes(child.id)}
               canDelete={children.length > 1}
               onUse={() => switchChild(child.id)}
               onSave={(patch) => updateChild(child.id, patch)}
@@ -64,7 +76,7 @@ export default function ChildrenScreen() {
             <View style={styles.addCard}>
               <Text style={styles.addTitle}>Add a child</Text>
               <Text style={styles.addHint}>
-                {MAX_CHILDREN - children.length} of {MAX_CHILDREN} profiles still free
+                {maxProfiles - children.length} of {maxProfiles} profiles still free
               </Text>
               <TextInput
                 value={newName}
@@ -118,8 +130,9 @@ export default function ChildrenScreen() {
           ) : (
             <View style={styles.fullCard}>
               <Text style={styles.fullText}>
-                Three profiles are in use. Delete one to add another child, or rename an existing
-                profile above.
+                {maxProfiles === 1
+                  ? 'The Single class plan includes one child profile. A profile already on this device is kept but locked; the Family Pass opens two more profiles.'
+                  : 'Three profiles are in use. Delete one to add another child, or rename an existing profile above.'}
               </Text>
             </View>
           )}
@@ -132,6 +145,7 @@ export default function ChildrenScreen() {
 function ChildCard({
   child,
   active,
+  locked,
   canDelete,
   onUse,
   onSave,
@@ -139,6 +153,7 @@ function ChildCard({
 }: {
   child: ChildProfile;
   active: boolean;
+  locked: boolean;
   canDelete: boolean;
   onUse: () => void;
   onSave: (patch: { name?: string; grade?: ChildGrade }) => void;
@@ -165,9 +180,14 @@ function ChildCard({
             {active ? ' · active profile' : ''}
           </Text>
         </View>
-        <View style={[styles.statePill, active ? styles.statePillOn : styles.statePillOff]}>
-          <Text style={[styles.stateText, active && styles.stateTextOn]}>
-            {active ? 'Active' : 'Use'}
+        <View
+          style={[
+            styles.statePill,
+            locked ? styles.statePillLocked : active ? styles.statePillOn : styles.statePillOff,
+          ]}
+        >
+          <Text style={[styles.stateText, active && !locked && styles.stateTextOn]}>
+            {locked ? 'Locked' : active ? 'Active' : 'Use'}
           </Text>
         </View>
       </View>
@@ -210,7 +230,7 @@ function ChildCard({
       </View>
 
       <View style={styles.actions}>
-        {active ? null : (
+        {active || locked ? null : (
           <Pressable
             accessibilityRole="button"
             accessibilityLabel={`Switch to ${child.name}`}
@@ -322,6 +342,9 @@ const styles = StyleSheet.create({
   },
   statePillOff: {
     backgroundColor: colors.bg,
+  },
+  statePillLocked: {
+    backgroundColor: colors.goldSoft,
   },
   stateText: {
     fontSize: 11,

@@ -1,6 +1,6 @@
 import { useRouter } from 'expo-router';
 import { useCallback, useEffect, useState } from 'react';
-import { freeActivitiesPerClass } from '@/config/firebase';
+import { freeActivitiesPerDay } from '@/config/firebase';
 import {
   ActivityIndicator,
   FlatList,
@@ -224,7 +224,7 @@ export default function AdminScreen() {
     void run(
       `remove:${target}:${grade}`,
       () => revokeAccess(target, grade),
-      `Class ${grade} removed from ${target}. That class is back to the ${freeActivitiesPerClass} free games.`,
+      `Class ${grade} removed from ${target}. That class is back to the free plan (${freeActivitiesPerDay} activities a day).`,
     );
   };
 
@@ -236,17 +236,17 @@ export default function AdminScreen() {
         void run(
           `free:${target}`,
           () => denyRequest(target),
-          `Request denied. ${target} keeps only the free preview.`,
+          `Request denied. ${target} keeps the free plan (${freeActivitiesPerDay} activities a day).`,
         );
       } else {
-        setMessage(`${target} already has only the free preview.`);
+        setMessage(`${target} is already on the free plan.`);
       }
       return;
     }
     void run(
       `free:${target}`,
       () => revokeAccess(target),
-      `${target} now has only the free preview (${freeActivitiesPerClass} games per class).`,
+      `${target} is now on the free plan (${freeActivitiesPerDay} activities a day).`,
     );
   };
 
@@ -410,8 +410,8 @@ export default function AdminScreen() {
       <Text style={styles.sectionTitle}>Everyone who signed up</Text>
       <Text style={styles.sectionHint}>
         Tap a class to give it for a year. Tap a class marked ✓ again to take it back.{' '}
-        Free only ({freeActivitiesPerClass}) removes every class, and Leave as it is changes
-        nothing.
+        Free plan ({freeActivitiesPerDay}/day) removes every paid plan and the trial, and Leave as
+        it is changes nothing.
       </Text>
 
       <TextInput
@@ -571,7 +571,7 @@ export default function AdminScreen() {
                   ) : hasAccess(item) ? (
                     <Pressable
                       accessibilityRole="button"
-                      accessibilityLabel={`Keep ${target} on the free preview only`}
+                      accessibilityLabel={`Return ${target} to the free plan`}
                       disabled={busy !== null}
                       onPress={() => onFreeOnly(item)}
                       style={({ pressed }) => [
@@ -583,7 +583,7 @@ export default function AdminScreen() {
                         <ActivityIndicator color={colors.bad} />
                       ) : (
                         <Text style={styles.chipText}>
-                          Free only ({freeActivitiesPerClass})
+                          Free plan ({freeActivitiesPerDay}/day)
                         </Text>
                       )}
                     </Pressable>

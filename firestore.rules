@@ -1,0 +1,25 @@
+rules_version = '2';
+
+/**
+ * Entitlements are written only by the server in `server/` (the Admin SDK
+ * bypasses these rules). A signed-in account may read its own record so the app
+ * can show the plan, trial and daily allowance offline; every other read and
+ * every client write is refused.
+ *
+ * Deploy with:
+ *   npx firebase-tools deploy --only firestore:rules --project kidsplay-a7433
+ */
+service cloud.firestore {
+  match /databases/{database}/documents {
+    match /entitlements/{uid} {
+      allow read: if request.auth != null && request.auth.uid == uid;
+      allow write: if false;
+    }
+
+    // Test papers and purchase links are server-only: the app fetches papers
+    // through the payment server, never from Firestore directly.
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}

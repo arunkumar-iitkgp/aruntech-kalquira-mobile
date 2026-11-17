@@ -10,20 +10,24 @@ import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } fro
 import { paymentServerUrl } from '@/config/firebase';
 import { useAuth } from '@/lib/auth';
 import { useEntitlement } from '@/lib/entitlement';
-import type { Grade } from '@/theme';
 import {
   BillingContext,
-  TIERS,
+  LEGACY_PRODUCT_IDS,
+  PLAY_LIFETIME_ID,
+  PLAY_SUBSCRIPTION_ID,
   tierById,
   type BillingContextValue,
+  type PaidPlanId,
   type PurchaseOutcome,
   type RestoreOutcome,
+  type SingleClassId,
   type TierId,
 } from './catalog';
 
 export { TIERS, tierById, useBilling } from './catalog';
 export type {
   BillingContextValue,
+  PlanId,
   PurchaseOutcome,
   RestoreOutcome,
   Tier,
@@ -31,27 +35,35 @@ export type {
   TierKind,
 } from './catalog';
 
-const PRODUCT_IDS = TIERS.map((tier) => tier.id);
+const KNOWN_PRODUCTS = new Set<string>([
+  PLAY_SUBSCRIPTION_ID,
+  PLAY_LIFETIME_ID,
+  ...LEGACY_PRODUCT_IDS,
+]);
 
 /** How long Play may stay silent before the button is released again. */
 const PURCHASE_TIMEOUT_MS = 3 * 60 * 1000;
 
 class BillingError extends Error {}
 
+type Offer = { offerToken: string; basePlanId: PaidPlanId };
+
 /**
  * Asks the payment server to check the purchase token with Google Play and
- * write the entitlement as a signed Firebase claim. The server acknowledges the
- * purchase too, so a purchase that never reaches the app is not refunded.
+ * write the Firestore entitlement. The server acknowledges the purchase too, so
+ * a purchase that never reaches the app is not refunded.
  *
- * `grade` binds the single-class product to the class the parent picked. On a
- * restore it can be omitted: the server reads the class back from Play's
- * obfuscatedProfileId, or returns the claim it already holds for this token.
+ * `grade` binds a single-class plan to the class the parent picked (`'nursery'`
+ * for the Nursery plan). On a restore it can be omitted: the server reads the
+ * class back from Play's obfuscatedProfileId, or returns what it already holds
+ * for this token.
  */
 async function verifyPurchase(
   idToken: string,
   productId: string,
   purchaseToken: string,
-  grade?: Grade,
+  grade?: SingleClassId,
+  basePlanId?: string | null,
 ): Promise<void> {
   if (!paymentServerUrl) {
     throw new BillingError(
@@ -69,6 +81,7 @@ async function verifyPurchase(
       productId,
       purchaseToken,
       ...(grade ? { grade } : {}),
+      ...(basePlanId ? { basePlanId } : {}),
     }),
   });
 
@@ -83,7 +96,7 @@ async function verifyPurchase(
 const ours = (purchase: Purchase) =>
   purchase.purchaseState === 'purchased' &&
   Boolean(purchase.purchaseToken) &&
-  tierById(purchase.productId) !== null;
+  KNOWN_PRODUCTS.has(purchase.productId);
 
 export function BillingProvider({ children }: { children: ReactNode }) {
   const { user } = useAuth();
@@ -102,10 +115,11 @@ export function BillingProvider({ children }: { children: ReactNode }) {
   const [error, setError] = useState<string | null>(null);
   const [busyTier, setBusyTier] = useState<TierId | null>(null);
   const [restoring, setRestoring] = useState(false);
+  const offersRef = useRef<Partial<Record<PaidPlanId, Offer>>>({});
 
   const pendingRef = useRef<{
     resolve: (outcome: PurchaseOutcome) => void;
-    grade?: Grade;
+    grade?: SingleClassId;
     timer: ReturnType<typeof setTimeout>;
   } | null>(null);
 
@@ -123,7 +137,7 @@ export function BillingProvider({ children }: { children: ReactNode }) {
    * entitlement is written first and the transaction is finished last.
    */
   const settlePurchase = useCallback(
-    async (purchase: Purchase, grade?: Grade): Promise<'granted' | 'pending'> => {
+    async (purchase: Purchase, grade?: SingleClassId): Promise<'granted' | 'pending'> => {
       if (purchase.purchaseState === 'pending') return 'pending';
       if (!ours(purchase)) throw new BillingError('That purchase is not one of our plans.');
 
@@ -132,7 +146,15 @@ export function BillingProvider({ children }: { children: ReactNode }) {
       if (!purchase.purchaseToken) throw new BillingError('Google Play did not return a receipt.');
 
       const idToken = await current.getIdToken();
-      await verifyPurchase(idToken, purchase.productId, purchase.purchaseToken, grade);
+      const basePlanId =
+        purchase.productId === PLAY_SUBSCRIPTION_ID ? purchase.currentPlanId : null;
+      await verifyPurchase(
+        idToken,
+        purchase.productId,
+        purchase.purchaseToken,
+        grade,
+        basePlanId,
+      );
       await finishTransaction({ purchase, isConsumable: false }).catch(() => {
         // The server acknowledged it already; a second acknowledge is refused.
       });
@@ -144,7 +166,7 @@ export function BillingProvider({ children }: { children: ReactNode }) {
 
   const handlePurchase = useCallback(
     async (purchase: Purchase) => {
-      if (tierById(purchase.productId) === null) return;
+      if (!KNOWN_PRODUCTS.has(purchase.productId)) return;
       const grade = pendingRef.current?.grade;
       try {
         const result = await settlePurchase(purchase, grade);
@@ -187,11 +209,12 @@ export function BillingProvider({ children }: { children: ReactNode }) {
     },
   });
 
-  const { connected, fetchProducts, products, requestPurchase } = iap;
+  const { connected, fetchProducts, products, subscriptions, requestPurchase } = iap;
   const fetchedRef = useRef(false);
 
   // Load the live prices once Play is connected. A price edit in Play Console
-  // therefore shows up here without a new build.
+  // therefore shows up here without a new build. Subscription base plans and the
+  // lifetime product are two separate product queries.
   useEffect(() => {
     if (!connected) {
       fetchedRef.current = false;
@@ -199,10 +222,30 @@ export function BillingProvider({ children }: { children: ReactNode }) {
     }
     if (fetchedRef.current) return;
     fetchedRef.current = true;
-    void fetchProducts({ skus: PRODUCT_IDS, type: 'in-app' }).catch(() => {
-      // Unknown SKUs are simply absent from `products`; the UI falls back.
+    void Promise.all([
+      fetchProducts({ skus: [PLAY_SUBSCRIPTION_ID], type: 'subs' }),
+      fetchProducts({ skus: [PLAY_LIFETIME_ID], type: 'in-app' }),
+    ]).catch(() => {
+      // Unknown SKUs are simply absent; the UI falls back.
     });
   }, [connected, fetchProducts]);
+
+  // Keep the offer tokens for the two base plans. Play requires the token — not
+  // just the base plan ID — when launching the purchase sheet for a subscription.
+  useEffect(() => {
+    const next: Partial<Record<PaidPlanId, Offer>> = {};
+    for (const subscription of subscriptions) {
+      if (subscription.id !== PLAY_SUBSCRIPTION_ID) continue;
+      for (const offer of subscription.subscriptionOffers ?? []) {
+        const base = offer.basePlanIdAndroid;
+        if (base === 'single_annual' || base === 'family_annual') {
+          const token = offer.offerTokenAndroid;
+          if (token) next[base] = { offerToken: token, basePlanId: base };
+        }
+      }
+    }
+    offersRef.current = next;
+  }, [subscriptions]);
 
   // Recover purchases Play still holds (app killed mid-purchase, or the same
   // account on a new phone). Silent: it only confirms what was already paid for.
@@ -211,7 +254,7 @@ export function BillingProvider({ children }: { children: ReactNode }) {
     let alive = true;
 
     const sync = async () => {
-      const available = await getAvailablePurchases().catch(() => []);
+      const available = await getAvailablePurchases().catch(() => [] as Purchase[]);
       if (!alive) return;
       const owned = available.filter(ours);
       if (owned.length === 0) return;
@@ -221,7 +264,15 @@ export function BillingProvider({ children }: { children: ReactNode }) {
       let changed = false;
       for (const purchase of owned) {
         try {
-          await verifyPurchase(idToken, purchase.productId, purchase.purchaseToken!, undefined);
+          const basePlanId =
+            purchase.productId === PLAY_SUBSCRIPTION_ID ? purchase.currentPlanId : null;
+          await verifyPurchase(
+            idToken,
+            purchase.productId,
+            purchase.purchaseToken!,
+            undefined,
+            basePlanId,
+          );
           await finishTransaction({ purchase, isConsumable: false }).catch(() => {});
           changed = true;
         } catch {
@@ -249,17 +300,25 @@ export function BillingProvider({ children }: { children: ReactNode }) {
 
   const prices = useMemo(() => {
     const live: Partial<Record<TierId, string>> = {};
+    for (const subscription of subscriptions) {
+      if (subscription.id !== PLAY_SUBSCRIPTION_ID) continue;
+      for (const offer of subscription.subscriptionOffers ?? []) {
+        const base = offer.basePlanIdAndroid;
+        if (base === 'single_annual' || base === 'family_annual') {
+          live[base] = offer.displayPrice;
+        }
+      }
+    }
     for (const product of products) {
-      const tier = tierById(product.id);
-      if (tier) live[tier.id] = product.displayPrice;
+      if (product.id === PLAY_LIFETIME_ID) live.lifetime = product.displayPrice;
     }
     return live;
-  }, [products]);
+  }, [products, subscriptions]);
 
   const priceFor = useCallback((tierId: TierId) => prices[tierId] ?? null, [prices]);
 
   const buy = useCallback(
-    async (tierId: TierId, options: { grade?: Grade } = {}): Promise<PurchaseOutcome> => {
+    async (tierId: TierId, options: { grade?: SingleClassId } = {}): Promise<PurchaseOutcome> => {
       setError(null);
       const tier = tierById(tierId);
       if (!tier) throw new BillingError('Unknown plan.');
@@ -285,18 +344,50 @@ export function BillingProvider({ children }: { children: ReactNode }) {
           }, PURCHASE_TIMEOUT_MS);
           pendingRef.current = { resolve, grade: options.grade, timer };
 
+          const account = {
+            obfuscatedAccountId: current.uid,
+            ...(options.grade ? { obfuscatedProfileId: String(options.grade) } : {}),
+          };
+
+          if (tierId === 'lifetime') {
+            void requestPurchase({
+              request: {
+                apple: { sku: PLAY_LIFETIME_ID },
+                google: { skus: [PLAY_LIFETIME_ID], ...account },
+              },
+              type: 'in-app',
+            }).catch((requestError: unknown) => {
+              setError(
+                requestError instanceof Error && requestError.message
+                  ? requestError.message
+                  : 'Could not open Google Play. Please try again.',
+              );
+              finishPending('cancelled');
+            });
+            return;
+          }
+
+          const offer = offersRef.current[tierId];
+          if (!offer?.offerToken) {
+            setError(
+              'This subscription is not available in the Play Store yet. Please try again later.',
+            );
+            finishPending('cancelled');
+            return;
+          }
+
           void requestPurchase({
             request: {
               apple: { sku: tierId },
               google: {
-                skus: [tierId],
-                // Bind the receipt to this signed-in account and, for the
-                // single-class plan, to the class that was chosen.
-                obfuscatedAccountId: current.uid,
-                ...(options.grade ? { obfuscatedProfileId: String(options.grade) } : {}),
+                skus: [PLAY_SUBSCRIPTION_ID],
+                ...account,
+                subscriptionOffers: [
+                  { sku: PLAY_SUBSCRIPTION_ID, offerToken: offer.offerToken },
+                ],
               },
             },
-            type: 'in-app',
+            type: 'subs',
           }).catch((requestError: unknown) => {
             setError(
               requestError instanceof Error && requestError.message
@@ -329,7 +420,15 @@ export function BillingProvider({ children }: { children: ReactNode }) {
       let restored = false;
       for (const purchase of owned) {
         try {
-          await verifyPurchase(idToken, purchase.productId, purchase.purchaseToken!, undefined);
+          const basePlanId =
+            purchase.productId === PLAY_SUBSCRIPTION_ID ? purchase.currentPlanId : null;
+          await verifyPurchase(
+            idToken,
+            purchase.productId,
+            purchase.purchaseToken!,
+            undefined,
+            basePlanId,
+          );
           await finishTransaction({ purchase, isConsumable: false }).catch(() => {});
           restored = true;
         } catch (restoreError) {
@@ -347,12 +446,14 @@ export function BillingProvider({ children }: { children: ReactNode }) {
     }
   }, [connected]);
 
+  const loadingPrices = connected && subscriptions.length === 0 && products.length === 0;
+
   const value = useMemo<BillingContextValue>(
     () => ({
       available: true,
       connected,
       prices,
-      loadingPrices: connected && products.length === 0,
+      loadingPrices,
       busyTier,
       restoring,
       error,
@@ -361,7 +462,7 @@ export function BillingProvider({ children }: { children: ReactNode }) {
       buy,
       restore,
     }),
-    [busyTier, buy, connected, error, priceFor, prices, products.length, restore, restoring],
+    [busyTier, buy, connected, error, loadingPrices, priceFor, prices, restore, restoring],
   );
 
   return <BillingContext.Provider value={value}>{children}</BillingContext.Provider>;

@@ -6,6 +6,7 @@ import {
   initializeAuth,
   type Auth,
 } from 'firebase/auth';
+import { getFirestore } from 'firebase/firestore';
 import { Platform } from 'react-native';
 import { firebaseConfig } from '@/config/firebase';
 
@@ -26,3 +27,10 @@ function createAuth(): Auth {
 }
 
 export const firebaseAuth = createAuth();
+
+/**
+ * Firestore holds the server-written entitlement record. The app reads its own
+ * `entitlements/{uid}` document directly (see `firestore.rules`); it never
+ * writes it. Test papers still come through the payment server.
+ */
+export const firebaseDb = getFirestore(app);

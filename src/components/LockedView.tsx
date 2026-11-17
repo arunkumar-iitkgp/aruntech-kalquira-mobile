@@ -1,6 +1,7 @@
 import { useRouter } from 'expo-router';
 import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { PageWrap, Screen, TopBar } from '@/components/ui';
+import { freeActivitiesPerDay } from '@/config/firebase';
 import { ACTIVITIES, type ActivityId } from '@/data/activities';
 import { useBilling } from '@/lib/billing';
 import { useEntitlement } from '@/lib/entitlement';
@@ -11,10 +12,12 @@ export function LockedView({ grade, activity }: { grade: Grade; activity: Activi
   const meta = ACTIVITIES[activity];
   const info = classInfo[grade];
   const { priceFor } = useBilling();
-  const classPrice = priceFor('kalquira_tier_1');
-  const { freeActivities, trialExhausted } = useEntitlement();
-  const freeTitles = freeActivities(grade).map((id) => ACTIVITIES[id].title);
+  const classPrice = priceFor('single_annual');
+  const familyPrice = priceFor('family_annual');
+  const { trialExhausted, plan, classes, status } = useEntitlement();
   const freeGamesUsed = trialExhausted(grade);
+  const otherClass = plan === 'single_annual' && !classes.includes(grade);
+  const blocked = status === 'blocked';
 
   return (
     <Screen>
@@ -23,34 +26,54 @@ export function LockedView({ grade, activity }: { grade: Grade; activity: Activi
         <PageWrap>
           <View style={styles.card}>
             <Text style={styles.lock}>🔒</Text>
-            <Text style={styles.title}>This game is in the class pack</Text>
+            <Text style={styles.title}>
+              {blocked
+                ? 'Access is paused'
+                : freeGamesUsed
+                  ? "Today's free activities are used"
+                  : otherClass
+                    ? `${info.name} is not in your plan`
+                    : 'This game is in the class pack'}
+            </Text>
             <Text style={styles.body}>
-              {freeGamesUsed
-                ? `Your free games in ${info.name} have been played. Unlock ${info.name} to keep playing ${meta.title.toLowerCase()} and every other game in this class.`
-                : `${info.name} includes two free games — ${freeTitles.join(' and ')}. Unlock ${info.name} to play ${meta.title.toLowerCase()} and every other game in this class.`}
+              {blocked
+                ? 'This account cannot open games right now. Contact the app owner to restore access.'
+                : freeGamesUsed
+                  ? `You have used today's ${freeActivitiesPerDay} free activities. They reset tomorrow. Unlock ${info.name}, or open the Family Pass for every class.`
+                  : otherClass
+                    ? `Your Single class plan covers ${classes.map((entry) => `Class ${entry}`).join(', ')}. Unlock ${info.name} for a year or upgrade to the Family Pass.`
+                    : `Unlock ${info.name} to play ${meta.title.toLowerCase()} and every other game in this class.`}
             </Text>
 
             <View style={styles.freeBox}>
               <Text style={styles.freeTitle}>
-                {freeGamesUsed ? `Free games used in ${info.name}` : `Free in ${info.name}`}
+                {blocked ? 'Account status' : 'Free plan'}
               </Text>
-              <Text style={styles.freeList}>{freeTitles.join(' · ')}</Text>
+              <Text style={styles.freeList}>
+                {blocked
+                  ? 'Blocked by the app owner'
+                  : `${freeActivitiesPerDay} activities a day across every class`}
+              </Text>
             </View>
 
-            <Pressable
-              accessibilityRole="button"
-              accessibilityLabel={`Unlock ${info.name}`}
-              onPress={() => router.push(`/paywall?grade=${grade}`)}
-              style={({ pressed }) => [
-                styles.primary,
-                { backgroundColor: meta.color },
-                pressed && styles.pressed,
-              ]}
-            >
-              <Text style={styles.primaryText}>
-                Unlock {info.name}{classPrice ? ` · ${classPrice}` : ''}
-              </Text>
-            </Pressable>
+            {blocked ? null : (
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel={`Unlock ${info.name}`}
+                onPress={() => router.push(`/paywall?grade=${grade}`)}
+                style={({ pressed }) => [
+                  styles.primary,
+                  { backgroundColor: meta.color },
+                  pressed && styles.pressed,
+                ]}
+              >
+                <Text style={styles.primaryText}>
+                  {otherClass
+                    ? `Unlock ${info.name}${classPrice ? ` · ${classPrice}` : ''}`
+                    : `See plans${familyPrice ? ` · ${familyPrice}` : ''}`}
+                </Text>
+              </Pressable>
+            )}
 
             <Pressable
               accessibilityRole="button"

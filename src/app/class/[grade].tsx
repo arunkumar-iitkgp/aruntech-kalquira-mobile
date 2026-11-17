@@ -1,6 +1,6 @@
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import { Image, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
-import { freeActivitiesPerClass } from '@/config/firebase';
+import { freeActivitiesPerDay } from '@/config/firebase';
 import { ACTIVITIES, CLASS_ACTIVITIES, isAlphabetActivity, type ActivityId } from '@/data/activities';
 import { classGif } from '@/data/classGifs';
 import { useBilling } from '@/lib/billing';
@@ -20,7 +20,7 @@ export default function ClassScreen() {
   const { progress } = useProgress();
   const { activeChild } = useChildren();
   const { priceFor } = useBilling();
-  const classPrice = priceFor('kalquira_tier_1');
+  const classPrice = priceFor('single_annual');
   const { isUnlocked, isClassUnlocked, trialExhausted } = useEntitlement();
   const classUnlocked = isClassUnlocked(grade);
   const freeGamesUsed = trialExhausted(grade);
@@ -118,8 +118,8 @@ export default function ClassScreen() {
               <Text style={styles.unlockEmoji}>🔓</Text>
               <Text style={styles.unlockText}>
                 {freeGamesUsed
-                  ? `Your ${freeActivitiesPerClass} free games in ${info.name} are used. Unlock this class for one year${classPrice ? ` — ${classPrice}` : ''}.`
-                  : `${freeActivitiesPerClass} of ${activities.length} games are free in ${info.name}. Unlock this class for one year${classPrice ? ` — ${classPrice}` : ''}.`}
+                  ? `Today's ${freeActivitiesPerDay} free activities are used. Come back tomorrow, or unlock ${info.name} for one year${classPrice ? ` — ${classPrice}` : ''}.`
+                  : `${freeActivitiesPerDay} free activities a day work across every class. Unlock ${info.name} for one year${classPrice ? ` — ${classPrice}` : ''}.`}
               </Text>
               <Text style={styles.unlockAction}>
                 {classPrice ? `${classPrice} · this class` : 'See price'}

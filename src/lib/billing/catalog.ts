@@ -2,26 +2,68 @@ import { createContext, useContext } from 'react';
 import type { Grade } from '@/theme';
 
 /**
- * Google Play product IDs. These strings are permanent: a product the Play
- * Console knows by another ID can never be bought by this build, and an ID
- * cannot be renamed once it is live. Create exactly these four one-time
- * products in Play Console → Monetize → Products → In-app products.
+ * The paid plans. Product IDs are permanent in Play Console:
  *
- *   kalquira_tier_1   one class, one year
- *   kalquira_nursery  Nursery Trace & Write, one year
- *   kalquira_tier_2   all 5 classes + Nursery, one year  (Family Pass)
- *   kalquira_tier_3   all 5 classes + Nursery, lifetime
+ *   kalquira_annual  one auto-renewing annual subscription
+ *     ├─ single_annual  one class + 1 child profile
+ *     └─ family_annual  all 5 classes + Nursery + 3 profiles   (anchor)
+ *   lifetime         one one-time purchase, every class forever
  *
- * Prices live in the Play Console, not in this file: the UI shows
- * `product.displayPrice` from Play, so a price change needs no new build.
+ * There is deliberately no monthly plan: ₹42/month invites churn and breaks the
+ * "₹42 a month" framing of the annual pass. Prices live in Play Console; the UI
+ * shows `displayPrice` from Google Play, so a price change needs no build.
  */
-export type TierId =
-  | 'kalquira_tier_1'
-  | 'kalquira_nursery'
-  | 'kalquira_tier_2'
-  | 'kalquira_tier_3';
+export const PLAY_SUBSCRIPTION_ID = 'kalquira_annual';
+export const PLAY_LIFETIME_ID = 'lifetime';
 
-export type TierKind = 'single' | 'nursery' | 'family' | 'lifetime';
+/** Old one-time products, still restorable and migrated by the server. */
+export const LEGACY_PRODUCT_IDS = [
+  'kalquira_tier_1',
+  'kalquira_nursery',
+  'kalquira_tier_2',
+  'kalquira_tier_3',
+] as const;
+
+export type PlanId = 'free' | 'trial' | 'single_annual' | 'family_annual' | 'lifetime';
+/** What the single-class plan can open: a numbered class, or Nursery. */
+export type SingleClassId = Grade | 'nursery';
+export type PaidPlanId = 'single_annual' | 'family_annual' | 'lifetime';
+export type TierId = PaidPlanId;
+export type TierKind = 'single' | 'family' | 'lifetime';
+
+export const FREE_DAILY_LIMIT = 3;
+export const TRIAL_DAYS = 7;
+export const MAX_PROFILES = 3;
+
+/** Nursery is part of the trial, the Family Pass and Lifetime, or a single plan. */
+export const planIncludesNursery = (plan: PlanId): boolean =>
+  plan === 'trial' || plan === 'family_annual' || plan === 'lifetime';
+
+/** Which numbered classes the plan opens without the free daily allowance. */
+export const planClasses = (plan: PlanId, classes: number[]): Grade[] => {
+  if (plan === 'trial' || plan === 'family_annual' || plan === 'lifetime') {
+    return [1, 2, 3, 4, 5];
+  }
+  if (plan === 'single_annual') {
+    return classes.filter((grade): grade is Grade => grade >= 1 && grade <= 5);
+  }
+  return [];
+};
+
+export const planFromPlayProduct = (
+  productId: string,
+  basePlanId?: string | null,
+): PaidPlanId | null => {
+  if (productId === PLAY_LIFETIME_ID) return 'lifetime';
+  if (productId === PLAY_SUBSCRIPTION_ID) {
+    if (basePlanId === 'single_annual' || basePlanId === 'family_annual') return basePlanId;
+    return null;
+  }
+  if (productId === 'kalquira_tier_1' || productId === 'kalquira_nursery') return 'single_annual';
+  if (productId === 'kalquira_tier_2') return 'family_annual';
+  if (productId === 'kalquira_tier_3') return 'lifetime';
+  return null;
+};
 
 export type Tier = {
   id: TierId;
@@ -33,17 +75,8 @@ export type Tier = {
   includes: string[];
 };
 
-/** What one individually sold plan opens: Nursery, or one numbered class. */
-export type IndividualTarget = Grade | 'nursery';
-
-export const NURSERY_TARGET = 'nursery' as const;
-
-/** Nursery is its own product; every numbered class shares the single-class one. */
-export const tierIdForTarget = (target: IndividualTarget): TierId =>
-  target === NURSERY_TARGET ? 'kalquira_nursery' : 'kalquira_tier_1';
-
 const familyPass: Tier = {
-  id: 'kalquira_tier_2',
+  id: 'family_annual',
   kind: 'family',
   title: 'Family Pass',
   subtitle: 'All 5 classes + Nursery · up to 3 children',
@@ -57,15 +90,20 @@ const familyPass: Tier = {
 };
 
 const singleClass: Tier = {
-  id: 'kalquira_tier_1',
+  id: 'single_annual',
   kind: 'single',
   title: 'Single class',
-  subtitle: 'One class of your choice · 1 child',
-  includes: ['Every game and test paper in one class', 'Cloud test papers included'],
+  subtitle: 'Nursery or one class · 1 child',
+  includes: [
+    'Every game and test paper in one class',
+    'Or Nursery Trace & Write',
+    'Cloud test papers included',
+    'One child profile',
+  ],
 };
 
 const lifetime: Tier = {
-  id: 'kalquira_tier_3',
+  id: 'lifetime',
   kind: 'lifetime',
   title: 'Lifetime',
   subtitle: 'All 5 classes + Nursery · pay once',
@@ -76,27 +114,10 @@ const lifetime: Tier = {
   ],
 };
 
-/** Sold on its own from the individual-plan picker, next to Classes 1–5. */
-export const nurseryPlan: Tier = {
-  id: 'kalquira_nursery',
-  kind: 'nursery',
-  title: 'Nursery',
-  subtitle: 'Trace & Write · 1 child',
-  includes: [
-    'Every capital letter, small letter and number',
-    'A–C, a–c and 1–3 stay free',
-    'One year, no renewal',
-  ],
-};
+/** The plans shown as cards, in display order: the Family Pass is the anchor. */
+export const PLANS: Tier[] = [familyPass, singleClass, lifetime];
 
-/**
- * The plans shown as cards, in display order: the Family Pass is the anchor,
- * so it comes first. Nursery sits next to the single class plan, and is also
- * offered as a chip in that plan's chooser alongside Classes 1–5.
- */
-export const PLANS: Tier[] = [familyPass, singleClass, nurseryPlan, lifetime];
-
-/** Every purchasable tier, used to load live prices and resolve a product ID. */
+/** Every purchasable tier, used to load live prices and resolve a plan. */
 export const TIERS: Tier[] = [...PLANS];
 
 export const tierById = (id: string): Tier | null =>
@@ -110,17 +131,17 @@ export type BillingContextValue = {
   /** True when this build can talk to a store (false in the web build). */
   available: boolean;
   connected: boolean;
-  /** Live localized prices from Play, keyed by product ID. */
+  /** Live localized prices from Play, keyed by plan ID. */
   prices: Partial<Record<TierId, string>>;
   loadingPrices: boolean;
-  /** The tier whose Play sheet is open, or null. */
+  /** The plan whose Play sheet is open, or null. */
   busyTier: TierId | null;
   restoring: boolean;
   error: string | null;
   clearError: () => void;
   priceFor: (tierId: TierId) => string | null;
-  /** Starts a Play purchase. `grade` is required for the single-class tier. */
-  buy: (tierId: TierId, options?: { grade?: Grade }) => Promise<PurchaseOutcome>;
+  /** Starts a Play purchase. `grade` is required for the single-class plan. */
+  buy: (tierId: TierId, options?: { grade?: SingleClassId }) => Promise<PurchaseOutcome>;
   /** Re-verifies every purchase this Play account owns. */
   restore: () => Promise<RestoreOutcome>;
 };
