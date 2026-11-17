@@ -33,8 +33,10 @@ import type { Grade } from '@/theme';
  * plan, trial and daily allowance keep working offline.
  *
  * Resolution priority: lifetime > family_annual > single_annual > trial > free.
- * Durations are never stacked. The free plan is not "locked classes": it opens
- * Classes 1–5 with three activity starts per day (Asia/Kolkata).
+ * Durations are never stacked. The reverse trial lasts TRIAL_DAYS from the
+ * recorded start and allows three activity starts per day (Asia/Kolkata). Once
+ * it ends without a paid plan, every class, Nursery and game is locked and the
+ * app sends the parent to the plan chooser.
  */
 const CACHE_TTL_MS = 7 * 24 * 60 * 60 * 1000;
 const BACKGROUND_RECHECK_MS = 60 * 1000;
@@ -107,6 +109,10 @@ type EntitlementState = {
   trialStartedAt: number | null;
   trialEndsAt: number | null;
   trialActive: boolean;
+  /** The three-day trial has run out and no paid plan replaced it. */
+  trialExpired: boolean;
+  /** Every class, Nursery and game is shut: no paid plan and no trial left. */
+  locked: boolean;
   /** Whole days left in the reverse trial; 0 when not on a trial. */
   trialDaysLeft: number;
   allowance: Allowance;
@@ -166,6 +172,8 @@ const EMPTY_STATE: EntitlementState = {
   trialStartedAt: null,
   trialEndsAt: null,
   trialActive: false,
+  trialExpired: false,
+  locked: false,
   trialDaysLeft: 0,
   allowance: EMPTY_ALLOWANCE(),
   allowanceRemaining: FREE_DAILY_LIMIT,
@@ -331,8 +339,15 @@ function resolveMirror(
   at: number,
   localKeys: string[],
 ): ResolvedMirror {
-  const trialEnds = toMs(record.trial?.endsAt);
+  const trialEndsStored = toMs(record.trial?.endsAt);
   const trialStart = toMs(record.trial?.startedAt);
+  // Mirrors the server: an older seven-day window is capped to three days
+  // from the recorded start, so reinstalling never extends the trial.
+  const trialEnds =
+    trialStart && trialEndsStored
+      ? Math.min(trialEndsStored, trialStart + TRIAL_DAYS * DAY_MS)
+      : trialEndsStored;
+  const trialExpired = Boolean(record.trial && trialEndsStored && !(trialEnds && trialEnds > at));
   const expires = toMs(record.expiresAt);
   const grace = toMs(record.graceUntil);
   const nurseryUntil = toMs(record.nurseryUntil);
@@ -423,12 +438,15 @@ function resolveMirror(
     trialStartedAt: trialStart,
     trialEndsAt: trialEnds,
     trialActive: plan === 'trial',
+    trialExpired,
+    locked: plan === 'free',
     trialDaysLeft:
       plan === 'trial' && trialEnds
         ? Math.max(0, Math.ceil((trialEnds - at) / DAY_MS))
         : 0,
     allowance,
-    allowanceRemaining: Math.max(0, FREE_DAILY_LIMIT - allowance.used),
+    allowanceRemaining:
+      plan === 'free' ? 0 : Math.max(0, FREE_DAILY_LIMIT - allowance.used),
     maxProfiles: plan === 'single_annual' ? 1 : MAX_PROFILES,
     unlockedClasses: paidClasses,
     classAccess,
@@ -767,7 +785,9 @@ export function EntitlementProvider({ children }: { children: ReactNode }) {
       if (owner) return true;
       const current = stateRef.current;
       if (current.status === 'blocked') return false;
-      if (current.plan === 'free') {
+      // Free means the three-day trial is over: everything is locked.
+      if (current.plan === 'free') return false;
+      if (current.plan === 'trial') {
         const key = `${grade}:${activity}`;
         return (
           current.allowance.keys.includes(key) ||
@@ -800,10 +820,9 @@ export function EntitlementProvider({ children }: { children: ReactNode }) {
 
   const trialExhausted = useCallback((_grade: Grade) => {
     const current = stateRef.current;
-    return (
-      current.plan === 'free' &&
-      current.allowance.used >= current.allowance.limit
-    );
+    if (current.plan === 'free') return true;
+    if (current.plan !== 'trial') return false;
+    return current.allowance.used >= current.allowance.limit;
   }, []);
 
   const freeActivities = useCallback(
@@ -815,7 +834,7 @@ export function EntitlementProvider({ children }: { children: ReactNode }) {
     (grade: Grade, activity: ActivityId) => {
       if (owner) return;
       const current = stateRef.current;
-      if (current.plan !== 'free' || current.status === 'blocked') return;
+      if (current.plan !== 'trial' || current.status === 'blocked') return;
       const key = `${grade}:${activity}`;
       if (current.allowance.keys.includes(key)) return;
       if (current.allowance.used >= current.allowance.limit) return;

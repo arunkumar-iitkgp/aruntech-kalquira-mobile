@@ -1,6 +1,5 @@
 import { useRouter } from 'expo-router';
 import { useCallback, useEffect, useState } from 'react';
-import { freeActivitiesPerDay } from '@/config/firebase';
 import {
   ActivityIndicator,
   FlatList,
@@ -224,7 +223,7 @@ export default function AdminScreen() {
     void run(
       `remove:${target}:${grade}`,
       () => revokeAccess(target, grade),
-      `Class ${grade} removed from ${target}. That class is back to the free plan (${freeActivitiesPerDay} activities a day).`,
+      `Class ${grade} removed from ${target}. That class is locked again.`,
     );
   };
 
@@ -236,7 +235,7 @@ export default function AdminScreen() {
         void run(
           `free:${target}`,
           () => denyRequest(target),
-          `Request denied. ${target} keeps the free plan (${freeActivitiesPerDay} activities a day).`,
+          `Request denied. ${target} stays locked until a plan is granted.`,
         );
       } else {
         setMessage(`${target} is already on the free plan.`);
@@ -246,7 +245,7 @@ export default function AdminScreen() {
     void run(
       `free:${target}`,
       () => revokeAccess(target),
-      `${target} is now on the free plan (${freeActivitiesPerDay} activities a day).`,
+      `${target} is locked again -- no plan on the account.`,
     );
   };
 
@@ -410,7 +409,7 @@ export default function AdminScreen() {
       <Text style={styles.sectionTitle}>Everyone who signed up</Text>
       <Text style={styles.sectionHint}>
         Tap a class to give it for a year. Tap a class marked ✓ again to take it back.{' '}
-        Free plan ({freeActivitiesPerDay}/day) removes every paid plan and the trial, and Leave as
+        Free plan (locked) removes every paid plan and the trial, and Leave as
         it is changes nothing.
       </Text>
 
@@ -583,7 +582,7 @@ export default function AdminScreen() {
                         <ActivityIndicator color={colors.bad} />
                       ) : (
                         <Text style={styles.chipText}>
-                          Free plan ({freeActivitiesPerDay}/day)
+                          Free plan (locked)
                         </Text>
                       )}
                     </Pressable>

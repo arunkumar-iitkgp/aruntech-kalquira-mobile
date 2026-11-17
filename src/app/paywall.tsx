@@ -123,6 +123,7 @@ export default function PaywallScreen() {
     plan,
     trialEndsAt,
     traceUnlocked,
+    locked,
     allowanceRemaining,
   } = useEntitlement();
   const {
@@ -327,7 +328,7 @@ export default function PaywallScreen() {
                     {owner
                       ? 'Owner access is active'
                       : plan === 'trial'
-                        ? 'Your 7-day trial is active'
+                        ? 'Your 3-day trial is active'
                         : plan === 'lifetime'
                           ? 'Lifetime access is active'
                           : plan === 'family_annual'
@@ -336,7 +337,7 @@ export default function PaywallScreen() {
                   </Text>
                   <Text style={styles.statusBody}>
                     {plan === 'trial'
-                      ? `Every class + Nursery until ${formatUntil(trialEndsAt)}. No payment needed during the trial.`
+                      ? `3 activities a day across every class and Nursery until ${formatUntil(trialEndsAt)}.`
                       : plan === 'lifetime'
                         ? 'Every class + Nursery, forever.'
                         : plan === 'family_annual'
@@ -347,11 +348,14 @@ export default function PaywallScreen() {
               ) : (
                 <View style={styles.statusCard}>
                   <Text style={styles.statusTitle}>
-                    {allowanceRemaining} of {freeActivitiesPerDay} free activities left today
+                    {locked
+                      ? 'Your 3-day free trial has ended'
+                      : `${allowanceRemaining} of ${freeActivitiesPerDay} free activities left today`}
                   </Text>
                   <Text style={styles.statusBody}>
-                    The free plan opens every class for three activity starts a day. They reset
-                    tomorrow; a plan removes the daily limit.
+                    {locked
+                      ? 'Nursery and Classes 1–5 are locked. Choose a plan to open them: the Family Pass or Lifetime opens everything, a single class opens Nursery or one class.'
+                      : 'The 3-day trial opens every class and Nursery for three activity starts a day. They reset tomorrow; a plan removes the daily limit.'}
                   </Text>
                 </View>
               )}
@@ -495,12 +499,12 @@ export default function PaywallScreen() {
 
               <Pressable
                 accessibilityRole="button"
-                accessibilityLabel="Keep the free games for today"
+                accessibilityLabel={locked ? 'Back to home' : 'Keep the free games for today'}
                 onPress={() => router.replace('/')}
                 style={({ pressed }) => [styles.freeButton, pressed && styles.pressed]}
               >
                 <Text style={styles.freeButtonText}>
-                  Keep {freeActivitiesPerDay} free activities a day →
+                  {locked ? 'Back to home →' : `Keep ${freeActivitiesPerDay} free activities a day →`}
                 </Text>
               </Pressable>
 

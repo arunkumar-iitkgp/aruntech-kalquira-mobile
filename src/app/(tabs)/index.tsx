@@ -41,9 +41,9 @@ export default function HomeScreen() {
     classUntil,
     trialExhausted,
     plan,
-    trialEndsAt,
     trialDaysLeft,
     traceUnlocked,
+    locked,
     allowanceRemaining,
   } = useEntitlement();
   const [pendingRequests, setPendingRequests] = useState(0);
@@ -107,6 +107,11 @@ export default function HomeScreen() {
       : `${freeActivitiesPerDay} free activities a day to get started`;
 
   const goContinue = () => {
+    // After the three-day trial nothing opens except the plan chooser.
+    if (locked) {
+      router.push('/paywall');
+      return;
+    }
     if (isNurseryChild) {
       router.push('/tracing');
       return;
@@ -193,7 +198,7 @@ export default function HomeScreen() {
           <Pressable
             accessibilityRole="button"
             accessibilityLabel="Tracing and writing practice: capital letters, small letters and numbers 1 to 20"
-            onPress={() => router.push('/tracing')}
+            onPress={() => router.push(locked ? '/paywall' : '/tracing')}
             style={({ pressed }) => [styles.traceCard, pressed && styles.cardPressed]}
           >
             <View style={styles.traceBubble}>
@@ -248,7 +253,7 @@ export default function HomeScreen() {
                 {owner
                   ? `Every class is unlocked free for ${user?.email ?? 'you'}`
                   : plan === 'trial'
-                    ? `Every class + Nursery until ${formatUntil(trialEndsAt)}`
+                    ? `Trial -- ${trialDaysLeft} days left · ${allowanceRemaining} of ${freeActivitiesPerDay} activities today`
                     : plan === 'lifetime'
                       ? 'Every class + Nursery, forever'
                       : plan === 'family_annual'
@@ -263,7 +268,9 @@ export default function HomeScreen() {
                                 ? `Class ${requestedGrade} not approved -- pay or ask the owner again`
                                 : requestStatus === 'denied'
                                   ? 'Request not approved -- pay or ask the owner again'
-                                  : `${allowanceRemaining} of ${freeActivitiesPerDay} free activities left today${familyPrice ? ` -- Family Pass ${familyPrice}` : ''}`}
+                                  : locked
+                                    ? `Your 3-day free trial has ended${familyPrice ? ` -- Family Pass ${familyPrice}` : ''}`
+                                    : `${allowanceRemaining} of ${freeActivitiesPerDay} free activities left today${familyPrice ? ` -- Family Pass ${familyPrice}` : ''}`}
               </Text>
             </View>
             <View style={[styles.planPill, planActive && styles.planPillActive]}>
@@ -286,6 +293,7 @@ export default function HomeScreen() {
               );
               const possible = activityCount * 3;
               const unlocked = owner || unlockedClasses.includes(grade);
+              const shut = locked && !unlocked;
 
               return (
                 <Pressable
@@ -294,9 +302,11 @@ export default function HomeScreen() {
                   accessibilityLabel={
                     unlocked
                       ? info.name
-                      : `${info.name}: ${freeActivitiesPerDay} free activities a day, unlock with the Family Pass`
+                      : shut
+                        ? `${info.name}: locked, choose a plan to play`
+                        : `${info.name}: ${freeActivitiesPerDay} free activities a day, unlock with the Family Pass`
                   }
-                  onPress={() => router.push(`/class/${grade}`)}
+                  onPress={() => router.push(shut ? '/paywall' : `/class/${grade}`)}
                   style={({ pressed }) => [
                     styles.classCard,
                     { backgroundColor: info.soft, borderColor: info.color },
@@ -315,9 +325,11 @@ export default function HomeScreen() {
                       <StarRow stars={Math.min(3, Math.round((stars / possible) * 3))} size={14} />
                     ) : (
                       <Text style={styles.lockedNote}>
-                        {trialExhausted(grade)
-                          ? `Today's ${freeActivitiesPerDay} free activities used`
-                          : `${freeActivitiesPerDay} free activities a day`}
+                        {shut
+                          ? 'Trial ended -- choose a plan'
+                          : trialExhausted(grade)
+                            ? `Today's ${freeActivitiesPerDay} free activities used`
+                            : `${freeActivitiesPerDay} free activities a day`}
                       </Text>
                     )}
                   </View>
@@ -407,7 +419,7 @@ export default function HomeScreen() {
                 {owner
                   ? 'Owner -- every class is free'
                   : plan === 'trial'
-                    ? `Trial -- ${trialDaysLeft} days left`
+                    ? `Trial -- ${trialDaysLeft} days left · ${allowanceRemaining} of ${freeActivitiesPerDay} activities today`
                     : plan === 'lifetime'
                       ? 'Lifetime -- every class, forever'
                       : plan === 'family_annual'
@@ -418,7 +430,9 @@ export default function HomeScreen() {
                             ? `Free plan -- Class ${requestedGrade} requested`
                             : requestStatus === 'pending'
                               ? 'Free plan -- full access requested'
-                              : `Free plan -- ${allowanceRemaining} of ${freeActivitiesPerDay} activities left today`}
+                              : locked
+                                ? 'Trial over -- choose a plan to play'
+                                : `Free plan -- ${allowanceRemaining} of ${freeActivitiesPerDay} activities left today`}
               </Text>
             </View>
             <Text style={styles.accountChevron}>›</Text>

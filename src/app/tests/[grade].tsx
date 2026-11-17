@@ -162,7 +162,7 @@ export default function TestPapersScreen() {
               <Text style={styles.cardEmoji}>🔒</Text>
               <Text style={styles.cardTitle}>{info.name} access needed</Text>
               <Text style={styles.cardBody}>
-                {`Test papers and offline downloads are included with a paid plan${classPrice ? ` (Family Pass ${classPrice})` : ''}. The free plan keeps ${freeActivitiesPerDay} activities a day.`}
+                {`Test papers and offline downloads are included with a paid plan${classPrice ? ` (Family Pass ${classPrice})` : ''}. The 3-day trial keeps ${freeActivitiesPerDay} activities a day.`}
               </Text>
               <Pressable
                 accessibilityRole="button"

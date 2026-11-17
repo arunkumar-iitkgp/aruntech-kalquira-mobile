@@ -14,7 +14,7 @@ export function LockedView({ grade, activity }: { grade: Grade; activity: Activi
   const { priceFor } = useBilling();
   const classPrice = priceFor('single_annual');
   const familyPrice = priceFor('family_annual');
-  const { trialExhausted, plan, classes, status } = useEntitlement();
+  const { trialExhausted, plan, classes, status, locked } = useEntitlement();
   const freeGamesUsed = trialExhausted(grade);
   const otherClass = plan === 'single_annual' && !classes.includes(grade);
   const blocked = status === 'blocked';
@@ -29,30 +29,36 @@ export function LockedView({ grade, activity }: { grade: Grade; activity: Activi
             <Text style={styles.title}>
               {blocked
                 ? 'Access is paused'
-                : freeGamesUsed
-                  ? "Today's free activities are used"
-                  : otherClass
-                    ? `${info.name} is not in your plan`
-                    : 'This game is in the class pack'}
+                : locked
+                  ? 'Your free trial has ended'
+                  : freeGamesUsed
+                    ? "Today's free activities are used"
+                    : otherClass
+                      ? `${info.name} is not in your plan`
+                      : 'This game is in the class pack'}
             </Text>
             <Text style={styles.body}>
               {blocked
                 ? 'This account cannot open games right now. Contact the app owner to restore access.'
-                : freeGamesUsed
-                  ? `You have used today's ${freeActivitiesPerDay} free activities. They reset tomorrow. Unlock ${info.name}, or open the Family Pass for every class.`
-                  : otherClass
-                    ? `Your Single class plan covers ${classes.map((entry) => `Class ${entry}`).join(', ')}. Unlock ${info.name} for a year or upgrade to the Family Pass.`
-                    : `Unlock ${info.name} to play ${meta.title.toLowerCase()} and every other game in this class.`}
+                : locked
+                  ? 'The 3-day trial is over, so games and Nursery are locked. Choose the Family Pass, a single class or Lifetime to keep playing.'
+                  : freeGamesUsed
+                    ? `You have used today's ${freeActivitiesPerDay} free activities. They reset tomorrow. Unlock ${info.name}, or open the Family Pass for every class.`
+                    : otherClass
+                      ? `Your Single class plan covers ${classes.map((entry) => `Class ${entry}`).join(', ')}. Unlock ${info.name} for a year or upgrade to the Family Pass.`
+                      : `Unlock ${info.name} to play ${meta.title.toLowerCase()} and every other game in this class.`}
             </Text>
 
             <View style={styles.freeBox}>
               <Text style={styles.freeTitle}>
-                {blocked ? 'Account status' : 'Free plan'}
+                {blocked ? 'Account status' : locked ? 'Trial status' : 'Free trial'}
               </Text>
               <Text style={styles.freeList}>
                 {blocked
                   ? 'Blocked by the app owner'
-                  : `${freeActivitiesPerDay} activities a day across every class`}
+                  : locked
+                    ? '3 days used -- 0 activities left'
+                    : '3 days · 3 activities a day across every class'}
               </Text>
             </View>
 

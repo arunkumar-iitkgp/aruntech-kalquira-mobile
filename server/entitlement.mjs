@@ -32,7 +32,8 @@ export const PLAN = {
 export const PAID_PLANS = [PLAN.SINGLE, PLAN.FAMILY, PLAN.LIFETIME];
 export const CLASS_GRADES = [1, 2, 3, 4, 5];
 export const MAX_PROFILES = 3;
-export const TRIAL_DAYS = 7;
+/** The free trial runs for three days from the first launch on any device. */
+export const TRIAL_DAYS = 3;
 export const FREE_DAILY_LIMIT = 3;
 
 const DAY_MS = 24 * 60 * 60 * 1000;
@@ -188,8 +189,17 @@ export function resolve(record, at = Date.now()) {
     .sort((a, b) => toMs(b.expiresAt) - toMs(a.expiresAt))[0];
   const singles = active.filter((purchase) => purchase.plan === PLAN.SINGLE);
   const singleNursery = singles.some((purchase) => purchase.grade === 'nursery');
-  const trialEnds = toMs(record.trial?.endsAt);
+  // A trial stored by an older build may carry a seven-day window; it is always
+  // capped to TRIAL_DAYS from the recorded start, so reinstalling cannot extend
+  // it and the lockout lands on day 3.
+  const trialStarted = toMs(record.trial?.startedAt);
+  const trialEndsStored = toMs(record.trial?.endsAt);
+  const trialEnds =
+    trialStarted && trialEndsStored
+      ? Math.min(trialEndsStored, trialStarted + TRIAL_DAYS * DAY_MS)
+      : trialEndsStored;
   const trialActive = Boolean(trialEnds && trialEnds > at);
+  const trialExpired = Boolean(record.trial && trialEndsStored && !trialActive);
   const nurseryUntil = toMs(record.nurseryUntil);
   const legacyNursery = Boolean(nurseryUntil && nurseryUntil > at);
 
@@ -238,7 +248,7 @@ export function resolve(record, at = Date.now()) {
   } else if (trialActive && !record.blocked) {
     plan = PLAN.TRIAL;
     status = 'trial';
-    expiresAt = record.trial.endsAt;
+    expiresAt = iso(trialEnds);
     purchasedAt = record.trial.startedAt ?? null;
     source = 'trial';
   } else if (record.blocked) {
@@ -270,15 +280,22 @@ export function resolve(record, at = Date.now()) {
     plan,
     planLabel: PLAN_LABEL[plan] ?? plan,
     status,
-    classes: paid ? classes : record.blocked ? [] : [...CLASS_GRADES],
+    // Free means locked: no class is open, even though the list is otherwise
+    // informational.
+    classes: plan === PLAN.FREE ? [] : paid ? classes : [...CLASS_GRADES],
     source,
     purchasedAt,
     expiresAt: paid ? expiresAt : plan === PLAN.TRIAL ? expiresAt : null,
     graceUntil: paid ? graceUntil : null,
     trial: record.trial ?? null,
     trialActive,
-    allowance,
-    allowanceRemaining: Math.max(0, allowance.limit - allowance.used),
+    trialExpired,
+    // Free plan means the trial is over (or a plan lapsed): every class,
+    // Nursery and game is locked, with no activity starts left.
+    locked: plan === PLAN.FREE,
+    allowance: plan === PLAN.FREE ? { ...allowance, used: 0, keys: [] } : allowance,
+    allowanceRemaining:
+      plan === PLAN.FREE ? 0 : Math.max(0, allowance.limit - allowance.used),
     nursery,
     nurseryUntil: legacyNursery ? record.nurseryUntil : null,
     maxProfiles: plan === PLAN.SINGLE ? 1 : MAX_PROFILES,
@@ -315,7 +332,7 @@ const legacyClaims = (claims = {}) => claims ?? {};
  * Creates the account's record on first use. Existing custom claims are
  * migrated once so a parent who paid under the old four-product catalogue keeps
  * exactly the time they paid for. Accounts with no purchase history start the
- * seven-day reverse trial; lapsed old customers do not get a new trial.
+ * three-day reverse trial; lapsed old customers do not get a new trial.
  */
 export function recordFromLegacyClaims(uid, claims = {}, at = Date.now()) {
   const record = newRecord(uid, at);
@@ -631,7 +648,7 @@ export async function deletePurchaseLinks(uid, purchases = []) {
 }
 
 /**
- * Consumes one of the free plan's three daily activities. The key is
+ * Consumes one of the trial's three daily activities. The key is
  * `${grade}:${activity}`, so replaying the same activity in the same day never
  * uses a second slot. Paid and trial plans are unlimited.
  */
@@ -654,7 +671,17 @@ export async function consumeAllowance(uid, key) {
     if (resolved.status === 'blocked') {
       return { allowed: false, reason: 'blocked', remaining: 0, entitlement: resolved };
     }
-    if (resolved.plan !== PLAN.FREE) {
+    // After the three-day trial there is no free tier at all.
+    if (resolved.plan === PLAN.FREE) {
+      return {
+        allowed: false,
+        reason: 'trial_expired',
+        remaining: 0,
+        entitlement: resolved,
+      };
+    }
+    // Paid plans are unlimited; the trial shares the three-a-day allowance.
+    if (resolved.plan !== PLAN.TRIAL) {
       return {
         allowed: true,
         consumed: false,

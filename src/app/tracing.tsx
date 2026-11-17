@@ -47,7 +47,7 @@ export default function TracingScreen() {
   const childId = activeChild?.id ?? null;
   // Nursery time is part of the active child's record, like any game screen.
   useActivityTimer('nursery');
-  const { traceUnlocked } = useEntitlement();
+  const { traceUnlocked, locked: trialLocked } = useEntitlement();
   const { priceFor } = useBilling();
   const familyPrice = priceFor('family_annual');
   const { width, height } = useWindowDimensions();
@@ -199,6 +199,47 @@ export default function TracingScreen() {
   const slotSize = Math.max(70, Math.min(158, Math.floor((innerWidth - 18) / 3)));
   const modelSize = Math.max(96, Math.min(168, Math.round(innerWidth * 0.4)));
   const showBanner = height >= 760;
+
+  // After the three-day trial Nursery is shut as well: straight to the plans.
+  if (trialLocked) {
+    return (
+      <Screen>
+        <TopBar
+          title="Trace & write"
+          subtitle={`${activeChild?.name ?? 'Nursery'} · letters and numbers`}
+          accent="#7048E8"
+        />
+        <ScrollView
+          style={styles.body}
+          contentContainerStyle={styles.bodyContent}
+          showsVerticalScrollIndicator={false}
+        >
+          <PageWrap>
+            <View style={styles.lockPanel}>
+              <Text style={styles.lockEmoji}>🔒</Text>
+              <Text style={styles.lockTitle}>Nursery is locked</Text>
+              <Text style={styles.lockText}>
+                Your 3-day free trial has ended. Choose the Family Pass, Lifetime or the Nursery
+                single-class plan to keep tracing.
+              </Text>
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel="Choose a plan to unlock Nursery"
+                onPress={() => router.push('/paywall')}
+                style={({ pressed }) => [
+                  styles.lockButton,
+                  { backgroundColor: '#7048E8' },
+                  pressed && styles.pressed,
+                ]}
+              >
+                <Text style={styles.lockButtonText}>Choose a plan</Text>
+              </Pressable>
+            </View>
+          </PageWrap>
+        </ScrollView>
+      </Screen>
+    );
+  }
 
   return (
     <Screen>

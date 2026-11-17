@@ -21,7 +21,7 @@ export default function ClassScreen() {
   const { activeChild } = useChildren();
   const { priceFor } = useBilling();
   const classPrice = priceFor('single_annual');
-  const { isUnlocked, isClassUnlocked, trialExhausted } = useEntitlement();
+  const { isUnlocked, isClassUnlocked, trialExhausted, locked } = useEntitlement();
   const classUnlocked = isClassUnlocked(grade);
   const freeGamesUsed = trialExhausted(grade);
 
@@ -117,9 +117,11 @@ export default function ClassScreen() {
             >
               <Text style={styles.unlockEmoji}>🔓</Text>
               <Text style={styles.unlockText}>
-                {freeGamesUsed
-                  ? `Today's ${freeActivitiesPerDay} free activities are used. Come back tomorrow, or unlock ${info.name} for one year${classPrice ? ` — ${classPrice}` : ''}.`
-                  : `${freeActivitiesPerDay} free activities a day work across every class. Unlock ${info.name} for one year${classPrice ? ` — ${classPrice}` : ''}.`}
+                {locked
+                  ? `Your 3-day free trial has ended. Choose a plan to open ${info.name} again${classPrice ? ` — ${classPrice}` : ''}.`
+                  : freeGamesUsed
+                    ? `Today's ${freeActivitiesPerDay} free activities are used. Come back tomorrow, or unlock ${info.name} for one year${classPrice ? ` — ${classPrice}` : ''}.`
+                    : `You have ${freeActivitiesPerDay} free activities a day across every class during the trial. Unlock ${info.name} for one year${classPrice ? ` — ${classPrice}` : ''}.`}
               </Text>
               <Text style={styles.unlockAction}>
                 {classPrice ? `${classPrice} · this class` : 'See price'}

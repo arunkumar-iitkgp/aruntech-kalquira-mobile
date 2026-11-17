@@ -32,7 +32,8 @@ export type TierId = PaidPlanId;
 export type TierKind = 'single' | 'family' | 'lifetime';
 
 export const FREE_DAILY_LIMIT = 3;
-export const TRIAL_DAYS = 7;
+/** The free trial: three days of three activities a day, then a full lock. */
+export const TRIAL_DAYS = 3;
 export const MAX_PROFILES = 3;
 
 /** Nursery is part of the trial, the Family Pass and Lifetime, or a single plan. */

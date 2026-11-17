@@ -36,5 +36,5 @@ export const googleWebClientId = process.env.EXPO_PUBLIC_GOOGLE_WEB_CLIENT_ID ??
  */
 export const paymentServerUrl = (process.env.EXPO_PUBLIC_PAYMENT_SERVER_URL ?? '').replace(/\/+$/, '');
 
-/** Activity starts the free plan gets per day, across the whole app. */
+/** Activity starts the three-day trial gets per day, across the whole app. */
 export const freeActivitiesPerDay = 3;
