@@ -73,3 +73,5 @@ service-account*.json
 
 # local build/verification scratch output
 .build-report/
+
+.vercel
