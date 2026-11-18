@@ -14,6 +14,7 @@ import {
   BillingContext,
   LEGACY_PRODUCT_IDS,
   PLAY_LIFETIME_ID,
+  PLAY_NURSERY_ID,
   PLAY_SUBSCRIPTION_ID,
   tierById,
   type BillingContextValue,
@@ -37,6 +38,7 @@ export type {
 
 const KNOWN_PRODUCTS = new Set<string>([
   PLAY_SUBSCRIPTION_ID,
+  PLAY_NURSERY_ID,
   PLAY_LIFETIME_ID,
   ...LEGACY_PRODUCT_IDS,
 ]);
@@ -116,6 +118,7 @@ export function BillingProvider({ children }: { children: ReactNode }) {
   const [busyTier, setBusyTier] = useState<TierId | null>(null);
   const [restoring, setRestoring] = useState(false);
   const offersRef = useRef<Partial<Record<PaidPlanId, Offer>>>({});
+  const nurseryOfferRef = useRef<string | null>(null);
 
   const pendingRef = useRef<{
     resolve: (outcome: PurchaseOutcome) => void;
@@ -213,8 +216,8 @@ export function BillingProvider({ children }: { children: ReactNode }) {
   const fetchedRef = useRef(false);
 
   // Load the live prices once Play is connected. A price edit in Play Console
-  // therefore shows up here without a new build. Subscription base plans and the
-  // lifetime product are two separate product queries.
+  // therefore shows up here without a new build. Subscription base plans, the
+  // Nursery subscription and the lifetime product are separate product queries.
   useEffect(() => {
     if (!connected) {
       fetchedRef.current = false;
@@ -224,6 +227,7 @@ export function BillingProvider({ children }: { children: ReactNode }) {
     fetchedRef.current = true;
     void Promise.all([
       fetchProducts({ skus: [PLAY_SUBSCRIPTION_ID], type: 'subs' }),
+      fetchProducts({ skus: [PLAY_NURSERY_ID], type: 'subs' }),
       fetchProducts({ skus: [PLAY_LIFETIME_ID], type: 'in-app' }),
     ]).catch(() => {
       // Unknown SKUs are simply absent; the UI falls back.
@@ -245,6 +249,14 @@ export function BillingProvider({ children }: { children: ReactNode }) {
       }
     }
     offersRef.current = next;
+  }, [subscriptions]);
+
+  // The standalone Nursery subscription needs its own offer token too.
+  useEffect(() => {
+    const nursery = subscriptions.find((entry) => entry.id === PLAY_NURSERY_ID);
+    nurseryOfferRef.current =
+      nursery?.subscriptionOffers?.find((offer) => offer.offerTokenAndroid)?.offerTokenAndroid ??
+      null;
   }, [subscriptions]);
 
   // Recover purchases Play still holds (app killed mid-purchase, or the same
@@ -315,6 +327,11 @@ export function BillingProvider({ children }: { children: ReactNode }) {
     return live;
   }, [products, subscriptions]);
 
+  const nurseryPrice =
+    subscriptions
+      .find((entry) => entry.id === PLAY_NURSERY_ID)
+      ?.subscriptionOffers?.find((offer) => offer.displayPrice)?.displayPrice ?? null;
+
   const priceFor = useCallback((tierId: TierId) => prices[tierId] ?? null, [prices]);
 
   const buy = useCallback(
@@ -348,6 +365,36 @@ export function BillingProvider({ children }: { children: ReactNode }) {
             obfuscatedAccountId: current.uid,
             ...(options.grade ? { obfuscatedProfileId: String(options.grade) } : {}),
           };
+
+          // Nursery has its own subscription product. When Play has not published
+          // it for this account yet, the annual single-class base plan (with the
+          // `nursery` grade) still opens Nursery, so the buy button keeps working.
+          if (tier.kind === 'single' && options.grade === 'nursery') {
+            const nurseryOffer = nurseryOfferRef.current;
+            if (nurseryOffer) {
+              void requestPurchase({
+                request: {
+                  apple: { sku: PLAY_NURSERY_ID },
+                  google: {
+                    skus: [PLAY_NURSERY_ID],
+                    ...account,
+                    subscriptionOffers: [
+                      { sku: PLAY_NURSERY_ID, offerToken: nurseryOffer },
+                    ],
+                  },
+                },
+                type: 'subs',
+              }).catch((requestError: unknown) => {
+                setError(
+                  requestError instanceof Error && requestError.message
+                    ? requestError.message
+                    : 'Could not open Google Play. Please try again.',
+                );
+                finishPending('cancelled');
+              });
+              return;
+            }
+          }
 
           if (tierId === 'lifetime') {
             void requestPurchase({
@@ -453,6 +500,7 @@ export function BillingProvider({ children }: { children: ReactNode }) {
       available: true,
       connected,
       prices,
+      nurseryPrice,
       loadingPrices,
       busyTier,
       restoring,
@@ -462,7 +510,7 @@ export function BillingProvider({ children }: { children: ReactNode }) {
       buy,
       restore,
     }),
-    [busyTier, buy, connected, error, loadingPrices, priceFor, prices, restore, restoring],
+    [busyTier, buy, connected, error, loadingPrices, nurseryPrice, priceFor, prices, restore, restoring],
   );
 
   return <BillingContext.Provider value={value}>{children}</BillingContext.Provider>;

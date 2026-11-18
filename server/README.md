@@ -206,7 +206,7 @@ Developer API.
 | Product ID | Unlocks |
 | --- | --- |
 | `kalquira_tier_1` | One class of the parent's choice, one year |
-| `kalquira_nursery` | Nursery Trace & Write on its own, one year |
+| `kalquira_nursery_sub` | Nursery Trace & Write on its own, yearly subscription |
 | `kalquira_tier_2` | All 5 classes + Nursery Trace & Write, one year (Family Pass) |
 | `kalquira_tier_3` | All 5 classes + Nursery Trace & Write, lifetime |
 
@@ -295,8 +295,9 @@ Server ──▶ acknowledge with Play ──▶ write the claim (classAccess / 
 App ──▶ reads the claim from its refreshed ID token ──▶ classes unlock
 ```
 
-`kalquira_tier_1` opens one class for `ACCESS_DAYS` (365). `kalquira_nursery`
-opens Nursery Trace & Write for the same period. The Family Pass
+`kalquira_tier_1` opens one class for `ACCESS_DAYS` (365).
+`kalquira_nursery_sub` is its own subscription and opens Nursery Trace & Write
+for as long as Google Play reports it paid. The Family Pass
 (`kalquira_tier_2`) opens every class and Nursery for the same period, and
 `kalquira_tier_3` opens them with no expiry. The first two games in every class
 stay free, as do A–C, a–c and 1–3 in Nursery, and the owner account never pays.
@@ -427,7 +428,7 @@ unsigned pack.
    | Product ID | Suggested price | Unlocks |
    | --- | --- | --- |
    | `kalquira_tier_1` | ₹499 | one class, one year |
-   | `kalquira_nursery` | ₹299 | Nursery Trace & Write, one year |
+   | `kalquira_nursery_sub` | ₹299 | Nursery Trace & Write, yearly subscription |
    | `kalquira_tier_2` | ₹799 | all 5 classes + Nursery, one year |
    | `kalquira_tier_3` | ₹1,499 | all 5 classes + Nursery, lifetime |
 
@@ -461,10 +462,12 @@ receipt belongs to this kalquira account, writes the claim, and acknowledges the
 purchase. A token that was already applied is recognised in `paidPayments`, so a
 restore or retry never adds a second year.
 
-Nursery Trace & Write has its own SKU, `kalquira_nursery`, and is also included
-in `kalquira_tier_2` and `kalquira_tier_3`. It writes the same `traceAccess`
-claim either way, so one reader serves both. A–C, a–c and 1–3 stay free for
-everyone.
+Nursery Trace & Write has its own subscription, `kalquira_nursery_sub`, and is
+also included in the Family Pass and Lifetime. Play Console keeps the deleted
+`kalquira_nursery` ID reserved forever, so it is only accepted on restore for
+purchases made before the rename. Nursery writes a single-class purchase with
+the `nursery` grade either way, so one reader serves both. A–C, a–c and 1–3 stay
+free for everyone.
 
 ## 4. Deploy
 

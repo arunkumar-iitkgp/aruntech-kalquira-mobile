@@ -4,16 +4,20 @@ import type { Grade } from '@/theme';
 /**
  * The paid plans. Product IDs are permanent in Play Console:
  *
- *   kalquira_annual  one auto-renewing annual subscription
- *     ├─ single_annual  one class + 1 child profile
- *     └─ family_annual  all 5 classes + Nursery + 3 profiles   (anchor)
- *   lifetime         one one-time purchase, every class forever
+ *   kalquira_annual       one auto-renewing annual subscription
+ *     ├─ single_annual    one class + 1 child profile
+ *     └─ family_annual    all 5 classes + Nursery + 3 profiles   (anchor)
+ *   kalquira_nursery_sub  one auto-renewing Nursery subscription
+ *   lifetime              one one-time purchase, every class forever
  *
  * There is deliberately no monthly plan: ₹42/month invites churn and breaks the
  * "₹42 a month" framing of the annual pass. Prices live in Play Console; the UI
  * shows `displayPrice` from Google Play, so a price change needs no build.
  */
 export const PLAY_SUBSCRIPTION_ID = 'kalquira_annual';
+/** Nursery Trace & Write, sold on its own. The old `kalquira_nursery` ID stays
+ * reserved in Play Console forever, so this build sells the `_sub` product. */
+export const PLAY_NURSERY_ID = 'kalquira_nursery_sub';
 export const PLAY_LIFETIME_ID = 'lifetime';
 
 /** Old one-time products, still restorable and migrated by the server. */
@@ -60,6 +64,7 @@ export const planFromPlayProduct = (
     if (basePlanId === 'single_annual' || basePlanId === 'family_annual') return basePlanId;
     return null;
   }
+  if (productId === PLAY_NURSERY_ID) return 'single_annual';
   if (productId === 'kalquira_tier_1' || productId === 'kalquira_nursery') return 'single_annual';
   if (productId === 'kalquira_tier_2') return 'family_annual';
   if (productId === 'kalquira_tier_3') return 'lifetime';
@@ -134,6 +139,8 @@ export type BillingContextValue = {
   connected: boolean;
   /** Live localized prices from Play, keyed by plan ID. */
   prices: Partial<Record<TierId, string>>;
+  /** Live price of the standalone Nursery subscription, or null. */
+  nurseryPrice: string | null;
   loadingPrices: boolean;
   /** The plan whose Play sheet is open, or null. */
   busyTier: TierId | null;

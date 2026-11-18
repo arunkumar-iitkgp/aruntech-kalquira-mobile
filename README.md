@@ -413,7 +413,7 @@ entitlement claim. Prices are read from Play at runtime
 | Product ID | Price to set in Play Console | Unlocks |
 | --- | --- | --- |
 | `kalquira_tier_1` | ₹499 | one class of the parent's choice, one year |
-| `kalquira_nursery` | ₹299 | Nursery Trace & Write on its own, one year |
+| `kalquira_nursery_sub` | ₹299 | Nursery Trace & Write on its own, yearly subscription |
 | `kalquira_tier_2` | ₹799 | all 5 classes + Nursery Trace & Write, one year (Family Pass) |
 | `kalquira_tier_3` | ₹1,499 | all 5 classes + Nursery Trace & Write, lifetime |
 

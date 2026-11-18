@@ -16,7 +16,7 @@ import { adminAuth } from './firebase.mjs';
  */
 export const CLASS_GRADES = [1, 2, 3, 4, 5];
 
-/** Nursery Trace & Write, sold alone as `kalquira_nursery` and included in the pass. */
+/** Nursery Trace & Write, sold alone as the `kalquira_nursery_sub` subscription. */
 export const TRACE_ITEM = 'trace';
 
 const DAY_MS = 24 * 60 * 60 * 1000;
@@ -203,8 +203,9 @@ export async function grantClassAccess(
 }
 
 /**
- * Give Nursery Trace & Write a year of access. Sold as `kalquira_nursery`, and
- * included in the Family Pass and Lifetime. It opens
+ * Give Nursery Trace & Write a year of access. Sold as the
+ * `kalquira_nursery_sub` subscription, and included in the Family Pass and
+ * Lifetime. It opens
  * every letter and number except the free A–C, a–c and 1–3, and no class.
  */
 export async function grantTraceAccess(

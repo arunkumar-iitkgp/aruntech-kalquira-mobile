@@ -135,6 +135,7 @@ export default function PaywallScreen() {
     error: billingError,
     clearError,
     priceFor,
+    nurseryPrice,
     buy,
     restore,
   } = useBilling();
@@ -149,7 +150,11 @@ export default function PaywallScreen() {
   const [deleteError, setDeleteError] = useState<string | null>(null);
 
   const tier = TIERS.find((entry) => entry.id === selectedTier) ?? TIERS[0];
-  const price = priceFor(tier.id);
+  // Nursery is its own Play subscription, so its row shows its own live price.
+  const price =
+    tier.kind === 'single' && selectedGrade === 'nursery'
+      ? nurseryPrice ?? priceFor(tier.id)
+      : priceFor(tier.id);
   const working = busyTier !== null || restoring;
   const totalActivities = CLASS_GRADES.reduce(
     (sum, grade) => sum + CLASS_ACTIVITIES[grade].length,
@@ -166,6 +171,7 @@ export default function PaywallScreen() {
         : 'Single class';
   const individualPlan = tier.kind === 'single';
   const classPrice = priceFor('single_annual');
+  const nurseryClassPrice = nurseryPrice ?? classPrice;
 
   const tierActive = (entry: Tier) =>
     entry.kind === 'single'
@@ -445,7 +451,7 @@ export default function PaywallScreen() {
                   </View>
                   <Text style={styles.gradeNote}>
                     {selectedGrade === 'nursery'
-                      ? `Nursery Trace & Write only${classPrice ? ` · ${classPrice}` : ''}. Classes 1–5 are in the Family Pass.`
+                      ? `Nursery Trace & Write only${nurseryClassPrice ? ` · ${nurseryClassPrice}` : ''}. Classes 1–5 are in the Family Pass.`
                       : `Class ${selectedGrade} only${classPrice ? ` · ${classPrice}` : ''}. Nursery and the other four classes are in the Family Pass.`}
                   </Text>
                 </View>

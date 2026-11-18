@@ -13,17 +13,23 @@ import {
 /**
  * Google Play products this build sells.
  *
- *   kalquira_annual  one auto-renewing subscription with two base plans:
- *                    single_annual  one class + 1 child profile
- *                    family_annual  all 5 classes + Nursery + 3 profiles
- *   lifetime         one one-time product, every class forever
+ *   kalquira_annual       one auto-renewing subscription with two base plans:
+ *                         single_annual  one class + 1 child profile
+ *                         family_annual  all 5 classes + Nursery + 3 profiles
+ *   kalquira_nursery_sub  its own auto-renewing subscription, Nursery only
+ *   lifetime              one one-time product, every class forever
  *
+ * `kalquira_nursery` was deleted from Play Console and its ID is reserved for
+ * good, so the standalone Nursery product is sold as `kalquira_nursery_sub`.
  * The four `kalquira_tier_*` products from the previous release stay accepted
  * so a restore on an old purchase still works and is migrated once.
  */
 export const PLAY_SUBSCRIPTION_ID = 'kalquira_annual';
+export const PLAY_NURSERY_ID = 'kalquira_nursery_sub';
 export const PLAY_LIFETIME_ID = 'lifetime';
 export const PLAY_BASE_PLANS = [PLAN.SINGLE, PLAN.FAMILY];
+/** Both subscription products; a token from either is verified the same way. */
+const PLAY_SUBSCRIPTION_IDS = [PLAY_SUBSCRIPTION_ID, PLAY_NURSERY_ID];
 
 export const LEGACY_PRODUCTS = {
   kalquira_tier_1: { plan: PLAN.SINGLE, days: 365 },
@@ -196,7 +202,7 @@ const isAcknowledged = (value) =>
 function lineItemFor(purchase) {
   const items = Array.isArray(purchase?.lineItems) ? purchase.lineItems : [];
   return (
-    items.find((item) => item.productId === PLAY_SUBSCRIPTION_ID) ??
+    items.find((item) => PLAY_SUBSCRIPTION_IDS.includes(item.productId)) ??
     items[0] ??
     null
   );
@@ -213,8 +219,13 @@ function subscriptionEntry({ purchase, purchaseToken, uid, gradeHint, source = '
   const item = lineItemFor(purchase);
   if (!item) throw new PlayError('Google Play did not return a subscription item.');
 
+  const productId = item.productId ?? PLAY_SUBSCRIPTION_ID;
+  if (!PLAY_SUBSCRIPTION_IDS.includes(productId)) {
+    throw new PlayError('That subscription plan is not one of ours.');
+  }
+
   const basePlanId = item.offerDetails?.basePlanId ?? null;
-  if (!PLAY_BASE_PLANS.includes(basePlanId)) {
+  if (productId === PLAY_SUBSCRIPTION_ID && !PLAY_BASE_PLANS.includes(basePlanId)) {
     throw new PlayError('That subscription plan is not one of ours.');
   }
 
@@ -225,6 +236,29 @@ function subscriptionEntry({ purchase, purchaseToken, uid, gradeHint, source = '
 
   const expiryMs = item.expiryTime ? Date.parse(item.expiryTime) : null;
   const status = subscriptionState(purchase.subscriptionState, expiryMs);
+
+  // Nursery is sold as its own subscription and opens Nursery only. It is stored
+  // as a single-class purchase with the `nursery` grade, which is exactly the
+  // shape every reader (resolve(), the app mirror, the paywall) already expects.
+  if (productId === PLAY_NURSERY_ID) {
+    if (!expiryMs) {
+      throw new PlayError('Google Play did not return an expiry date for this subscription.');
+    }
+    return {
+      productId,
+      plan: PLAN.SINGLE,
+      grade: 'nursery',
+      status,
+      expiresAt: expiryMs,
+      purchasedAt: purchase.startTime ? Date.parse(purchase.startTime) : Date.now(),
+      orderId: purchase.latestOrderId ?? item.latestSuccessfulOrderId ?? null,
+      basePlanId,
+      autoRenewing: item.autoRenewingPlan?.autoRenewEnabled ?? null,
+      acknowledged: isAcknowledged(purchase.acknowledgementState),
+      raw: purchase,
+    };
+  }
+
   const gradeCandidate =
     gradeHint ??
     purchase.externalAccountIdentifiers?.obfuscatedExternalProfileId ??
@@ -236,6 +270,7 @@ function subscriptionEntry({ purchase, purchaseToken, uid, gradeHint, source = '
   }
 
   return {
+    productId,
     plan: basePlanId,
     status,
     expiresAt: expiryMs,
@@ -249,9 +284,19 @@ function subscriptionEntry({ purchase, purchaseToken, uid, gradeHint, source = '
   };
 }
 
-async function applySubscription({ uid, purchaseToken, grade = null, source = 'play' }) {
+async function applySubscription({
+  uid,
+  purchaseToken,
+  grade = null,
+  source = 'play',
+  expectedProductId = null,
+}) {
   const purchase = await getSubscriptionPurchase(purchaseToken);
   const entry = subscriptionEntry({ purchase, purchaseToken, uid, gradeHint: grade, source });
+
+  if (expectedProductId && entry.productId !== expectedProductId) {
+    throw new PlayError('That purchase is for a different plan.');
+  }
 
   if (entry.status === 'pending') {
     throw new PlayError('Google Play is still processing this payment. Try again in a moment.');
@@ -265,7 +310,7 @@ async function applySubscription({ uid, purchaseToken, grade = null, source = 'p
     plan: entry.plan,
     grade: entry.grade,
     purchaseToken,
-    productId: PLAY_SUBSCRIPTION_ID,
+    productId: entry.productId,
     basePlanId: entry.basePlanId,
     orderId: entry.orderId,
     purchasedAt: entry.purchasedAt,
@@ -277,7 +322,7 @@ async function applySubscription({ uid, purchaseToken, grade = null, source = 'p
   });
 
   if (!entry.acknowledged && (entry.status === 'active' || entry.status === 'grace')) {
-    await acknowledgeSubscriptionPurchase(PLAY_SUBSCRIPTION_ID, purchaseToken).catch((error) => {
+    await acknowledgeSubscriptionPurchase(entry.productId, purchaseToken).catch((error) => {
       // The client acknowledges too; a failed server ack must not undo a
       // purchase that was already recorded.
       console.warn('play subscription acknowledge failed', error.message);
@@ -379,10 +424,15 @@ export async function verifyPlayPurchase({
     throw new PlayError('Missing product ID.');
   }
 
-  const entitlement =
-    productId === PLAY_SUBSCRIPTION_ID
-      ? await applySubscription({ uid, purchaseToken, grade, source: 'play' })
-      : await applyOneTime({ uid, productId, purchaseToken, grade, source: 'play' });
+  const entitlement = PLAY_SUBSCRIPTION_IDS.includes(productId)
+    ? await applySubscription({
+        uid,
+        purchaseToken,
+        grade,
+        source: 'play',
+        expectedProductId: productId,
+      })
+    : await applyOneTime({ uid, productId, purchaseToken, grade, source: 'play' });
 
   return {
     ok: true,
