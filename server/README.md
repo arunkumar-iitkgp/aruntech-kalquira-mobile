@@ -198,21 +198,24 @@ device again. The in-app request count still works without push.
 
 ### 5. Purchases (Google Play Billing)
 
-Digital access is sold as four **one-time Google Play in-app products**. The app
-opens the Play purchase sheet with `expo-iap`, sends the resulting purchase
-token to this server, and only unlocks once the token is verified with the Play
-Developer API.
+Digital access is sold as seven **Google Play subscriptions** and one
+**one-time product** (Lifetime). The app opens the Play purchase sheet with
+`expo-iap`, sends the resulting purchase token to this server, and only unlocks
+once the token is verified with the Play Developer API.
 
-| Product ID | Unlocks |
-| --- | --- |
-| `kalquira_tier_1` | One class of the parent's choice, one year |
-| `kalquira_nursery_sub` | Nursery Trace & Write on its own, yearly subscription |
-| `kalquira_tier_2` | All 5 classes + Nursery Trace & Write, one year (Family Pass) |
-| `kalquira_tier_3` | All 5 classes + Nursery Trace & Write, lifetime |
+| Product ID | Type | Unlocks |
+| --- | --- | --- |
+| `kalquira_nursery_sub` | subscription | Nursery Trace & Write on its own |
+| `kalquira_tier_1` | subscription | Class 1 |
+| `kalquira_tier_2` | subscription | Class 2 |
+| `kalquira_tier_3` | subscription | Class 3 |
+| `kalquira_tier_4` | subscription | Class 4 |
+| `kalquira_tier_5` | subscription | Class 5 |
+| `kalquira_tier_6` | subscription | All 5 classes + Nursery Trace & Write (Family Pass) |
+| `kalquira_tier_7` | one-time | All 5 classes + Nursery Trace & Write, no expiry (Lifetime) |
 
-Prices are set in Play Console → Monetize → Products → In-app products. The app
-shows `product.displayPrice` from Play, so changing a price needs no new build.
-
+Prices are set in Play Console → Monetize → Subscriptions / In-app products. The
+app shows `displayPrice` from Play, so changing a price needs no new build.
 The server verifies every token at `POST /api/play/verify`, writes the matching
 Firebase claim and acknowledges the purchase with Google. Unacknowledged Play
 purchases are refunded automatically after three days, which is why the server
@@ -295,13 +298,15 @@ Server ──▶ acknowledge with Play ──▶ write the claim (classAccess / 
 App ──▶ reads the claim from its refreshed ID token ──▶ classes unlock
 ```
 
-`kalquira_tier_1` opens one class for `ACCESS_DAYS` (365).
-`kalquira_nursery_sub` is its own subscription and opens Nursery Trace & Write
-for as long as Google Play reports it paid. The Family Pass
-(`kalquira_tier_2`) opens every class and Nursery for the same period, and
-`kalquira_tier_3` opens them with no expiry. The first two games in every class
-stay free, as do A–C, a–c and 1–3 in Nursery, and the owner account never pays.
-Owner tools can still grant full access or individual classes without a purchase.
+`kalquira_tier_1` … `kalquira_tier_5` each open one numbered class for as long as
+Google Play reports that subscription paid. `kalquira_nursery_sub` does the same
+for Nursery Trace & Write alone. The Family Pass (`kalquira_tier_6`) opens every
+class and Nursery, and the one-time `kalquira_tier_7` opens them with no expiry.
+A class subscription is stored as a single-class purchase with its grade, and
+Nursery as a single-class purchase with the `nursery` grade, so one reader serves
+all of them. The first two games in every class stay free, as do A–C, a–c and 1–3
+in Nursery, and the owner account never pays. Owner tools can still grant full
+access or individual classes without a purchase.
 
 ## 1. Local setup
 
@@ -422,18 +427,23 @@ unsigned pack.
 
 ## 3. Google Play Billing
 
-1. **Create the products.** Play Console → Monetize → Products → In-app
-   products. Create four **one-time** products with these exact IDs:
+1. **Create the products.** Play Console → Monetize → Products. Create seven
+   **subscriptions** and one **one-time product** with these exact IDs:
 
-   | Product ID | Suggested price | Unlocks |
-   | --- | --- | --- |
-   | `kalquira_tier_1` | ₹499 | one class, one year |
-   | `kalquira_nursery_sub` | ₹299 | Nursery Trace & Write, yearly subscription |
-   | `kalquira_tier_2` | ₹799 | all 5 classes + Nursery, one year |
-   | `kalquira_tier_3` | ₹1,499 | all 5 classes + Nursery, lifetime |
+   | Product ID | Type | Suggested price | Unlocks |
+   | --- | --- | --- | --- |
+   | `kalquira_nursery_sub` | subscription | ₹499/yr | Nursery Trace & Write |
+   | `kalquira_tier_1` | subscription | ₹499/yr | Class 1 |
+   | `kalquira_tier_2` | subscription | ₹499/yr | Class 2 |
+   | `kalquira_tier_3` | subscription | ₹499/yr | Class 3 |
+   | `kalquira_tier_4` | subscription | ₹499/yr | Class 4 |
+   | `kalquira_tier_5` | subscription | ₹499/yr | Class 5 |
+   | `kalquira_tier_6` | subscription | ₹799/yr | all 5 classes + Nursery |
+   | `kalquira_tier_7` | one-time | ₹1,499 | all 5 classes + Nursery, no expiry |
 
-   Product IDs cannot be renamed later. The app reads the price from Play, so
-   change it in the console whenever you like — no new build, no app update.
+   Product IDs cannot be renamed later, and Play keeps a deleted ID reserved
+   forever, so a rename always means a new ID. The app reads the price from Play,
+   so change it in the console whenever you like — no new build, no app update.
 
 2. **Create the verification service account.** Google Cloud Console → IAM →
    Service accounts → create one, add a JSON key. Then Play Console → Users and
@@ -463,11 +473,11 @@ purchase. A token that was already applied is recognised in `paidPayments`, so a
 restore or retry never adds a second year.
 
 Nursery Trace & Write has its own subscription, `kalquira_nursery_sub`, and is
-also included in the Family Pass and Lifetime. Play Console keeps the deleted
-`kalquira_nursery` ID reserved forever, so it is only accepted on restore for
-purchases made before the rename. Nursery writes a single-class purchase with
-the `nursery` grade either way, so one reader serves both. A–C, a–c and 1–3 stay
-free for everyone.
+also included in the Family Pass (`kalquira_tier_6`) and Lifetime
+(`kalquira_tier_7`). Play Console keeps the deleted `kalquira_nursery` ID
+reserved forever, so it is only accepted on restore for purchases made before the
+rename. Nursery writes a single-class purchase with the `nursery` grade either
+way, so one reader serves both. A–C, a–c and 1–3 stay free for everyone.
 
 ## 4. Deploy
 

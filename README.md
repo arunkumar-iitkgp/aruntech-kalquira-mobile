@@ -251,9 +251,9 @@ Account details; it is not an app setting).
    privacy policy URL.
 
    **Billing policy:** Google Play requires Play Billing for in-app digital
-   purchases, and every plan here is sold through it. Create the four one-time
-   products listed in [Purchases](#5-purchases-google-play-billing) before the
-   first Closed Testing upload.
+   purchases, and every plan here is sold through it. Create the products listed
+   in [Purchases](#5-purchases-google-play-billing) — seven subscriptions and one
+   one-time product — before the first Closed Testing upload.
 3. Create a Play Console service account (Setup → API access), grant it
    *Release to testing tracks* (or Admin), download the JSON key, and store it as
    the repository secret `PLAY_SERVICE_ACCOUNT_JSON`.
@@ -404,18 +404,22 @@ device again. The in-app request count still works without push.
 
 ### 5. Purchases (Google Play Billing)
 
-Digital access is sold as four **one-time Google Play in-app products**. The app
-uses `expo-iap` to open the Play sheet, then sends the purchase token to
-`server/`, which verifies it with the Play Developer API and writes the signed
-entitlement claim. Prices are read from Play at runtime
-(`product.displayPrice`), so they are never hardcoded in the app.
+Digital access is sold as seven **Google Play subscriptions** and one
+**one-time product** (Lifetime). The app uses `expo-iap` to open the Play sheet,
+then sends the purchase token to `server/`, which verifies it with the Play
+Developer API and writes the signed entitlement claim. Prices are read from Play
+at runtime (`displayPrice`), so they are never hardcoded in the app.
 
-| Product ID | Price to set in Play Console | Unlocks |
-| --- | --- | --- |
-| `kalquira_tier_1` | ₹499 | one class of the parent's choice, one year |
-| `kalquira_nursery_sub` | ₹299 | Nursery Trace & Write on its own, yearly subscription |
-| `kalquira_tier_2` | ₹799 | all 5 classes + Nursery Trace & Write, one year (Family Pass) |
-| `kalquira_tier_3` | ₹1,499 | all 5 classes + Nursery Trace & Write, lifetime |
+| Product ID | Type | Price to set in Play Console | Unlocks |
+| --- | --- | --- | --- |
+| `kalquira_nursery_sub` | subscription | ₹499/yr | Nursery Trace & Write on its own |
+| `kalquira_tier_1` | subscription | ₹499/yr | Class 1 |
+| `kalquira_tier_2` | subscription | ₹499/yr | Class 2 |
+| `kalquira_tier_3` | subscription | ₹499/yr | Class 3 |
+| `kalquira_tier_4` | subscription | ₹499/yr | Class 4 |
+| `kalquira_tier_5` | subscription | ₹499/yr | Class 5 |
+| `kalquira_tier_6` | subscription | ₹799/yr | all 5 classes + Nursery (Family Pass) |
+| `kalquira_tier_7` | one-time | ₹1,499 | all 5 classes + Nursery, no expiry (Lifetime) |
 
 The first two games in every class stay free without any purchase, as do A–C,
 a–c and 1–3 in Nursery. The owner account (`arunkumar.m20.iitkgp@gmail.com`)

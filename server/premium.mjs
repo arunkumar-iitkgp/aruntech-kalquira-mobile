@@ -1,9 +1,10 @@
 import { adminAuth } from './firebase.mjs';
 
 /**
- * Entitlements are stored as custom claims with an expiry. Google Play sells four
- * one-time products: one class, Nursery Trace & Write, the Family Pass and
- * Lifetime. Owner grants still cover everything.
+ * Entitlements are stored as custom claims with an expiry. Google Play sells
+ * seven subscriptions — Nursery Trace & Write and Classes 1–5 on their own, plus
+ * the Family Pass — and one lifetime product that never expires. Owner grants
+ * still cover everything.
  *
  *   premium: true
  *   premiumUntil: 1830000000000   // all of Classes 1–5 and Trace & Write
@@ -204,9 +205,10 @@ export async function grantClassAccess(
 
 /**
  * Give Nursery Trace & Write a year of access. Sold as the
- * `kalquira_nursery_sub` subscription, and included in the Family Pass and
- * Lifetime. It opens
- * every letter and number except the free A–C, a–c and 1–3, and no class.
+ * `kalquira_nursery_sub` subscription, included in the Family Pass
+ * (`kalquira_tier_6`) and Lifetime (`kalquira_tier_7`), and used by owner grants.
+ * It opens every letter and number except the free A–C, a–c and 1–3, and no
+ * class.
  */
 export async function grantTraceAccess(
   uid,

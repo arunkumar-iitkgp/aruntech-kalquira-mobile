@@ -135,7 +135,6 @@ export default function PaywallScreen() {
     error: billingError,
     clearError,
     priceFor,
-    nurseryPrice,
     buy,
     restore,
   } = useBilling();
@@ -150,11 +149,9 @@ export default function PaywallScreen() {
   const [deleteError, setDeleteError] = useState<string | null>(null);
 
   const tier = TIERS.find((entry) => entry.id === selectedTier) ?? TIERS[0];
-  // Nursery is its own Play subscription, so its row shows its own live price.
-  const price =
-    tier.kind === 'single' && selectedGrade === 'nursery'
-      ? nurseryPrice ?? priceFor(tier.id)
-      : priceFor(tier.id);
+  // Every class is its own Play product, so the single-class card shows the
+  // live price of the class (or Nursery) the parent has picked.
+  const price = priceFor(tier.id, tier.kind === 'single' ? selectedGrade : undefined);
   const working = busyTier !== null || restoring;
   const totalActivities = CLASS_GRADES.reduce(
     (sum, grade) => sum + CLASS_ACTIVITIES[grade].length,
@@ -170,8 +167,11 @@ export default function PaywallScreen() {
         ? 'Nursery'
         : 'Single class';
   const individualPlan = tier.kind === 'single';
-  const classPrice = priceFor('single_annual');
-  const nurseryClassPrice = nurseryPrice ?? classPrice;
+  const classPrice = priceFor(
+    'single_annual',
+    typeof selectedGrade === 'number' ? selectedGrade : 1,
+  );
+  const nurseryClassPrice = priceFor('single_annual', 'nursery');
 
   const tierActive = (entry: Tier) =>
     entry.kind === 'single'
@@ -377,7 +377,10 @@ export default function PaywallScreen() {
                   <PlanCard
                     key={entry.id}
                     tier={entry}
-                    price={priceFor(entry.id)}
+                    price={priceFor(
+                      entry.id,
+                      entry.kind === 'single' ? selectedGrade : undefined,
+                    )}
                     selected={selectedTier === entry.id}
                     active={tierActive(entry)}
                     onSelect={() => {

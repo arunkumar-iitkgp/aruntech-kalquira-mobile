@@ -29,6 +29,7 @@ export function BillingProvider({ children }: { children: ReactNode }) {
       available: false,
       connected: false,
       prices: {},
+      classPrices: {},
       nurseryPrice: null,
       loadingPrices: false,
       busyTier: null,

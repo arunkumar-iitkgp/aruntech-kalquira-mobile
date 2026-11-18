@@ -11,31 +11,61 @@ import {
 } from './entitlement.mjs';
 
 /**
- * Google Play products this build sells.
+ * Google Play products this build sells — the same eight SKUs the app names in
+ * `src/lib/billing/catalog.ts`, kept in step by hand because the server ships
+ * separately.
  *
- *   kalquira_annual       one auto-renewing subscription with two base plans:
- *                         single_annual  one class + 1 child profile
- *                         family_annual  all 5 classes + Nursery + 3 profiles
- *   kalquira_nursery_sub  its own auto-renewing subscription, Nursery only
- *   lifetime              one one-time product, every class forever
+ *   kalquira_nursery_sub  subscription  Nursery Trace & Write only
+ *   kalquira_tier_1 … 5   subscription  Class 1 … Class 5, one class each
+ *   kalquira_tier_6       subscription  Family Pass: all 5 classes + Nursery
+ *   kalquira_tier_7       one-time      Lifetime: everything, never expires
  *
- * `kalquira_nursery` was deleted from Play Console and its ID is reserved for
- * good, so the standalone Nursery product is sold as `kalquira_nursery_sub`.
- * The four `kalquira_tier_*` products from the previous release stay accepted
- * so a restore on an old purchase still works and is migrated once.
+ * `type` decides which Play API validates the token. Subscriptions are read
+ * from purchases.subscriptionsv2, so every renewal, cancellation and refund is
+ * re-checked against Play's expiry date; tier_7 is read from purchases.products
+ * and grants the lifetime plan with no expiry at all.
+ *
+ * `kalquira_annual` (base plans single_annual/family_annual), the earlier
+ * `lifetime` product and the deleted `kalquira_nursery` are still accepted so a
+ * restore on a purchase from an older build keeps working.
  */
-export const PLAY_SUBSCRIPTION_ID = 'kalquira_annual';
 export const PLAY_NURSERY_ID = 'kalquira_nursery_sub';
-export const PLAY_LIFETIME_ID = 'lifetime';
-export const PLAY_BASE_PLANS = [PLAN.SINGLE, PLAN.FAMILY];
-/** Both subscription products; a token from either is verified the same way. */
-const PLAY_SUBSCRIPTION_IDS = [PLAY_SUBSCRIPTION_ID, PLAY_NURSERY_ID];
+export const CLASS_PRODUCT_IDS = {
+  1: 'kalquira_tier_1',
+  2: 'kalquira_tier_2',
+  3: 'kalquira_tier_3',
+  4: 'kalquira_tier_4',
+  5: 'kalquira_tier_5',
+};
+export const PLAY_FAMILY_ID = 'kalquira_tier_6';
+export const PLAY_LIFETIME_ID = 'kalquira_tier_7';
 
-export const LEGACY_PRODUCTS = {
-  kalquira_tier_1: { plan: PLAN.SINGLE, days: 365 },
+/** Product ID → the plan, the class it opens, and which Play API owns it. */
+export const PLAY_PRODUCTS = {
+  [PLAY_NURSERY_ID]: { plan: PLAN.SINGLE, grade: 'nursery', type: 'subscription' },
+  [CLASS_PRODUCT_IDS[1]]: { plan: PLAN.SINGLE, grade: 1, type: 'subscription' },
+  [CLASS_PRODUCT_IDS[2]]: { plan: PLAN.SINGLE, grade: 2, type: 'subscription' },
+  [CLASS_PRODUCT_IDS[3]]: { plan: PLAN.SINGLE, grade: 3, type: 'subscription' },
+  [CLASS_PRODUCT_IDS[4]]: { plan: PLAN.SINGLE, grade: 4, type: 'subscription' },
+  [CLASS_PRODUCT_IDS[5]]: { plan: PLAN.SINGLE, grade: 5, type: 'subscription' },
+  [PLAY_FAMILY_ID]: { plan: PLAN.FAMILY, grade: null, type: 'subscription' },
+  [PLAY_LIFETIME_ID]: { plan: PLAN.LIFETIME, grade: null, type: 'one_time' },
+};
+
+/** The earlier subscription with two base plans, still live in Play Console. */
+export const PLAY_BASE_PLAN_ID = 'kalquira_annual';
+export const PLAY_BASE_PLANS = [PLAN.SINGLE, PLAN.FAMILY];
+export const PLAY_SUBSCRIPTION_IDS = [
+  PLAY_BASE_PLAN_ID,
+  ...Object.entries(PLAY_PRODUCTS)
+    .filter(([, spec]) => spec.type === 'subscription')
+    .map(([productId]) => productId),
+];
+
+/** Retired one-time products, still accepted on restore. */
+export const LEGACY_ONE_TIME_PRODUCTS = {
+  lifetime: { plan: PLAN.LIFETIME },
   kalquira_nursery: { plan: 'nursery', days: 365 },
-  kalquira_tier_2: { plan: PLAN.FAMILY, days: 365 },
-  kalquira_tier_3: { plan: PLAN.LIFETIME, days: null },
 };
 
 const DAY_MS = 24 * 60 * 60 * 1000;
@@ -208,6 +238,12 @@ function lineItemFor(purchase) {
   );
 }
 
+/** True when the product is read from purchases.subscriptionsv2. */
+export const isSubscriptionProduct = (productId) =>
+  PLAY_PRODUCTS[productId]
+    ? PLAY_PRODUCTS[productId].type === 'subscription'
+    : PLAY_SUBSCRIPTION_IDS.includes(productId);
+
 /** What the single base plan can open: class 1-5, or Nursery. */
 const readSingleGrade = (value) => {
   if (value === 'nursery') return 'nursery';
@@ -215,17 +251,19 @@ const readSingleGrade = (value) => {
   return Number.isInteger(grade) && grade >= 1 && grade <= 5 ? grade : null;
 };
 
-function subscriptionEntry({ purchase, purchaseToken, uid, gradeHint, source = 'play' }) {
+export function subscriptionEntry({ purchase, purchaseToken, uid, gradeHint, source = 'play' }) {
   const item = lineItemFor(purchase);
   if (!item) throw new PlayError('Google Play did not return a subscription item.');
 
-  const productId = item.productId ?? PLAY_SUBSCRIPTION_ID;
-  if (!PLAY_SUBSCRIPTION_IDS.includes(productId)) {
+  const productId = item.productId ?? PLAY_BASE_PLAN_ID;
+  const spec = PLAY_PRODUCTS[productId] ?? null;
+  const basePlan = productId === PLAY_BASE_PLAN_ID;
+  if (!spec && !basePlan) {
     throw new PlayError('That subscription plan is not one of ours.');
   }
 
   const basePlanId = item.offerDetails?.basePlanId ?? null;
-  if (productId === PLAY_SUBSCRIPTION_ID && !PLAY_BASE_PLANS.includes(basePlanId)) {
+  if (basePlan && !PLAY_BASE_PLANS.includes(basePlanId)) {
     throw new PlayError('That subscription plan is not one of ours.');
   }
 
@@ -237,46 +275,28 @@ function subscriptionEntry({ purchase, purchaseToken, uid, gradeHint, source = '
   const expiryMs = item.expiryTime ? Date.parse(item.expiryTime) : null;
   const status = subscriptionState(purchase.subscriptionState, expiryMs);
 
-  // Nursery is sold as its own subscription and opens Nursery only. It is stored
-  // as a single-class purchase with the `nursery` grade, which is exactly the
-  // shape every reader (resolve(), the app mirror, the paywall) already expects.
-  if (productId === PLAY_NURSERY_ID) {
-    if (!expiryMs) {
-      throw new PlayError('Google Play did not return an expiry date for this subscription.');
-    }
-    return {
-      productId,
-      plan: PLAN.SINGLE,
-      grade: 'nursery',
-      status,
-      expiresAt: expiryMs,
-      purchasedAt: purchase.startTime ? Date.parse(purchase.startTime) : Date.now(),
-      orderId: purchase.latestOrderId ?? item.latestSuccessfulOrderId ?? null,
-      basePlanId,
-      autoRenewing: item.autoRenewingPlan?.autoRenewEnabled ?? null,
-      acknowledged: isAcknowledged(purchase.acknowledgementState),
-      raw: purchase,
-    };
-  }
-
+  // Every class has its own SKU, so the SKU — not the client hint — decides which
+  // class opens. Only the older base plan needs the hint (or Play's profile id).
+  // A single-class purchase is stored with its grade, which is exactly the shape
+  // every reader (resolve(), the app mirror, the paywall) already expects.
+  const plan = basePlan ? basePlanId : spec.plan;
   const gradeCandidate =
-    gradeHint ??
-    purchase.externalAccountIdentifiers?.obfuscatedExternalProfileId ??
-    null;
-  const grade = basePlanId === PLAN.SINGLE ? readSingleGrade(gradeCandidate) : null;
+    gradeHint ?? purchase.externalAccountIdentifiers?.obfuscatedExternalProfileId ?? null;
+  const grade =
+    plan === PLAN.SINGLE ? (spec?.grade ?? readSingleGrade(gradeCandidate)) : null;
 
-  if (basePlanId === PLAN.SINGLE && grade === null) {
+  if (plan === PLAN.SINGLE && grade === null) {
     throw new PlayError('Choose the class or Nursery this plan should open, then try again.');
   }
 
   return {
     productId,
-    plan: basePlanId,
+    plan,
+    grade,
     status,
     expiresAt: expiryMs,
     purchasedAt: purchase.startTime ? Date.parse(purchase.startTime) : Date.now(),
     orderId: purchase.latestOrderId ?? item.latestSuccessfulOrderId ?? null,
-    grade: basePlanId === PLAN.SINGLE ? grade : null,
     basePlanId,
     autoRenewing: item.autoRenewingPlan?.autoRenewEnabled ?? null,
     acknowledged: isAcknowledged(purchase.acknowledgementState),
@@ -332,9 +352,13 @@ async function applySubscription({
   return getEntitlement(uid);
 }
 
-async function applyOneTime({ uid, productId, purchaseToken, grade = null, source = 'play' }) {
-  const product = LEGACY_PRODUCTS[productId];
-  if (productId !== PLAY_LIFETIME_ID && !product) {
+async function applyOneTime({ uid, productId, purchaseToken, source = 'play' }) {
+  const spec = PLAY_PRODUCTS[productId] ?? null;
+  const legacy = LEGACY_ONE_TIME_PRODUCTS[productId] ?? null;
+  if (spec?.type === 'subscription') {
+    throw new PlayError('That product is a subscription, not a one-time purchase.');
+  }
+  if (!spec && !legacy) {
     throw new PlayError('Unknown product.');
   }
 
@@ -351,14 +375,21 @@ async function applyOneTime({ uid, productId, purchaseToken, grade = null, sourc
   }
 
   const purchasedAt = Number(purchase.purchaseTime) || Date.now();
-  const gradeCandidate = grade ?? purchase.obfuscatedExternalProfileId;
-  const gradeNumber =
-    productId === PLAY_LIFETIME_ID ? null : readSingleGrade(gradeCandidate);
 
-  if (productId === PLAY_LIFETIME_ID) {
+  if (legacy?.plan === 'nursery') {
+    // The deleted `kalquira_nursery` product opened Nursery for a year only.
+    await applyNurseryAccess({
+      uid,
+      until: purchasedAt + legacy.days * DAY_MS,
+      source,
+      token: purchaseToken,
+    });
+  } else {
+    // tier_7, and the earlier `lifetime` product: one payment, no expiry ever.
+    const plan = spec?.plan ?? legacy.plan;
     await grantPurchase({
       uid,
-      plan: PLAN.LIFETIME,
+      plan,
       purchaseToken,
       productId,
       orderId: purchase.orderId ?? null,
@@ -366,34 +397,7 @@ async function applyOneTime({ uid, productId, purchaseToken, grade = null, sourc
       expiresAt: null,
       status: 'active',
       source,
-      kind: 'one_time',
-    });
-  } else if (product.plan === 'nursery') {
-    await applyNurseryAccess({
-      uid,
-      until: purchasedAt + product.days * DAY_MS,
-      source,
-      token: purchaseToken,
-    });
-  } else {
-    if (product.plan === PLAN.SINGLE && gradeNumber === null) {
-      throw new PlayError('Choose the class or Nursery this plan should open, then try again.');
-    }
-    await grantPurchase({
-      uid,
-      plan: product.plan,
-      grade: product.plan === PLAN.SINGLE ? gradeNumber : null,
-      purchaseToken,
-      productId,
-      basePlanId: null,
-      orderId: purchase.orderId ?? null,
-      purchasedAt,
-      expiresAt: product.days
-        ? purchasedAt + product.days * DAY_MS
-        : null,
-      status: 'active',
-      source,
-      kind: 'legacy',
+      kind: spec ? 'one_time' : 'legacy',
     });
   }
 
@@ -424,7 +428,7 @@ export async function verifyPlayPurchase({
     throw new PlayError('Missing product ID.');
   }
 
-  const entitlement = PLAY_SUBSCRIPTION_IDS.includes(productId)
+  const entitlement = isSubscriptionProduct(productId)
     ? await applySubscription({
         uid,
         purchaseToken,
@@ -432,7 +436,7 @@ export async function verifyPlayPurchase({
         source: 'play',
         expectedProductId: productId,
       })
-    : await applyOneTime({ uid, productId, purchaseToken, grade, source: 'play' });
+    : await applyOneTime({ uid, productId, purchaseToken, source: 'play' });
 
   return {
     ok: true,
