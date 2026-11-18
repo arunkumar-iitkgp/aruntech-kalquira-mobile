@@ -1,6 +1,10 @@
 import { Tabs } from 'expo-router';
 import { StyleSheet, Text } from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { colors } from '@/theme';
+
+/** Room the icons and labels need, not counting the device's bottom inset. */
+const BAR_CONTENT_HEIGHT = 62;
 
 /** Emoji icons keep the tab bar dependency-free and readable for kids. */
 function TabIcon({ glyph, focused }: { glyph: string; focused: boolean }) {
@@ -13,6 +17,8 @@ function TabIcon({ glyph, focused }: { glyph: string; focused: boolean }) {
  * a child plays and is one back-tap away afterwards.
  */
 export default function TabsLayout() {
+  const insets = useSafeAreaInsets();
+
   return (
     <Tabs
       screenOptions={{
@@ -20,7 +26,17 @@ export default function TabsLayout() {
         tabBarActiveTintColor: '#7048E8',
         tabBarInactiveTintColor: colors.muted,
         tabBarLabelStyle: styles.label,
-        tabBarStyle: styles.bar,
+        tabBarStyle: [
+          styles.bar,
+          {
+            // The navigator draws the bottom inset as padding *inside* the bar,
+            // so the inset has to be added to the height. A fixed height would
+            // squeeze the icons and labels behind the home indicator or
+            // Android navigation bar.
+            height: BAR_CONTENT_HEIGHT + insets.bottom,
+            paddingBottom: insets.bottom,
+          },
+        ],
         sceneStyle: { backgroundColor: colors.bg },
       }}
     >
@@ -66,10 +82,10 @@ const styles = StyleSheet.create({
     borderTopColor: colors.line,
     borderTopWidth: 1,
     paddingTop: 6,
-    height: 62,
   },
   label: {
     fontSize: 11,
+    lineHeight: 14,
     fontWeight: '800',
   },
   icon: {
