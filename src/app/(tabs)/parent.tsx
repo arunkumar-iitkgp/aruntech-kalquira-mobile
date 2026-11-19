@@ -1,5 +1,6 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useState, useSyncExternalStore } from 'react';
 import {
+  ActivityIndicator,
   Pressable,
   ScrollView,
   StyleSheet,
@@ -8,26 +9,32 @@ import {
   View,
 } from 'react-native';
 import { ChildSwitcher } from '@/components/ChildSwitcher';
+import { ParentGate } from '@/components/ParentGate';
 import { PageWrap, ProgressBar, Screen } from '@/components/ui';
-import { PARENT_PIN } from '@/config/parent';
 import { CLASS_GRADES, formatDuration, summarizeChild } from '@/lib/analytics';
 import { classLabel, useChildren } from '@/lib/children';
+import {
+  changeParentPin,
+  isParentSessionUnlocked,
+  lockParentSession,
+  subscribeParentSession,
+} from '@/lib/parentPin';
 import { useProgress } from '@/lib/progress';
+import { useTabBarClearance } from '@/lib/tabBar';
 import { readTracingProgress, tracedCount } from '@/lib/tracingProgress';
 import { classInfo, colors, shadow } from '@/theme';
-
-/**
- * Stays unlocked while the app is open, so a parent can move between tabs
- * without entering the PIN again. It is intentionally session-only.
- */
-let sessionUnlocked = false;
 
 export default function ParentScreen() {
   const { children, activeChild, activeId, switchChild } = useChildren();
   const { stateFor } = useProgress();
-  const [unlocked, setUnlocked] = useState(sessionUnlocked);
-  const [pin, setPin] = useState('');
-  const [error, setError] = useState<string | null>(null);
+  const tabBarSpace = useTabBarClearance();
+  // Server-verified and session-only: the flag lives in memory, never on disk.
+  const unlocked = useSyncExternalStore(
+    subscribeParentSession,
+    isParentSessionUnlocked,
+    isParentSessionUnlocked,
+  );
+  const [changingPin, setChangingPin] = useState(false);
   const childId = activeChild?.id ?? null;
   const [tracedByChild, setTracedByChild] = useState<Record<string, number>>({});
 
@@ -51,58 +58,11 @@ export default function ParentScreen() {
 
   const nurseryTraced = childId ? (tracedByChild[childId] ?? 0) : 0;
 
-  const unlock = () => {
-    if (pin === PARENT_PIN) {
-      sessionUnlocked = true;
-      setUnlocked(true);
-      setPin('');
-      setError(null);
-      return;
-    }
-    setError('That PIN is not right. Please try again.');
-  };
-
   if (!unlocked) {
     return (
       <Screen>
-        <View style={styles.gate}>
-          <View style={styles.gateCard}>
-            <Text style={styles.gateEmoji}>🔐</Text>
-            <Text style={styles.gateTitle}>Parents only</Text>
-            <Text style={styles.gateBody}>
-              Enter the parent PIN to see each child’s progress, scores and time spent.
-            </Text>
-            <TextInput
-              value={pin}
-              onChangeText={(value) => {
-                setPin(value.replace(/[^0-9]/g, '').slice(0, 4));
-                setError(null);
-              }}
-              onSubmitEditing={unlock}
-              placeholder="4-digit PIN"
-              placeholderTextColor={colors.muted}
-              keyboardType="number-pad"
-              secureTextEntry
-              maxLength={4}
-              returnKeyType="done"
-              style={styles.pinInput}
-              accessibilityLabel="Parent PIN"
-            />
-            {error ? <Text style={styles.gateError}>{error}</Text> : null}
-            <Pressable
-              accessibilityRole="button"
-              accessibilityLabel="Unlock parent dashboard"
-              onPress={unlock}
-              disabled={pin.length < 4}
-              style={({ pressed }) => [
-                styles.gateButton,
-                (pressed || pin.length < 4) && styles.pressed,
-              ]}
-            >
-              <Text style={styles.gateButtonText}>Unlock</Text>
-            </Pressable>
-            <Text style={styles.gateHint}>Ask the account owner for the PIN.</Text>
-          </View>
+        <View style={[styles.gateWrap, { paddingBottom: tabBarSpace }]}>
+          <ParentGate />
         </View>
       </Screen>
     );
@@ -112,7 +72,10 @@ export default function ParentScreen() {
 
   return (
     <Screen>
-      <ScrollView contentContainerStyle={styles.scroll} showsVerticalScrollIndicator={false}>
+      <ScrollView
+        contentContainerStyle={[styles.scroll, { paddingBottom: tabBarSpace }]}
+        showsVerticalScrollIndicator={false}
+      >
         <PageWrap>
           <View style={styles.headerRow}>
             <View style={styles.header}>
@@ -120,19 +83,30 @@ export default function ParentScreen() {
               <Text style={styles.title}>How is it going?</Text>
               <Text style={styles.sub}>Per-child progress for this account</Text>
             </View>
-            <Pressable
-              accessibilityRole="button"
-              accessibilityLabel="Lock the parent dashboard"
-              onPress={() => {
-                sessionUnlocked = false;
-                setUnlocked(false);
-                setPin('');
-              }}
-              style={({ pressed }) => [styles.lockButton, pressed && styles.pressed]}
-            >
-              <Text style={styles.lockText}>Lock</Text>
-            </Pressable>
+            <View style={styles.headerActions}>
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel="Change the parent PIN"
+                onPress={() => setChangingPin((open) => !open)}
+                style={({ pressed }) => [styles.lockButton, pressed && styles.pressed]}
+              >
+                <Text style={styles.lockText}>Change PIN</Text>
+              </Pressable>
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel="Lock the parent dashboard"
+                onPress={() => {
+                  setChangingPin(false);
+                  lockParentSession();
+                }}
+                style={({ pressed }) => [styles.lockButton, pressed && styles.pressed]}
+              >
+                <Text style={styles.lockText}>Lock</Text>
+              </Pressable>
+            </View>
           </View>
+
+          {changingPin ? <ChangePinPanel onClose={() => setChangingPin(false)} /> : null}
 
           <ChildSwitcher subtitle="Viewing" />
 
@@ -251,6 +225,123 @@ export default function ParentScreen() {
   );
 }
 
+/** Inline card for replacing a known PIN while the dashboard is unlocked. */
+function ChangePinPanel({ onClose }: { onClose: () => void }) {
+  const [currentPin, setCurrentPin] = useState('');
+  const [pin, setPin] = useState('');
+  const [confirmPin, setConfirmPin] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
+
+  const save = async () => {
+    if (pin.length < 4 || pin !== confirmPin) {
+      setError('Enter the same new 4-digit PIN in both boxes.');
+      return;
+    }
+    setBusy(true);
+    setError(null);
+    setNotice(null);
+    try {
+      await changeParentPin(currentPin, pin);
+      setCurrentPin('');
+      setPin('');
+      setConfirmPin('');
+      setNotice('Parent PIN updated. Use the new PIN next time.');
+    } catch (changeFailure) {
+      setError(
+        changeFailure instanceof Error && changeFailure.message
+          ? changeFailure.message
+          : 'Could not change the PIN. Please try again.',
+      );
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <View style={styles.changeCard}>
+      <View style={styles.changeHead}>
+        <Text style={styles.changeTitle}>Change the parent PIN</Text>
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel="Close the change PIN form"
+          onPress={onClose}
+          style={({ pressed }) => [styles.changeClose, pressed && styles.pressed]}
+        >
+          <Text style={styles.changeCloseText}>✕</Text>
+        </Pressable>
+      </View>
+      <Text style={styles.changeHint}>
+        The PIN is checked and re-hashed by the server. It is never saved on this device.
+      </Text>
+      <TextInput
+        value={currentPin}
+        onChangeText={(value) => {
+          setCurrentPin(value.replace(/[^0-9]/g, '').slice(0, 4));
+          setError(null);
+        }}
+        placeholder="Current PIN"
+        placeholderTextColor={colors.muted}
+        keyboardType="number-pad"
+        secureTextEntry
+        maxLength={4}
+        style={styles.pinInput}
+        accessibilityLabel="Current parent PIN"
+      />
+      <TextInput
+        value={pin}
+        onChangeText={(value) => {
+          setPin(value.replace(/[^0-9]/g, '').slice(0, 4));
+          setError(null);
+        }}
+        placeholder="New PIN"
+        placeholderTextColor={colors.muted}
+        keyboardType="number-pad"
+        secureTextEntry
+        maxLength={4}
+        style={styles.pinInput}
+        accessibilityLabel="New parent PIN"
+      />
+      <TextInput
+        value={confirmPin}
+        onChangeText={(value) => {
+          setConfirmPin(value.replace(/[^0-9]/g, '').slice(0, 4));
+          setError(null);
+        }}
+        onSubmitEditing={() => void save()}
+        placeholder="Confirm new PIN"
+        placeholderTextColor={colors.muted}
+        keyboardType="number-pad"
+        secureTextEntry
+        maxLength={4}
+        returnKeyType="done"
+        style={styles.pinInput}
+        accessibilityLabel="Confirm the new parent PIN"
+      />
+      {notice ? <Text style={styles.changeNotice}>{notice}</Text> : null}
+      {error ? <Text style={styles.changeError}>{error}</Text> : null}
+      <Pressable
+        accessibilityRole="button"
+        accessibilityLabel="Save the new parent PIN"
+        onPress={() => void save()}
+        disabled={busy || currentPin.length < 4 || pin.length < 4 || confirmPin.length < 4}
+        style={({ pressed }) => [
+          styles.changeButton,
+          (pressed || busy || currentPin.length < 4 || pin.length < 4 || confirmPin.length < 4) &&
+            styles.pressed,
+        ]}
+      >
+        {busy ? (
+          <ActivityIndicator color="#FFFFFF" />
+        ) : (
+          <Text style={styles.changeButtonText}>Save new PIN</Text>
+        )}
+      </Pressable>
+    </View>
+  );
+}
+
 function ParentStat({
   label,
   value,
@@ -272,42 +363,12 @@ function ParentStat({
 }
 
 const styles = StyleSheet.create({
-  gate: {
+  gateWrap: {
     flex: 1,
-    justifyContent: 'center',
-    padding: 20,
-  },
-  gateCard: {
-    width: '100%',
-    maxWidth: 420,
-    alignSelf: 'center',
-    backgroundColor: colors.card,
-    borderRadius: 26,
-    borderWidth: 1,
-    borderColor: colors.line,
-    padding: 24,
-    alignItems: 'center',
-    ...shadow,
-  },
-  gateEmoji: {
-    fontSize: 40,
-  },
-  gateTitle: {
-    fontSize: 22,
-    fontWeight: '900',
-    color: colors.ink,
-    marginTop: 8,
-  },
-  gateBody: {
-    fontSize: 13,
-    lineHeight: 19,
-    color: colors.muted,
-    textAlign: 'center',
-    marginTop: 6,
   },
   pinInput: {
     width: '100%',
-    marginTop: 18,
+    marginTop: 12,
     borderRadius: 16,
     borderWidth: 1.5,
     borderColor: colors.line,
@@ -320,38 +381,13 @@ const styles = StyleSheet.create({
     textAlign: 'center',
     letterSpacing: 8,
   },
-  gateError: {
-    color: colors.bad,
-    fontSize: 12,
-    fontWeight: '800',
-    marginTop: 8,
-  },
-  gateButton: {
-    width: '100%',
-    marginTop: 14,
-    backgroundColor: '#12294B',
-    borderRadius: 16,
-    paddingVertical: 14,
-    alignItems: 'center',
-  },
-  gateButtonText: {
-    color: '#FFFFFF',
-    fontSize: 15,
-    fontWeight: '900',
-  },
-  gateHint: {
-    fontSize: 11,
-    color: colors.muted,
-    fontWeight: '600',
-    marginTop: 10,
-  },
   scroll: {
     paddingTop: 10,
-    paddingBottom: 28,
   },
   headerRow: {
     flexDirection: 'row',
     alignItems: 'center',
+    flexWrap: 'wrap',
     gap: 12,
   },
   header: {
@@ -376,6 +412,10 @@ const styles = StyleSheet.create({
     fontWeight: '700',
     marginTop: 3,
   },
+  headerActions: {
+    flexDirection: 'row',
+    gap: 8,
+  },
   lockButton: {
     borderRadius: 999,
     borderWidth: 1,
@@ -388,6 +428,72 @@ const styles = StyleSheet.create({
     fontSize: 12,
     fontWeight: '900',
     color: colors.ink,
+  },
+  changeCard: {
+    backgroundColor: colors.card,
+    borderRadius: 20,
+    borderWidth: 1.5,
+    borderColor: '#7048E8',
+    padding: 16,
+    marginTop: 4,
+    marginBottom: 4,
+    ...shadow,
+  },
+  changeHead: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 10,
+  },
+  changeTitle: {
+    fontSize: 16,
+    fontWeight: '900',
+    color: colors.ink,
+    flex: 1,
+  },
+  changeClose: {
+    width: 28,
+    height: 28,
+    borderRadius: 14,
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: colors.bg,
+  },
+  changeCloseText: {
+    fontSize: 14,
+    fontWeight: '900',
+    color: colors.muted,
+  },
+  changeHint: {
+    fontSize: 11,
+    lineHeight: 16,
+    fontWeight: '600',
+    color: colors.muted,
+    marginTop: 4,
+  },
+  changeNotice: {
+    fontSize: 12,
+    fontWeight: '700',
+    color: colors.good,
+    marginTop: 10,
+  },
+  changeError: {
+    fontSize: 12,
+    fontWeight: '700',
+    color: colors.bad,
+    marginTop: 10,
+  },
+  changeButton: {
+    marginTop: 14,
+    borderRadius: 14,
+    backgroundColor: '#12294B',
+    paddingVertical: 13,
+    alignItems: 'center',
+  },
+  changeButtonText: {
+    fontSize: 13,
+    fontWeight: '900',
+    color: '#FFFFFF',
   },
   sectionTitle: {
     fontSize: 17,

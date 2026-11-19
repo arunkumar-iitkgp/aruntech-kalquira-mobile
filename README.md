@@ -38,12 +38,12 @@ Progress (stars per activity, best score, games played) appears on the home scre
 
 ## Children, tabs and the parent dashboard
 
-The app has four bottom tabs: **Play**, **Progress**, **Rewards** and **Parent**. Game and class screens open on top of them full-screen and return with the back arrow.
+The app has four bottom tabs: **Play**, **Progress**, **Rewards** and **Parent**, shown as a floating rounded bar above the system navigation area. Game and class screens open on top of them full-screen and return with the back arrow. Every tab screen pads its scroll content by the bar's full height, so the last card always scrolls clear of it.
 
 - **Up to three child profiles** per signed-in account. The switcher above the Play, Progress, Rewards and Parent screens changes the active child everywhere: stars, games played, best scores, time, traced characters and “Continue …” labels all follow that profile.
 - Each profile stores a **name** and a **class** (Nursery or Class 1–5). The Play tab greets the child by name and shows `Continue Class 3 Activity` (or `Continue Nursery Activity`) based on their class and last finished game.
 - A profile is added, renamed, switched or deleted in **Children** (`/children`, reachable from the switcher). Deleting a profile removes that child’s progress and tracing record from the device; the last profile cannot be deleted.
-- The **Parent** tab is behind a four-digit PIN. The default is `1234` in [`src/config/parent.ts`](src/config/parent.ts); it is a kid-proof gate, not account security. It unlocks for the session and has a **Lock** button.
+- The **Parent** tab, the **Children** profile screen and the Google Play purchase/restore actions are behind a four-digit parent PIN. The PIN is created on first use and checked by the server; only a salted scrypt hash is stored in Firestore (`parentControls/{uid}`), never on the device. A forgotten PIN is reset with a 6-digit code emailed to the account's verified address. It unlocks for the app session and the dashboard has a **Lock** button and a **Change PIN** form.
 - The dashboard shows every child side by side (stars, average best score, games) and, for the selected child: games played, average best score, time spent, stars, Nursery traced count, completion/accuracy/time per class, and strong (≥80%) and weak (<50%) areas.
 - Existing progress saved by an older build is migrated into the first profile on first launch, so nothing already earned is lost.
 
@@ -475,8 +475,11 @@ src/app/(tabs)/index.tsx    Play tab: greeting, switcher, Continue card, classes
 src/app/(tabs)/progress.tsx Progress tab: stats and class completion
 src/app/(tabs)/rewards.tsx  Rewards tab: star milestones and per-class stars
 src/app/(tabs)/parent.tsx   PIN-gated parent dashboard
-src/app/children.tsx     Add, rename, switch and delete child profiles
-src/config/parent.ts     Parent dashboard PIN
+src/app/children.tsx     Add, rename, switch and delete child profiles (PIN-gated)
+src/components/ParentGate.tsx  Parent PIN card: create, unlock, change and email reset
+src/lib/parentPin.ts     Parent PIN API client + in-memory unlocked session
+src/lib/tabBar.ts        Floating tab bar geometry and scroll clearance
+server/parentPin.mjs     Hashed PIN storage, attempt limits and reset-code email
 src/lib/params.ts        Route parameter validation
 src/lib/firebase.ts      Firebase app + auth (AsyncStorage persistence)
 src/lib/auth.tsx         Google sign in / reset / sign out

@@ -11,6 +11,7 @@ import { useBilling } from '@/lib/billing';
 import { classLabel, useChildren } from '@/lib/children';
 import { useEntitlement } from '@/lib/entitlement';
 import { getActivityRecord, useProgress } from '@/lib/progress';
+import { useTabBarClearance } from '@/lib/tabBar';
 import { ChildSwitcher } from '@/components/ChildSwitcher';
 import { Chip, Page, PageWrap, StarRow } from '@/components/ui';
 import { classInfo, colors, shadow, type Grade } from '@/theme';
@@ -28,6 +29,7 @@ const activityRoute = (grade: Grade, activity: ActivityId) => {
 
 export default function HomeScreen() {
   const router = useRouter();
+  const tabBarSpace = useTabBarClearance();
   const { progress, totalStars, lastActivity } = useProgress();
   const { activeChild } = useChildren();
   const { user } = useAuth();
@@ -146,7 +148,7 @@ export default function HomeScreen() {
   return (
     <Page>
       <ScrollView
-        contentContainerStyle={styles.scroll}
+        contentContainerStyle={[styles.scroll, { paddingBottom: tabBarSpace }]}
         showsVerticalScrollIndicator={false}
       >
         <PageWrap>
@@ -445,7 +447,6 @@ export default function HomeScreen() {
 
 const styles = StyleSheet.create({
   scroll: {
-    paddingBottom: 28,
     paddingTop: 10,
   },
   hero: {

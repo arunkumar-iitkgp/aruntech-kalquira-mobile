@@ -1,15 +1,18 @@
 import { useLocalSearchParams, useRouter } from 'expo-router';
-import { useState } from 'react';
+import { useState, useSyncExternalStore } from 'react';
 import {
   ActivityIndicator,
   Alert,
+  Modal,
   Pressable,
   ScrollView,
   StyleSheet,
   Text,
   View,
 } from 'react-native';
+import { ParentGate } from '@/components/ParentGate';
 import { PageWrap, Screen, TopBar } from '@/components/ui';
+import { isParentSessionUnlocked, subscribeParentSession } from '@/lib/parentPin';
 import { freeActivitiesPerDay } from '@/config/firebase';
 import { describeAuthError, useAuth } from '@/lib/auth';
 import { useBilling } from '@/lib/billing';
@@ -139,6 +142,13 @@ export default function PaywallScreen() {
     restore,
   } = useBilling();
 
+  const unlockedParent = useSyncExternalStore(
+    subscribeParentSession,
+    isParentSessionUnlocked,
+    isParentSessionUnlocked,
+  );
+  // Which Google Play action is waiting for the parent PIN, if any.
+  const [gateAction, setGateAction] = useState<'buy' | 'restore' | null>(null);
   const [selectedTier, setSelectedTier] = useState<TierId>('family_annual');
   const [selectedGrade, setSelectedGrade] = useState<SingleClassId>(focusedClass ?? 1);
   const [message, setMessage] = useState<string | null>(null);
@@ -180,7 +190,7 @@ export default function PaywallScreen() {
         ? plan === 'family_annual'
         : plan === 'lifetime';
 
-  const pay = async () => {
+  const runPurchase = async () => {
     if (working) return;
     setError(null);
     setMessage(null);
@@ -218,7 +228,7 @@ export default function PaywallScreen() {
     }
   };
 
-  const restorePurchases = async () => {
+  const runRestore = async () => {
     if (working) return;
     setError(null);
     setMessage(null);
@@ -242,6 +252,26 @@ export default function PaywallScreen() {
           : 'Could not restore purchases. Please try again.',
       );
     }
+  };
+
+  // Purchases and restores change the plan on this account, so they ask for
+  // the parent PIN unless the session was already unlocked.
+  const pay = () => {
+    if (working) return;
+    if (!unlockedParent) {
+      setGateAction('buy');
+      return;
+    }
+    void runPurchase();
+  };
+
+  const restorePurchases = () => {
+    if (working) return;
+    if (!unlockedParent) {
+      setGateAction('restore');
+      return;
+    }
+    void runRestore();
   };
 
   const logOut = async () => {
@@ -633,11 +663,35 @@ export default function PaywallScreen() {
           </View>
         </PageWrap>
       </ScrollView>
+
+      <Modal
+        visible={gateAction !== null}
+        transparent
+        animationType="fade"
+        onRequestClose={() => setGateAction(null)}
+      >
+        <View style={styles.gateBackdrop}>
+          <ParentGate
+            title={gateAction === 'restore' ? 'Parent check' : 'Parent check before paying'}
+            onCancel={() => setGateAction(null)}
+            onUnlocked={() => {
+              const action = gateAction;
+              setGateAction(null);
+              if (action === 'buy') void runPurchase();
+              if (action === 'restore') void runRestore();
+            }}
+          />
+        </View>
+      </Modal>
     </Screen>
   );
 }
 
 const styles = StyleSheet.create({
+  gateBackdrop: {
+    flex: 1,
+    backgroundColor: 'rgba(10, 20, 40, 0.45)',
+  },
   scroll: {
     paddingTop: 6,
     paddingBottom: 30,

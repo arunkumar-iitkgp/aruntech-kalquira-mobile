@@ -1,10 +1,13 @@
 import { Tabs } from 'expo-router';
-import { StyleSheet, Text } from 'react-native';
+import { Platform, StyleSheet, Text } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { colors } from '@/theme';
-
-/** Room the icons and labels need, not counting the device's bottom inset. */
-const BAR_CONTENT_HEIGHT = 62;
+import {
+  TAB_BAR_BOTTOM_GAP,
+  TAB_BAR_HEIGHT,
+  TAB_BAR_RADIUS,
+  TAB_BAR_SIDE_MARGIN,
+} from '@/lib/tabBar';
 
 /** Emoji icons keep the tab bar dependency-free and readable for kids. */
 function TabIcon({ glyph, focused }: { glyph: string; focused: boolean }) {
@@ -15,6 +18,10 @@ function TabIcon({ glyph, focused }: { glyph: string; focused: boolean }) {
  * The four main sections. Games and class pages are pushed on top of this
  * navigator as full-screen stack routes, so the bar stays out of the way while
  * a child plays and is one back-tap away afterwards.
+ *
+ * The bar floats above the page as a rounded capsule. Screens add the clearance
+ * from `useTabBarClearance()` to their scroll padding so their last card can
+ * always be scrolled above it.
  */
 export default function TabsLayout() {
   const insets = useSafeAreaInsets();
@@ -29,12 +36,12 @@ export default function TabsLayout() {
         tabBarStyle: [
           styles.bar,
           {
-            // The navigator draws the bottom inset as padding *inside* the bar,
-            // so the inset has to be added to the height. A fixed height would
-            // squeeze the icons and labels behind the home indicator or
-            // Android navigation bar.
-            height: BAR_CONTENT_HEIGHT + insets.bottom,
-            paddingBottom: insets.bottom,
+            // Absolute positioning takes the bar out of the layout, leaving the
+            // page full-height behind it. The safe-area inset is added to the
+            // bottom offset, so the capsule clears the Android navigation bar
+            // and the iOS home indicator whether the system bars are shown or
+            // hidden.
+            bottom: insets.bottom + TAB_BAR_BOTTOM_GAP,
           },
         ],
         sceneStyle: { backgroundColor: colors.bg },
@@ -78,10 +85,24 @@ export default function TabsLayout() {
 
 const styles = StyleSheet.create({
   bar: {
+    position: 'absolute',
+    left: TAB_BAR_SIDE_MARGIN,
+    right: TAB_BAR_SIDE_MARGIN,
+    height: TAB_BAR_HEIGHT,
     backgroundColor: colors.card,
-    borderTopColor: colors.line,
-    borderTopWidth: 1,
-    paddingTop: 6,
+    borderTopWidth: 0,
+    paddingTop: 8,
+    paddingBottom: 8,
+    paddingHorizontal: 6,
+    borderRadius: TAB_BAR_RADIUS,
+    // Sits above page content on every platform, including Android, where
+    // elevation also draws the shadow.
+    zIndex: 20,
+    elevation: 12,
+    shadowColor: '#0B1B33',
+    shadowOffset: { width: 0, height: 8 },
+    shadowOpacity: Platform.OS === 'android' ? 0 : 0.16,
+    shadowRadius: 18,
   },
   label: {
     fontSize: 11,

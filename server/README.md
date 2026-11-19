@@ -196,6 +196,37 @@ Alerts are best effort: if the owner has never opened the new build, or the
 server host has an ephemeral disk and restarted, opening the app registers the
 device again. The in-app request count still works without push.
 
+### 4b. Parent PIN and email reset
+
+The Parent tab, child profile management and the Google Play purchase actions
+sit behind a four-digit parent PIN. The PIN is never stored on the device: the
+app sends it to this server, which keeps a salted **scrypt hash** in
+`parentControls/{uid}` in Firestore (server-only; `firestore.rules` refuses
+client reads and writes). Five wrong PINs lock the gate for 15 minutes, and the
+app only holds an in-memory "unlocked" flag while it is open.
+
+A forgotten PIN is reset with a 6-digit code emailed to the account's verified
+address. Codes expire after 10 minutes, allow five attempts, and cannot be
+requested again within a minute. They are stored only as a salted hash.
+
+```
+POST /api/parent/pin/reset/request   -> { sent, email, expiresAt }
+POST /api/parent/pin/reset/confirm   { code, pin }
+```
+
+Set these on the host (or in `server/.env`):
+
+```
+RESEND_API_KEY=re_...
+PARENT_EMAIL_FROM=kalquira <noreply@your-domain.example>
+```
+
+Mail is sent through [Resend](https://resend.com)'s HTTP API, so no extra npm
+dependency is needed. Verify a sending domain first; `onboarding@resend.dev`
+only delivers to the Resend account owner's address. Without a key the reset
+route answers **503** rather than pretending a code was sent — in development
+the message is printed to the server console so the flow can still be tested.
+
 ### 5. Purchases (Google Play Billing)
 
 Digital access is sold as seven **Google Play subscriptions** and one
@@ -387,6 +418,12 @@ The same operations remain available from the CLI in section 2.
 | `POST /api/push/register` | owner only | register the owner's device for request alerts |
 | `POST /api/push/unregister` | owner only | stop alerts on that device (sign-out) |
 | `GET /api/push/devices` | owner only | number of registered owner devices |
+| `GET /api/parent/pin/status` | signed-in user | whether a parent PIN exists and whether the gate is locked |
+| `POST /api/parent/pin/setup` | signed-in user | create the first parent PIN (stored as a salted scrypt hash) |
+| `POST /api/parent/pin/verify` | signed-in user | check a PIN, with a 5-attempt lockout |
+| `POST /api/parent/pin/change` | signed-in user | replace a known PIN (old PIN required) |
+| `POST /api/parent/pin/reset/request` | signed-in user | email a 6-digit reset code to the verified address |
+| `POST /api/parent/pin/reset/confirm` | signed-in user | validate the code and set the new PIN |
 
 ## 2b. Cloud test series
 
@@ -507,6 +544,8 @@ Set these environment variables on the host:
 | `ACCESS_DAYS` | `365` |
 | `OFFLINE_DAYS` | `7` — how long a downloaded paper pack stays usable |
 | `CONTENT_SIGNING_SECRET` | 64 hex chars; signs offline test-paper licences |
+| `RESEND_API_KEY` | Resend API key used to email parent PIN reset codes |
+| `PARENT_EMAIL_FROM` | verified sender, e.g. `kalquira <noreply@your-domain.example>` |
 | `PUBLIC_URL` | `https://your-service.example.com` |
 | `FIREBASE_SERVICE_ACCOUNT_JSON` | the whole service-account JSON, one line |
 | `PUSH_TOKENS_FILE` | optional path for owner push tokens (default `server/data/push-tokens.json`) |

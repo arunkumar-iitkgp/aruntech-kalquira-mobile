@@ -4,6 +4,7 @@ import { PageWrap, ProgressBar, Screen } from '@/components/ui';
 import { CLASS_GRADES, summarizeChild } from '@/lib/analytics';
 import { classLabel, useChildren } from '@/lib/children';
 import { useProgress } from '@/lib/progress';
+import { useTabBarClearance } from '@/lib/tabBar';
 import { classInfo, colors, shadow } from '@/theme';
 
 const MILESTONES = [
@@ -21,6 +22,7 @@ const MILESTONES = [
 export default function RewardsScreen() {
   const { activeChild } = useChildren();
   const { stateFor } = useProgress();
+  const tabBarSpace = useTabBarClearance();
   const summary = summarizeChild(stateFor(activeChild?.id ?? null));
   const next = MILESTONES.find((badge) => summary.stars < badge.at);
   const previousAt = [...MILESTONES].reverse().find((badge) => summary.stars >= badge.at)?.at ?? 0;
@@ -28,7 +30,10 @@ export default function RewardsScreen() {
 
   return (
     <Screen>
-      <ScrollView contentContainerStyle={styles.scroll} showsVerticalScrollIndicator={false}>
+      <ScrollView
+        contentContainerStyle={[styles.scroll, { paddingBottom: tabBarSpace }]}
+        showsVerticalScrollIndicator={false}
+      >
         <PageWrap>
           <View style={styles.header}>
             <Text style={styles.kicker}>KALQUIRA</Text>
@@ -122,7 +127,6 @@ export default function RewardsScreen() {
 const styles = StyleSheet.create({
   scroll: {
     paddingTop: 10,
-    paddingBottom: 28,
   },
   header: {
     marginBottom: 16,

@@ -31,6 +31,7 @@ import {
   googleSignInAvailable,
   requestGoogleIdToken,
 } from '@/lib/google-signin';
+import { lockParentSession } from '@/lib/parentPin';
 import { unregisterOwnerPush } from '@/lib/push';
 import { ENTITLEMENT_CACHE_KEY } from '@/lib/storageKeys';
 
@@ -187,6 +188,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     // The trial and the stars belong to the device, not the account, so only
     // the account's cache is removed here.
     await AsyncStorage.removeItem(ENTITLEMENT_CACHE_KEY).catch(() => {});
+    lockParentSession();
     setAccountDeleted(true);
     await forgetGoogleAccount();
     await firebaseSignOut(firebaseAuth);
@@ -211,6 +213,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     }
 
     await firebaseSignOut(firebaseAuth);
+    // A new sign-in must pass the parent gate again.
+    lockParentSession();
     // Firebase has cleared the session; update the app state directly too, so
     // the login screen appears even if a delayed listener event is missed.
     setUser(null);

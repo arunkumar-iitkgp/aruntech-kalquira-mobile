@@ -1,6 +1,8 @@
-import { useState } from 'react';
+import { useState, useSyncExternalStore } from 'react';
 import { Alert, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
+import { ParentGate } from '@/components/ParentGate';
 import { PageWrap, Screen, TopBar } from '@/components/ui';
+import { isParentSessionUnlocked, subscribeParentSession } from '@/lib/parentPin';
 import { useProgress } from '@/lib/progress';
 import { clearTracingProgress } from '@/lib/tracingProgress';
 import {
@@ -26,8 +28,24 @@ export default function ChildrenScreen() {
     lockedChildIds,
   } = useChildren();
   const { forgetChild } = useProgress();
+  const unlocked = useSyncExternalStore(
+    subscribeParentSession,
+    isParentSessionUnlocked,
+    isParentSessionUnlocked,
+  );
   const [newName, setNewName] = useState('');
   const [newGrade, setNewGrade] = useState<ChildGrade>(1);
+
+  // Renaming, adding and deleting profiles changes who the app is for, so it
+  // sits behind the same server-checked parent PIN as the Parent tab.
+  if (!unlocked) {
+    return (
+      <Screen>
+        <TopBar title="Children" subtitle="Parents only" />
+        <ParentGate title="Parents only" />
+      </Screen>
+    );
+  }
 
   return (
     <Screen>

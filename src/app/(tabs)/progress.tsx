@@ -6,6 +6,7 @@ import { CLASS_GRADES, formatDuration, summarizeChild } from '@/lib/analytics';
 import { classLabel, useChildren } from '@/lib/children';
 import { useProgress } from '@/lib/progress';
 import { readTracingProgress, tracedCount } from '@/lib/tracingProgress';
+import { useTabBarClearance } from '@/lib/tabBar';
 import { classInfo, colors, shadow } from '@/theme';
 
 /**
@@ -15,6 +16,7 @@ import { classInfo, colors, shadow } from '@/theme';
 export default function ProgressScreen() {
   const { activeChild } = useChildren();
   const { stateFor } = useProgress();
+  const tabBarSpace = useTabBarClearance();
   const summary = summarizeChild(stateFor(activeChild?.id ?? null));
   const childId = activeChild?.id ?? null;
   const [tracedByChild, setTracedByChild] = useState<Record<string, number>>({});
@@ -41,7 +43,10 @@ export default function ProgressScreen() {
 
   return (
     <Screen>
-      <ScrollView contentContainerStyle={styles.scroll} showsVerticalScrollIndicator={false}>
+      <ScrollView
+        contentContainerStyle={[styles.scroll, { paddingBottom: tabBarSpace }]}
+        showsVerticalScrollIndicator={false}
+      >
         <PageWrap>
           <View style={styles.header}>
             <Text style={styles.kicker}>KALQUIRA</Text>
@@ -176,7 +181,6 @@ function Stat({
 const styles = StyleSheet.create({
   scroll: {
     paddingTop: 10,
-    paddingBottom: 28,
   },
   header: {
     marginBottom: 16,

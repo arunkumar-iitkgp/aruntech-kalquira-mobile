@@ -32,6 +32,16 @@ import {
   verifyOfflinePack,
 } from './content.mjs';
 import { addPushToken, notifyOwnersOfRequest, pushTokenCount, removePushToken } from './push.mjs';
+import {
+  changeParentPin,
+  confirmParentPinReset,
+  deleteParentPin,
+  ParentPinError,
+  parentPinStatus,
+  requestParentPinReset,
+  setupParentPin,
+  verifyParentPin,
+} from './parentPin.mjs';
 import { PlayError, verifyPlayPurchase } from './play.mjs';
 
 /**
@@ -236,11 +246,13 @@ app.post('/api/access/request', requireUser, async (req, res) => {
 app.post('/api/account/delete', requireUser, async (req, res) => {
   const { uid } = req.firebaseUser;
   try {
-    // Remove the entitlement document and its purchase links first; the
-    // account's auth record is the last thing to go, so a retry can finish.
+    // Remove the entitlement document, its purchase links and the parent PIN
+    // first; the account's auth record is the last thing to go, so a retry can
+    // finish.
     await deleteEntitlement(uid).catch((error) => {
       console.warn('entitlement delete failed', uid, error.message);
     });
+    await deleteParentPin(uid);
     await adminAuth().deleteUser(uid);
     console.log('account deleted', uid);
     res.json({ deleted: true });
@@ -248,6 +260,100 @@ app.post('/api/account/delete', requireUser, async (req, res) => {
     if (error?.code === 'auth/user-not-found') return res.json({ deleted: true });
     console.error('account delete failed', uid, error);
     res.status(500).json({ error: 'Could not delete the account. Please try again.' });
+  }
+});
+
+/*
+ * Parent controls.
+ *
+ * The parent PIN is set, checked and reset only here. Firestore holds a salted
+ * scrypt hash, never the PIN, and every route is bound to the caller's own
+ * Firebase ID token, so one household can never touch another's PIN. Attempt
+ * limits and reset-code expiry are enforced server-side.
+ */
+function sendParentError(res, error, fallback) {
+  if (error instanceof ParentPinError) {
+    return res.status(error.status).json({ error: error.message, code: error.code });
+  }
+  console.error('parent pin failed', error);
+  return res.status(500).json({ error: fallback });
+}
+
+/** Whether this account has a PIN, and whether the gate is locked right now. */
+app.get('/api/parent/pin/status', requireUser, async (req, res) => {
+  try {
+    const user = await adminAuth().getUser(req.firebaseUser.uid);
+    res.setHeader('Cache-Control', 'no-store');
+    res.json(await parentPinStatus(user.uid, user.email ?? null));
+  } catch (error) {
+    sendParentError(res, error, 'Could not check the parent PIN. Please try again.');
+  }
+});
+
+/** Creates the first PIN for this account. */
+app.post('/api/parent/pin/setup', requireUser, async (req, res) => {
+  try {
+    const user = await adminAuth().getUser(req.firebaseUser.uid);
+    res.json(await setupParentPin(user.uid, user.email ?? null, req.body?.pin));
+  } catch (error) {
+    sendParentError(res, error, 'Could not save the parent PIN. Please try again.');
+  }
+});
+
+/** Checks a PIN. The client only keeps an in-memory unlock flag. */
+app.post('/api/parent/pin/verify', requireUser, async (req, res) => {
+  try {
+    const result = await verifyParentPin(req.firebaseUser.uid, req.body?.pin);
+    res.setHeader('Cache-Control', 'no-store');
+    res.json({ ...result, verifiedAt: Date.now() });
+  } catch (error) {
+    sendParentError(res, error, 'Could not check the parent PIN. Please try again.');
+  }
+});
+
+/** Changes a known PIN from an already unlocked parent session. */
+app.post('/api/parent/pin/change', requireUser, async (req, res) => {
+  try {
+    res.json(
+      await changeParentPin(
+        req.firebaseUser.uid,
+        req.body?.currentPin,
+        req.body?.pin,
+      ),
+    );
+  } catch (error) {
+    sendParentError(res, error, 'Could not change the parent PIN. Please try again.');
+  }
+});
+
+/** Emails a short-lived, single-use reset code to the verified address. */
+app.post('/api/parent/pin/reset/request', requireUser, async (req, res) => {
+  try {
+    const user = await adminAuth().getUser(req.firebaseUser.uid);
+    const result = await requestParentPinReset(
+      user.uid,
+      user.email ?? req.firebaseUser.email ?? null,
+      user.emailVerified,
+    );
+    res.setHeader('Cache-Control', 'no-store');
+    res.json(result);
+  } catch (error) {
+    sendParentError(res, error, 'Could not send the reset code. Please try again.');
+  }
+});
+
+/** Checks the emailed code and sets the new PIN in one step. */
+app.post('/api/parent/pin/reset/confirm', requireUser, async (req, res) => {
+  try {
+    res.json(
+      await confirmParentPinReset(
+        req.firebaseUser.uid,
+        req.body?.code,
+        req.body?.pin,
+      ),
+    );
+  } catch (error) {
+    sendParentError(res, error, 'Could not reset the parent PIN. Please try again.');
   }
 });
 
