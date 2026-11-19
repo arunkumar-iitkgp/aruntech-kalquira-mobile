@@ -1,6 +1,8 @@
 import { useEffect, useState, type ReactNode } from 'react';
 import {
   ActivityIndicator,
+  KeyboardAvoidingView,
+  Platform,
   Pressable,
   ScrollView,
   StyleSheet,
@@ -247,7 +249,13 @@ export function ParentGate({
     );
   }
 
-  const heading = title ?? (mode === 'create' ? 'Create a parent PIN' : 'Parents only');
+  const heading =
+    title ??
+    (mode === 'create'
+      ? 'Create a parent PIN'
+      : mode === 'reset'
+        ? 'Reset parent PIN'
+        : 'Parents only');
   const body =
     mode === 'create'
       ? 'Choose a 4-digit PIN. It is stored as a secure hash on the kalquira server, never on this device, so only you can open parent controls.'
@@ -278,6 +286,7 @@ export function ParentGate({
               }}
               onSubmit={unlock}
               label="Parent PIN"
+              placeholder="Parent PIN"
             />
             <Pressable
               accessibilityRole="button"
@@ -315,6 +324,7 @@ export function ParentGate({
                 setError(null);
               }}
               label="New parent PIN"
+              placeholder="Choose a 4-digit PIN"
             />
             <PinInput
               value={confirmPin}
@@ -324,6 +334,7 @@ export function ParentGate({
               }}
               onSubmit={createPin}
               label="Confirm parent PIN"
+              placeholder="Repeat the PIN"
             />
             <Text style={styles.hint}>
               Avoid 1234 or repeated digits — they are the first a child tries.
@@ -375,7 +386,7 @@ export function ParentGate({
                   placeholderTextColor={colors.muted}
                   keyboardType="number-pad"
                   maxLength={6}
-                  style={[styles.input, styles.codeInput]}
+                  style={[styles.input, code.length > 0 && styles.inputFilled]}
                   accessibilityLabel="Email reset code"
                 />
                 <PinInput
@@ -385,6 +396,7 @@ export function ParentGate({
                     setError(null);
                   }}
                   label="New parent PIN"
+                  placeholder="New 4-digit PIN"
                 />
                 <PinInput
                   value={confirmPin}
@@ -394,6 +406,7 @@ export function ParentGate({
                   }}
                   onSubmit={confirmReset}
                   label="Confirm new parent PIN"
+                  placeholder="Repeat the new PIN"
                 />
                 <Pressable
                   accessibilityRole="button"
@@ -463,14 +476,19 @@ export function ParentGate({
 /** Centres the card and scrolls it when a small screen cannot fit it. */
 function GateFrame({ children }: { children: ReactNode }) {
   return (
-    <ScrollView
-      style={styles.gateScroll}
-      contentContainerStyle={styles.gateContent}
-      keyboardShouldPersistTaps="handled"
-      showsVerticalScrollIndicator={false}
+    <KeyboardAvoidingView
+      style={styles.gateKeyboard}
+      behavior={Platform.OS === 'ios' ? 'padding' : undefined}
     >
-      {children}
-    </ScrollView>
+      <ScrollView
+        style={styles.gateScroll}
+        contentContainerStyle={styles.gateContent}
+        keyboardShouldPersistTaps="handled"
+        showsVerticalScrollIndicator={false}
+      >
+        {children}
+      </ScrollView>
+    </KeyboardAvoidingView>
   );
 }
 
@@ -479,30 +497,37 @@ function PinInput({
   onChangeText,
   onSubmit,
   label,
+  placeholder = '4-digit PIN',
 }: {
   value: string;
   onChangeText: (value: string) => void;
   onSubmit?: () => void;
   label: string;
+  placeholder?: string;
 }) {
   return (
     <TextInput
       value={value}
       onChangeText={(next) => onChangeText(next.replace(/[^0-9]/g, '').slice(0, 4))}
       onSubmitEditing={onSubmit}
-      placeholder="4-digit PIN"
+      placeholder={placeholder}
       placeholderTextColor={colors.muted}
       keyboardType="number-pad"
       secureTextEntry
       maxLength={4}
       returnKeyType="done"
-      style={styles.input}
+      // Only space the digits out once they are typed; the placeholder stays
+      // readable instead of looking like "4 - d i g i t  P I N".
+      style={[styles.input, value.length > 0 && styles.inputFilled]}
       accessibilityLabel={label}
     />
   );
 }
 
 const styles = StyleSheet.create({
+  gateKeyboard: {
+    flex: 1,
+  },
   gateScroll: {
     flex: 1,
   },
@@ -553,10 +578,9 @@ const styles = StyleSheet.create({
     fontWeight: '900',
     color: colors.ink,
     textAlign: 'center',
-    letterSpacing: 8,
   },
-  codeInput: {
-    letterSpacing: 6,
+  inputFilled: {
+    letterSpacing: 8,
   },
   hint: {
     fontSize: 11,

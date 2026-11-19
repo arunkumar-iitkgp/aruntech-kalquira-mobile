@@ -379,7 +379,6 @@ const styles = StyleSheet.create({
     fontWeight: '900',
     color: colors.ink,
     textAlign: 'center',
-    letterSpacing: 8,
   },
   scroll: {
     paddingTop: 10,

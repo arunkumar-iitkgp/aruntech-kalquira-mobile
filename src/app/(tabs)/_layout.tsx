@@ -1,5 +1,5 @@
 import { Tabs } from 'expo-router';
-import { Platform, StyleSheet, Text } from 'react-native';
+import { Platform, StyleSheet, Text, useWindowDimensions } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { colors } from '@/theme';
 import {
@@ -25,6 +25,10 @@ function TabIcon({ glyph, focused }: { glyph: string; focused: boolean }) {
  */
 export default function TabsLayout() {
   const insets = useSafeAreaInsets();
+  const { width } = useWindowDimensions();
+  // Full-width minus the side margins on a phone; capped and centred on a
+  // tablet so the capsule still sits inside the page content.
+  const barWidth = Math.min(width - TAB_BAR_SIDE_MARGIN * 2, 560);
 
   return (
     <Tabs
@@ -42,6 +46,8 @@ export default function TabsLayout() {
             // and the iOS home indicator whether the system bars are shown or
             // hidden.
             bottom: insets.bottom + TAB_BAR_BOTTOM_GAP,
+            width: barWidth,
+            left: (width - barWidth) / 2,
           },
         ],
         sceneStyle: { backgroundColor: colors.bg },
@@ -86,8 +92,6 @@ export default function TabsLayout() {
 const styles = StyleSheet.create({
   bar: {
     position: 'absolute',
-    left: TAB_BAR_SIDE_MARGIN,
-    right: TAB_BAR_SIDE_MARGIN,
     height: TAB_BAR_HEIGHT,
     backgroundColor: colors.card,
     borderTopWidth: 0,
