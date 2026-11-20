@@ -642,25 +642,6 @@ export default function PaywallScreen() {
               </Pressable>
             )}
           </View>
-
-          <View style={styles.privacyBox}>
-            <Text style={styles.privacyTitle}>Your data</Text>
-            <Text style={styles.privacyText}>
-              Signing in shares your Google name and email. Your account stores that sign-in, the
-              plans unlocked on it and any request you send to the owner. There are no ads and no
-              analytics.
-            </Text>
-            <Text style={styles.privacyText}>
-              Downloaded test papers are stored on this device with an expiry date, so they can be
-              used offline without a connection. Deleting your account removes your email and the
-              plans unlocked on it for good.
-            </Text>
-            <Text style={styles.privacyText}>
-              Stars, best scores and the free games you have played are saved only on this device,
-              so they stay after deletion. Uninstalling the app or clearing its data removes them.
-              Payment receipts stay with Google Play as the law requires.
-            </Text>
-          </View>
         </PageWrap>
       </ScrollView>
 
@@ -1138,24 +1119,5 @@ const styles = StyleSheet.create({
     fontSize: 13,
     fontWeight: '800',
     color: colors.ink,
-  },
-  privacyBox: {
-    marginTop: 16,
-    padding: 16,
-    borderRadius: 18,
-    backgroundColor: colors.card,
-    borderWidth: 1,
-    borderColor: colors.line,
-    gap: 8,
-  },
-  privacyTitle: {
-    fontSize: 14,
-    fontWeight: '900',
-    color: colors.ink,
-  },
-  privacyText: {
-    fontSize: 12,
-    lineHeight: 18,
-    color: colors.muted,
   },
 });

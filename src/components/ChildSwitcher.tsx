@@ -6,6 +6,8 @@ import { colors, shadow } from '@/theme';
 /**
  * The profiles on this account, as tappable chips. Switching here changes the
  * active child for the whole app, so every screen shows that child's record.
+ * Tapping the profile that is already active opens the profile screen, where
+ * the child's name and class can be edited or another child picked.
  */
 export function ChildSwitcher({ subtitle = 'Playing as' }: { subtitle?: string }) {
   const router = useRouter();
@@ -41,11 +43,21 @@ export function ChildSwitcher({ subtitle = 'Playing as' }: { subtitle?: string }
               accessibilityRole="button"
               accessibilityState={{ selected: active, disabled: locked }}
               accessibilityLabel={`${child.name}, ${classLabel(child.grade)}${
-                active ? ', selected' : locked ? ', locked on the Single class plan' : ''
+                active
+                  ? ', selected. Opens the profile screen to edit or switch'
+                  : locked
+                    ? ', locked on the Single class plan'
+                    : ''
               }`}
               onPress={() => {
                 if (locked) {
                   router.push('/paywall');
+                  return;
+                }
+                // The active profile is already the child being played as, so
+                // its tap goes to the profile screen instead of doing nothing.
+                if (active) {
+                  router.push('/children');
                   return;
                 }
                 switchChild(child.id);
@@ -69,6 +81,7 @@ export function ChildSwitcher({ subtitle = 'Playing as' }: { subtitle?: string }
                 >
                   {locked ? '🔒 ' : ''}
                   {child.name}
+                  {active ? ' ✎' : ''}
                 </Text>
                 <Text
                   style={[styles.grade, active && styles.gradeActive, locked && styles.nameLocked]}

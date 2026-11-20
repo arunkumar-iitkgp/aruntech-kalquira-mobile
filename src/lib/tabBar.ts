@@ -16,6 +16,9 @@ export const TAB_BAR_BOTTOM_GAP = 12;
 /** Side margins that detach the capsule from the screen edges. */
 export const TAB_BAR_SIDE_MARGIN = 16;
 
+/** Widest the capsule ever gets, so it stays a capsule on tablets. */
+export const TAB_BAR_MAX_WIDTH = 560;
+
 /** Rounded corners of the capsule. */
 export const TAB_BAR_RADIUS = 30;
 

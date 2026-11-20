@@ -2,6 +2,7 @@ import { useLocalSearchParams, useRouter } from 'expo-router';
 import { useMemo, useState } from 'react';
 import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { LockedView } from '@/components/LockedView';
+import { Confetti } from '@/components/Confetti';
 import { ShapeGlyph } from '@/components/ShapeGlyph';
 import { PageWrap, ProgressBar, Screen, StarRow, TopBar } from '@/components/ui';
 import { ACTIVITIES } from '@/data/activities';
@@ -78,6 +79,9 @@ export default function ShapePickerScreen() {
   };
 
   if (finished) {
+    // 9 or 10 out of 10 is the 3-star score, and the only one worth confetti.
+    const highScore = score / TOTAL >= 0.9;
+
     return (
       <Screen>
         <TopBar title={meta.title} subtitle={`Class ${grade}`} accent={meta.color} />
@@ -124,6 +128,11 @@ export default function ShapePickerScreen() {
             </View>
           </PageWrap>
         </ScrollView>
+        {highScore ? (
+          <View pointerEvents="none" style={styles.confetti}>
+            <Confetti animated count={40} />
+          </View>
+        ) : null}
       </Screen>
     );
   }
@@ -342,21 +351,27 @@ const styles = StyleSheet.create({
     marginTop: 16,
   },
   primary: {
-    borderRadius: 18,
-    paddingVertical: 16,
+    alignSelf: 'stretch',
+    justifyContent: 'center',
+    minHeight: 64,
+    borderRadius: 22,
+    paddingVertical: 20,
     paddingHorizontal: 22,
     alignItems: 'center',
   },
   primaryText: {
     color: '#FFFFFF',
-    fontSize: 16,
-    fontWeight: '800',
+    fontSize: 18,
+    fontWeight: '900',
   },
   secondary: {
-    borderRadius: 18,
-    paddingVertical: 15,
+    justifyContent: 'center',
+    minHeight: 60,
+    borderRadius: 22,
+    paddingVertical: 18,
+    paddingHorizontal: 22,
     alignItems: 'center',
-    marginTop: 10,
+    marginTop: 12,
     alignSelf: 'stretch',
     backgroundColor: colors.bg,
     borderWidth: 2,
@@ -364,7 +379,7 @@ const styles = StyleSheet.create({
   },
   secondaryText: {
     color: colors.ink,
-    fontSize: 15,
+    fontSize: 17,
     fontWeight: '800',
   },
   pressed: {
@@ -403,5 +418,13 @@ const styles = StyleSheet.create({
     textAlign: 'center',
     marginTop: 6,
     marginBottom: 18,
+  },
+  confetti: {
+    position: 'absolute',
+    top: 0,
+    right: 0,
+    bottom: 0,
+    left: 0,
+    zIndex: 30,
   },
 });

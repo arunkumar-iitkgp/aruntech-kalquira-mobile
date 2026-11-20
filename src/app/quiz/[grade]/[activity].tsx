@@ -84,16 +84,8 @@ export default function QuizScreen() {
     const stars = starsForScore(score, total);
     const message =
       stars === 3 ? 'Superstar! Almost perfect! 🌟' : stars === 2 ? 'Great work! Keep going! 💪' : 'Good try! Practise again! 🌱';
-
-    let celebrationComponent = null;
-    if (stars === 3) {
-      celebrationComponent = (
-        <Confetti
-          count={50}
-          colors={['#FF6B6B', '#F59F00', '#2F9E44', '#1C7ED6', '#7048E8']}
-        />
-      );
-    }
+    // 9 or 10 out of 10 is the 3-star score, and the only one worth confetti.
+    const highScore = total > 0 && score / total >= 0.9;
 
     return (
       <Screen>
@@ -117,7 +109,6 @@ export default function QuizScreen() {
                 {score} / {total} correct
               </Text>
               <Text style={styles.resultMessage}>{message}</Text>
-              {celebrationComponent}
 
               <Pressable
                 accessibilityRole="button"
@@ -143,6 +134,13 @@ export default function QuizScreen() {
             </View>
           </PageWrap>
         </ScrollView>
+        {highScore ? (
+          // Above the card so the pieces fall over the whole screen, and out of
+          // the way of taps on the buttons underneath.
+          <View pointerEvents="none" style={styles.confetti}>
+            <Confetti animated count={40} />
+          </View>
+        ) : null}
       </Screen>
     );
   }
@@ -393,27 +391,35 @@ const styles = StyleSheet.create({
     marginBottom: 12,
   },
   primaryButton: {
-    borderRadius: 18,
-    paddingVertical: 16,
+    alignSelf: 'stretch',
+    justifyContent: 'center',
+    minHeight: 64,
+    borderRadius: 22,
+    paddingVertical: 20,
+    paddingHorizontal: 22,
     alignItems: 'center',
   },
   primaryButtonText: {
     color: '#FFFFFF',
-    fontSize: 16,
-    fontWeight: '800',
+    fontSize: 18,
+    fontWeight: '900',
   },
   secondaryButton: {
-    borderRadius: 18,
-    paddingVertical: 15,
+    alignSelf: 'stretch',
+    justifyContent: 'center',
+    minHeight: 60,
+    borderRadius: 22,
+    paddingVertical: 18,
+    paddingHorizontal: 22,
     alignItems: 'center',
-    marginTop: 10,
+    marginTop: 12,
     backgroundColor: colors.card,
     borderWidth: 2,
     borderColor: colors.line,
   },
   secondaryButtonText: {
     color: colors.ink,
-    fontSize: 15,
+    fontSize: 17,
     fontWeight: '800',
   },
   hint: {
@@ -467,5 +473,13 @@ const styles = StyleSheet.create({
     textAlign: 'center',
     marginTop: 6,
     marginBottom: 22,
+  },
+  confetti: {
+    position: 'absolute',
+    top: 0,
+    right: 0,
+    bottom: 0,
+    left: 0,
+    zIndex: 30,
   },
 });
