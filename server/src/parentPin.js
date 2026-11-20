@@ -1,6 +1,6 @@
 import crypto from 'node:crypto';
-import { getFirestore } from 'firebase-admin/firestore';
-import { adminApp } from './firebase.mjs';
+import { optionalBinding } from './lib/config.js';
+import { firestore } from './lib/firestore.js';
 
 /**
  * Parent controls, one Firestore document per account:
@@ -40,7 +40,7 @@ export class ParentPinError extends Error {
   }
 }
 
-const db = () => getFirestore(adminApp());
+const db = () => firestore();
 const refFor = (uid) => db().collection(PARENT_CONTROLS).doc(String(uid));
 const now = () => Date.now();
 
@@ -351,15 +351,16 @@ export async function deleteParentPin(uid) {
 
 /**
  * Sends mail through Resend's HTTP API (no extra dependency). Without a key the
- * server refuses resets rather than pretending they were sent; in development
- * it prints the message to the console so the flow can be tested without mail.
+ * server refuses resets rather than pretending they were sent; in local
+ * development it prints the message to the console so the flow can be tested
+ * without mail.
  */
 async function sendParentEmail({ to, subject, text }) {
-  const apiKey = process.env.RESEND_API_KEY;
-  const from = process.env.PARENT_EMAIL_FROM ?? 'kalquira <onboarding@resend.dev>';
+  const apiKey = optionalBinding('RESEND_API_KEY');
+  const from = optionalBinding('PARENT_EMAIL_FROM') || 'kalquira <onboarding@resend.dev>';
 
   if (!apiKey) {
-    if (process.env.NODE_ENV !== 'production') {
+    if (optionalBinding('ENVIRONMENT') !== 'production') {
       console.log(`[parent-pin] no RESEND_API_KEY; would email ${to}\n${subject}\n${text}`);
       return;
     }

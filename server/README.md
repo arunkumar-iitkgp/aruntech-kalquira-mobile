@@ -259,9 +259,9 @@ GOOGLE_PLAY_PACKAGE_NAME=com.yourname.kidsplay
 
 The service account lives in Google Cloud; in Play Console → Users and
 permissions give it access to read purchases (*View financial data* or a role
-that includes it). Put the JSON on one line in the host's environment. Then
-point the app at this server with `EXPO_PUBLIC_PAYMENT_SERVER_URL` (already set
-in `eas.json` and both Android workflows).
+that includes it). Add it to the Worker as the `GOOGLE_PLAY_SERVICE_ACCOUNT_JSON`
+secret (see §4.2). Then point the app at this server with
+`EXPO_PUBLIC_PAYMENT_SERVER_URL` (set in `eas.json` and both Android workflows).
 
 ## Secrets — read this once
 
@@ -269,11 +269,12 @@ in `eas.json` and both Android workflows).
 | --- | --- |
 | `google-services.json` | In the repo and inside the APK. It is client config, not a secret. |
 | `kidsplay-*-firebase-adminsdk-*.json` | **Server/CLI only.** It grants full control of the Firebase project. |
-| `GOOGLE_PLAY_SERVICE_ACCOUNT_JSON` | `server/.env` (or the host's env vars) only. It can read Play purchases; it is never part of the app. |
+| `GOOGLE_PLAY_SERVICE_ACCOUNT_JSON` | A Cloudflare Worker secret (`wrangler secret put`) only. It can read Play purchases; it is never part of the app. |
 
-`*adminsdk*.json`, `service-account*.json` and `.env` are gitignored. The admin key
-is read from `GOOGLE_APPLICATION_CREDENTIALS` (or `FIREBASE_SERVICE_ACCOUNT_JSON`
-on a host) and is never imported by app code — the exported bundle contains no
+`*adminsdk*.json`, `service-account*.json`, `.env` and `.dev.vars` are gitignored.
+The Worker reads both keys from its secret bindings. The owner CLI reads the
+Firebase key from `GOOGLE_APPLICATION_CREDENTIALS` (a file path on your machine).
+Neither key is ever imported by app code — the exported bundle contains no
 service-account material.
 
 ## Project layout
@@ -308,7 +309,10 @@ src/app/login.tsx        Sign-in screen
 src/app/paywall.tsx      Unlock screen (price and payment only)
 src/app/access.tsx       Separate page to ask the owner for full access
 src/app/requests.tsx     Owner-only queue of pending access requests
-server/                  Google Play verification + Firebase Admin service
+server/                  Cloudflare Worker: Play verification + entitlements
+server/src/index.js      itty-router routes on the Fetch API
+server/src/lib/          Firestore REST, Firebase Auth REST, FCM, Google OAuth
+server/wrangler.jsonc    Worker name, entry point and non-secret vars
 server/scripts/admin.mjs Owner CLI: grant / revoke / show / list
 src/components/ui.tsx    Shared screen, top bar, stars and progress bar
 src/theme.ts             Colours and class metadata
@@ -516,53 +520,99 @@ reserved forever, so it is only accepted on restore for purchases made before th
 rename. Nursery writes a single-class purchase with the `nursery` grade either
 way, so one reader serves both. A–C, a–c and 1–3 stay free for everyone.
 
-## 4. Deploy
+## 4. Deploy — Cloudflare Workers
 
-Any host that runs Node 20+ and gives you an HTTPS URL works (Render, Railway,
-Fly.io, a VPS). Vercel also works with the included `api/index.mjs` wrapper.
+The server runs as one Cloudflare Worker (`server/src/index.js`), using
+`itty-router` on the Fetch API. There is no Node runtime, no Express and no Vercel
+project involved: Firebase is reached over its REST APIs with a service-account
+OAuth token minted by Web Crypto-compatible `node:crypto`, and `firebase-admin`
+is gone.
 
-> **Redeploy after pulling server changes.** The app talks to the deployed build,
-> not this folder. If `/health` and `/api/admin/users` work but a newer route
-> answers **404**, the host is running an older server. Redeploy the `server/`
-> directory:
->
-> ```bash
-> cd server
-> npx vercel@latest --prod      # once linked to the kalquira-payments project
-> ```
->
-> Or commit and push the `server/` changes if the Vercel project is connected to
-> the repository. Cloud test papers and offline downloads only exist in the
-> newer server code.
+### 4.1 One-time setup
 
-Set these environment variables on the host:
+```bash
+cd server
+npm install                  # itty-router + the wrangler CLI
+npx wrangler login           # opens the browser; or set CLOUDFLARE_API_TOKEN
+```
 
-| Variable | Value |
+`wrangler.jsonc` holds the Worker name (`kalquira-payments`), the entry point and
+the **non-secret** configuration (`vars`). The defaults in that file match the
+current app: package `com.yourname.kidsplay`, Firebase project
+`kidsplay-a7433`, owner email and plan lengths.
+
+### 4.2 Secrets (never committed)
+
+Each of these is a Worker secret. `wrangler` prompts for the value; paste it, or
+pipe a file in with `<`, which keeps the JSON on one line automatically:
+
+```bash
+cd server
+npx wrangler secret put FIREBASE_SERVICE_ACCOUNT_JSON < /path/to/kidsplay-firebase-adminsdk.json
+npx wrangler secret put GOOGLE_PLAY_SERVICE_ACCOUNT_JSON < /path/to/play-service-account.json
+npx wrangler secret put RTDN_WEBHOOK_SECRET
+npx wrangler secret put CONTENT_SIGNING_SECRET
+npx wrangler secret put RESEND_API_KEY
+npx wrangler secret list      # shows the names, never the values
+```
+
+| Secret | Purpose |
 | --- | --- |
-| `GOOGLE_PLAY_SERVICE_ACCOUNT_JSON` | Play Developer API service-account JSON, one line |
-| `GOOGLE_PLAY_PACKAGE_NAME` | `com.yourname.kidsplay` |
-| `ACCESS_DAYS` | `365` |
-| `OFFLINE_DAYS` | `7` — how long a downloaded paper pack stays usable |
-| `CONTENT_SIGNING_SECRET` | 64 hex chars; signs offline test-paper licences |
-| `RESEND_API_KEY` | Resend API key used to email parent PIN reset codes |
-| `PARENT_EMAIL_FROM` | verified sender, e.g. `kalquira <noreply@your-domain.example>` |
-| `PUBLIC_URL` | `https://your-service.example.com` |
-| `FIREBASE_SERVICE_ACCOUNT_JSON` | the whole service-account JSON, one line |
-| `PUSH_TOKENS_FILE` | optional path for owner push tokens (default `server/data/push-tokens.json`) |
+| `FIREBASE_SERVICE_ACCOUNT_JSON` | Firestore, Firebase Auth admin calls and FCM push |
+| `GOOGLE_PLAY_SERVICE_ACCOUNT_JSON` | Play Developer API purchase verification |
+| `RTDN_WEBHOOK_SECRET` | the `?token=` in the Pub/Sub push URL; without it `/api/rtdn` answers 503 |
+| `CONTENT_SIGNING_SECRET` | signs offline test-paper licences |
+| `RESEND_API_KEY` | emails parent PIN reset codes; without it resets answer 503 |
+
+Everything else — `GOOGLE_PLAY_PACKAGE_NAME`, `ACCESS_DAYS`, `OFFLINE_DAYS`,
+`OWNER_EMAILS`, `PARENT_EMAIL_FROM`, the public Firebase web config — lives in
+`vars` in `wrangler.jsonc`. For local development copy `.dev.vars.example` to
+`.dev.vars` (gitignored); `wrangler dev` reads it.
+
+### 4.3 Deploy and verify
+
+```bash
+cd server
+npx wrangler deploy           # prints the live https://kalquira-payments.<subdomain>.workers.dev URL
+curl https://<worker-url>/health
+```
+
+`/health` answers `{"ok":true,"store":"google-play","entitlements":"firestore","runtime":"cloudflare-workers"}`.
+A missing binding is logged by name at request time and the route that needs it
+answers 503 with a plain message — a secret is never echoed back to a client.
+
+**RTDN:** in Google Cloud, point the Pub/Sub push subscription at
+`https://<worker-url>/api/rtdn?token=<RTDN_WEBHOOK_SECRET>` (replace the old
+service URL).
+
+**Owner dashboard:** `https://<worker-url>/admin` — sign in with an owner email
+from `OWNER_EMAILS`.
 
 Then point the app at it:
 
 ```json
-// eas.json → build.preview.env
-"EXPO_PUBLIC_PAYMENT_SERVER_URL": "https://your-service.example.com"
+// eas.json → build.preview.env, and .github/workflows/android-*.yml
+"EXPO_PUBLIC_PAYMENT_SERVER_URL": "https://<worker-url>"
 ```
 
-There is no webhook to configure: Google Play holds the purchase until the
-server acknowledges it, and the app re-checks `getAvailablePurchases()` on every
-launch, so a purchase completed while the app was closed is verified and
-acknowledged the next time it opens. If verification cannot reach this server,
-the purchase is left unacknowledged (and therefore refundable by Google) rather
-than granting access that was never checked.
+The live URL is
+`https://kalquira-payments.arunkumar-m20-iitkgp.workers.dev` and is already set in
+`eas.json` (two profiles), both Android workflows and your local, gitignored
+`.env`. No reference to the old Vercel host should remain.
+
+There is no purchase webhook to configure beyond RTDN: Google Play holds the
+purchase until the server acknowledges it, and the app re-checks
+`getAvailablePurchases()` on every launch, so a purchase completed while the app
+was closed is verified and acknowledged the next time it opens. If verification
+cannot reach this server, the purchase is left unacknowledged (and therefore
+refundable by Google) rather than granting access that was never checked.
+
+### 4.4 Retiring the old Vercel project
+
+Only after the Worker answers `/health`, `/api/play/verify` and `/api/rtdn`
+correctly and a purchase round-trip has been tested: delete the
+`kalquira-payments` project in the Vercel dashboard (Project → Settings →
+Delete). Nothing in this repository deploys to Vercel any more.
 
 ## 5. Go-live checklist (Google Play)
 

@@ -1,6 +1,5 @@
 import crypto from 'node:crypto';
-import { getFirestore } from 'firebase-admin/firestore';
-import { adminApp } from './firebase.mjs';
+import { firestore } from './lib/firestore.js';
 
 /**
  * Server-authoritative entitlement records, one Firestore document per account:
@@ -148,7 +147,7 @@ const newRecord = (uid, at, overrides = {}) => ({
   ...overrides,
 });
 
-const db = () => getFirestore(adminApp());
+const db = () => firestore();
 const refFor = (uid) => db().collection(ENTITLEMENTS).doc(String(uid));
 const linkId = (token) =>
   crypto.createHash('sha256').update(String(token)).digest('hex');

@@ -1,0 +1,21 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "kalquira-payments",
+  "main": "src/index.js",
+  "compatibility_date": "2026-11-01",
+  "compatibility_flags": ["nodejs_compat"],
+  "observability": {
+    "enabled": true
+  },
+  "vars": {
+    "GOOGLE_PLAY_PACKAGE_NAME": "com.yourname.kidsplay",
+    "ACCESS_DAYS": "365",
+    "OFFLINE_DAYS": "7",
+    "OWNER_EMAILS": "arunkumar.m20.iitkgp@gmail.com",
+    "PARENT_EMAIL_FROM": "kalquira <onboarding@resend.dev>",
+    "FIREBASE_PROJECT_ID": "kidsplay-a7433",
+    "FIREBASE_API_KEY": "REDACTED-FIREBASE-API-KEY",
+    "FIREBASE_AUTH_DOMAIN": "kidsplay-a7433.firebaseapp.com",
+    "FIREBASE_APP_ID": "1:630725657065:android:541a1181a066c208b1cb78"
+  }
+}

@@ -1,0 +1,746 @@
+import { Router } from 'itty-router';
+import { adminPage } from './adminPage.js';
+import { buildOfflinePack, getPaper, listPapers, offlineDays, publishPaper, verifyOfflinePack } from './content.js';
+import {
+  adminView,
+  consumeAllowance,
+  deleteEntitlement,
+  ensureEntitlement,
+  entitledToClass,
+  getEntitlement,
+  getEntitlementForUser,
+  grantOwnerPlan,
+  listEntitlements,
+  PLAN,
+  revokeAccess,
+  setAccessRequest,
+  syncProfiles,
+} from './entitlement.js';
+import { parseAdminClass, parseGrade } from './grades.js';
+import { AuthError, deleteUser, findUser, getUser, listUsers, verifyIdToken } from './lib/firebaseAuth.js';
+import { configure, isOwnerEmail, optionalBinding } from './lib/config.js';
+import { HttpError } from './lib/errors.js';
+import { bearerToken, errorResponse, html, json, noStore, queryParam, readJson } from './lib/http.js';
+import {
+  changeParentPin,
+  confirmParentPinReset,
+  deleteParentPin,
+  ParentPinError,
+  parentPinStatus,
+  requestParentPinReset,
+  setupParentPin,
+  verifyParentPin,
+} from './parentPin.js';
+import { PlayError, verifyPlayPurchase } from './play.js';
+import { addPushToken, notifyOwnersOfRequest, pushTokenCount, removePushToken } from './push.js';
+import { handleRtdn } from './rtdn.js';
+
+/**
+ * kalquira payment API on Cloudflare Workers.
+ *
+ * The old Express app is ported route for route to Fetch API handlers: the same
+ * paths, request bodies, responses and status codes, so the Android app and the
+ * owner dashboard keep working unchanged.
+ *
+ * Every secret arrives through a Worker binding (`wrangler secret put ...`);
+ * nothing here reads a file, a .env or a hardcoded key.
+ */
+
+const router = Router();
+
+/* ------------------------------------------------------------------ *
+ * Auth guards
+ * ------------------------------------------------------------------ */
+
+async function requireUser(request) {
+  const token = bearerToken(request);
+  if (!token) throw new HttpError('Sign in to continue.', 401, 'unauthorized');
+  try {
+    return await verifyIdToken(token);
+  } catch (error) {
+    if (error instanceof AuthError) {
+      throw new HttpError('Your session expired. Sign in again.', 401, 'unauthorized');
+    }
+    throw error;
+  }
+}
+
+async function requireOwner(request) {
+  const token = bearerToken(request);
+  if (!token) throw new HttpError('Sign in as the owner to continue.', 401, 'unauthorized');
+
+  let user;
+  try {
+    user = await verifyIdToken(token);
+  } catch (error) {
+    if (error instanceof AuthError) {
+      throw new HttpError('Your session expired. Sign in again.', 401, 'unauthorized');
+    }
+    throw error;
+  }
+
+  if (!user.email || !isOwnerEmail(user.email)) {
+    throw new HttpError('Only the app owner can manage access.', 403, 'forbidden');
+  }
+  return user;
+}
+
+/**
+ * Wraps a route so every failure becomes the JSON error shape the app already
+ * handles (and a 5xx never echoes an internal stack or a secret).
+ */
+function handled(fallback, handler) {
+  return async (request) => {
+    try {
+      return await handler(request);
+    } catch (error) {
+      if (error instanceof ParentPinError) {
+        return json({ error: error.message, code: error.code }, error.status);
+      }
+      if (error instanceof PlayError) {
+        return json({ error: error.message }, error.status);
+      }
+      if (error instanceof HttpError) return errorResponse(error);
+      console.error(fallback, error);
+      return json({ error: fallback }, 500);
+    }
+  };
+}
+
+/* ------------------------------------------------------------------ *
+ * Shared shapes
+ * ------------------------------------------------------------------ */
+
+function publicUser(user, entitlement) {
+  return {
+    uid: user.uid,
+    email: user.email ?? null,
+    displayName: user.displayName ?? null,
+    disabled: Boolean(user.disabled),
+    createdAt: user.metadata?.creationTime ?? null,
+    lastSignInAt: user.metadata?.lastSignInTime ?? null,
+    premiumSince: entitlement?.purchasedAt ? Date.parse(entitlement.purchasedAt) : null,
+    premiumVia: entitlement?.source ?? null,
+    ...adminView(entitlement),
+  };
+}
+
+/** Test papers follow the Firestore entitlement, not the signed token claims. */
+async function userEntitledToClass(uid, grade) {
+  const entitlement = await getEntitlement(uid);
+  return entitledToClass(entitlement, grade);
+}
+
+/* ------------------------------------------------------------------ *
+ * Health + owner dashboard
+ * ------------------------------------------------------------------ */
+
+router.get('/health', () =>
+  json({ ok: true, store: 'google-play', entitlements: 'firestore', runtime: 'cloudflare-workers' }),
+);
+
+router.get('/admin', () => html(adminPage()));
+
+/** Number of owner devices registered for alerts; handy for setup checks. */
+router.get(
+  '/api/push/devices',
+  handled('Could not count the owner devices.', async (request) => {
+    await requireOwner(request);
+    return json({ devices: await pushTokenCount() });
+  }),
+);
+
+/** Every account in the Firebase project, with its access state. */
+router.get(
+  '/api/admin/users',
+  handled('Could not load the accounts.', async (request) => {
+    await requireOwner(request);
+
+    const users = [];
+    const entitlements = await listEntitlements();
+    let pageToken;
+    do {
+      const result = await listUsers(1000, pageToken);
+      for (const user of result.users) {
+        const entitlement =
+          entitlements.get(user.uid) ??
+          (await getEntitlementForUser(user.uid, user.customClaims ?? {}));
+        users.push(publicUser(user, entitlement));
+      }
+      pageToken = result.pageToken;
+    } while (pageToken);
+
+    users.sort((a, b) => String(b.lastSignInAt ?? '').localeCompare(String(a.lastSignInAt ?? '')));
+    return json({ users });
+  }),
+);
+
+/* ------------------------------------------------------------------ *
+ * Access requests + account deletion
+ * ------------------------------------------------------------------ */
+
+/**
+ * A signed-in user asks the owner for the full-access plan. Duplicate pending
+ * asks are not created twice.
+ */
+router.post(
+  '/api/access/request',
+  handled('Could not send the request.', async (request) => {
+    const user = await requireUser(request);
+    const body = await readJson(request);
+
+    let grade = null;
+    const rawGrade = body.grade;
+    if (rawGrade !== undefined && rawGrade !== null && rawGrade !== '') {
+      try {
+        grade = parseGrade(rawGrade);
+      } catch (error) {
+        throw new HttpError(error.message, 400);
+      }
+    }
+    const wantsFull = grade === null;
+
+    const account = await getUser(user.uid);
+    const email = account?.email ?? user.email ?? null;
+    const entitlement = await ensureEntitlement({
+      uid: user.uid,
+      email,
+      owner: isOwnerEmail(email),
+      claims: user.customClaims ?? {},
+    });
+
+    if (wantsFull && (entitlement.plan === PLAN.FAMILY || entitlement.plan === PLAN.LIFETIME)) {
+      return json({ ok: true, status: 'approved', plan: 'full' });
+    }
+    if (!wantsFull && entitlement.plan === PLAN.SINGLE && entitlement.classes.includes(grade)) {
+      return json({ ok: true, status: 'approved', plan: 'class', grade });
+    }
+
+    const existing = entitlement.accessRequest;
+    const sameTarget = wantsFull ? existing?.plan === 'full' : existing?.grade === grade;
+    if (existing?.status === 'pending' && sameTarget) {
+      return json({
+        ok: true,
+        status: 'pending',
+        plan: wantsFull ? 'full' : 'class',
+        grade,
+        requestedAt: existing.at ?? null,
+      });
+    }
+    if (existing?.status === 'denied' && Date.now() - Number(existing.at ?? 0) < 10 * 60 * 1000) {
+      throw new HttpError(
+        'The owner just reviewed this account. Please wait a few minutes before asking again.',
+        429,
+      );
+    }
+
+    const requestedAt = Date.now();
+    const pending = {
+      status: 'pending',
+      at: requestedAt,
+      plan: wantsFull ? 'full' : 'class',
+      email,
+    };
+    if (!wantsFull) pending.grade = grade;
+    await setAccessRequest(user.uid, pending);
+
+    // Best effort: the request is already saved, so a push failure only means
+    // the owner sees it on the next refresh instead of instantly.
+    void notifyOwnersOfRequest({
+      email,
+      grade,
+      plan: wantsFull ? 'full' : 'class',
+      requestedAt,
+    });
+
+    return json({
+      ok: true,
+      status: 'pending',
+      plan: wantsFull ? 'full' : 'class',
+      grade,
+      requestedAt,
+    });
+  }),
+);
+
+/**
+ * A signed-in user deletes their own account for good. Only the account named by
+ * the caller's own ID token can be removed.
+ */
+router.post(
+  '/api/account/delete',
+  handled('Could not delete the account. Please try again.', async (request) => {
+    const { uid } = await requireUser(request);
+
+    await deleteEntitlement(uid).catch((error) => {
+      console.warn('entitlement delete failed', uid, error.message);
+    });
+    await deleteParentPin(uid);
+    try {
+      await deleteUser(uid);
+    } catch (error) {
+      if (error?.code === 'auth/user-not-found') return json({ deleted: true });
+      throw error;
+    }
+    console.log('account deleted', uid);
+    return json({ deleted: true });
+  }),
+);
+
+/* ------------------------------------------------------------------ *
+ * Parent controls (PIN setup, verification, reset)
+ * ------------------------------------------------------------------ *
+ *
+ * Firestore holds a salted scrypt hash, never the PIN. Every route is bound to
+ * the caller's own Firebase ID token, and attempt limits plus reset-code expiry
+ * are enforced server-side.
+ */
+
+async function accountFor(user) {
+  const account = await getUser(user.uid);
+  if (!account) throw new HttpError('Your session expired. Sign in again.', 401, 'unauthorized');
+  return account;
+}
+
+/** Whether this account has a PIN, and whether the gate is locked right now. */
+router.get(
+  '/api/parent/pin/status',
+  handled('Could not check the parent PIN. Please try again.', async (request) => {
+    const account = await accountFor(await requireUser(request));
+    return noStore(json(await parentPinStatus(account.uid, account.email ?? null)));
+  }),
+);
+
+/** Creates the first PIN for this account. */
+router.post(
+  '/api/parent/pin/setup',
+  handled('Could not save the parent PIN. Please try again.', async (request) => {
+    const account = await accountFor(await requireUser(request));
+    const body = await readJson(request);
+    return json(await setupParentPin(account.uid, account.email ?? null, body.pin));
+  }),
+);
+
+/** Checks a PIN. The client only keeps an in-memory unlock flag. */
+router.post(
+  '/api/parent/pin/verify',
+  handled('Could not check the parent PIN. Please try again.', async (request) => {
+    const user = await requireUser(request);
+    const body = await readJson(request);
+    const result = await verifyParentPin(user.uid, body.pin);
+    return noStore(json({ ...result, verifiedAt: Date.now() }));
+  }),
+);
+
+/** Changes a known PIN from an already unlocked parent session. */
+router.post(
+  '/api/parent/pin/change',
+  handled('Could not change the parent PIN. Please try again.', async (request) => {
+    const user = await requireUser(request);
+    const body = await readJson(request);
+    return json(await changeParentPin(user.uid, body.currentPin, body.pin));
+  }),
+);
+
+/** Emails a short-lived, single-use reset code to the verified address. */
+router.post(
+  '/api/parent/pin/reset/request',
+  handled('Could not send the reset code. Please try again.', async (request) => {
+    const user = await requireUser(request);
+    const account = await accountFor(user);
+    const result = await requestParentPinReset(
+      account.uid,
+      account.email ?? user.email ?? null,
+      account.emailVerified,
+    );
+    return noStore(json(result));
+  }),
+);
+
+/** Checks the emailed code and sets the new PIN in one step. */
+router.post(
+  '/api/parent/pin/reset/confirm',
+  handled('Could not reset the parent PIN. Please try again.', async (request) => {
+    const user = await requireUser(request);
+    const body = await readJson(request);
+    return json(await confirmParentPinReset(user.uid, body.code, body.pin));
+  }),
+);
+
+/* ------------------------------------------------------------------ *
+ * Owner device alerts
+ * ------------------------------------------------------------------ */
+
+router.post(
+  '/api/push/register',
+  handled('Could not register the device.', async (request) => {
+    await requireOwner(request);
+    const { token, platform } = await readJson(request);
+    if (typeof token !== 'string' || token.length < 20 || token.length > 4096) {
+      throw new HttpError('A valid device push token is required.', 400);
+    }
+    const devices = await addPushToken(token, typeof platform === 'string' ? platform : 'unknown');
+    return json({ ok: true, devices });
+  }),
+);
+
+router.post(
+  '/api/push/unregister',
+  handled('Could not remove the device.', async (request) => {
+    await requireOwner(request);
+    const { token } = await readJson(request);
+    if (typeof token !== 'string') {
+      throw new HttpError('Pass the device push token to remove.', 400);
+    }
+    return json({ ok: true, devices: await removePushToken(token) });
+  }),
+);
+
+/* ------------------------------------------------------------------ *
+ * Owner access management
+ * ------------------------------------------------------------------ */
+
+/** Owner approves a pending request: full access by default, or one class. */
+router.post(
+  '/api/admin/approve',
+  handled('Could not approve that account.', async (request) => {
+    await requireOwner(request);
+    const { email, uid, grade, plan } = await readJson(request);
+    if (!email && !uid) throw new HttpError('Pass the account to approve.', 400);
+
+    const user = await findUser(email || uid);
+    const current = await getEntitlement(user.uid);
+    const request_ = current?.accessRequest;
+    const chosen = grade ?? request_?.grade;
+    const wantsFull =
+      plan === 'full' ||
+      plan === PLAN.FAMILY ||
+      plan === PLAN.LIFETIME ||
+      (!plan && (chosen === undefined || chosen === null));
+
+    const result = wantsFull
+      ? await grantOwnerPlan(user.uid, { plan: PLAN.FAMILY })
+      : await grantOwnerPlan(user.uid, { plan: PLAN.SINGLE, grade: chosen });
+    await setAccessRequest(user.uid, null);
+    return json({ ok: true, plan: result.plan, status: result.status });
+  }),
+);
+
+/** Owner denies a pending request. The account keeps the free preview. */
+router.post(
+  '/api/admin/deny',
+  handled('Could not deny that account.', async (request) => {
+    const owner = await requireOwner(request);
+    const { email, uid } = await readJson(request);
+    if (!email && !uid) throw new HttpError('Pass the account to deny.', 400);
+
+    const user = await findUser(email || uid);
+    const result = await setAccessRequest(user.uid, {
+      status: 'denied',
+      at: Date.now(),
+      by: owner.email ?? null,
+    });
+    return json({ ok: true, ...result });
+  }),
+);
+
+/** Give the full-access plan (or one class) to any account for a year. */
+router.post(
+  '/api/admin/grant',
+  handled('Could not find that account.', async (request) => {
+    await requireOwner(request);
+    const { email, grade, days, plan } = await readJson(request);
+    if (!email) throw new HttpError('Enter the email to unlock.', 400);
+
+    const hasGrade = grade !== undefined && grade !== null && grade !== '';
+    let gradeNumber = null;
+    if (hasGrade) {
+      try {
+        gradeNumber = parseAdminClass(grade);
+      } catch (error) {
+        throw new HttpError(error.message, 400);
+      }
+    }
+
+    const user = await findUser(email);
+    const chosenPlan =
+      plan === PLAN.LIFETIME || plan === 'lifetime'
+        ? PLAN.LIFETIME
+        : hasGrade || plan === PLAN.SINGLE || plan === 'class'
+          ? PLAN.SINGLE
+          : PLAN.FAMILY;
+    const result = await grantOwnerPlan(user.uid, {
+      plan: chosenPlan,
+      grade: gradeNumber,
+      days: Number(days) || 365,
+    });
+    return json({ ok: true, plan: result.plan, status: result.status, ...adminView(result) });
+  }),
+);
+
+/** Take one class away, or every paid class when no class is passed. */
+router.post(
+  '/api/admin/revoke',
+  handled('Could not find that account.', async (request) => {
+    await requireOwner(request);
+    const { email, grade } = await readJson(request);
+    if (!email) throw new HttpError('Enter the email to revoke.', 400);
+
+    let gradeNumber;
+    if (grade !== undefined && grade !== null && grade !== '') {
+      try {
+        gradeNumber = parseAdminClass(grade);
+      } catch (error) {
+        throw new HttpError(error.message, 400);
+      }
+    }
+
+    const user = await findUser(email);
+    const result = await revokeAccess(user.uid, { grade: gradeNumber });
+    return json({ ok: true, plan: result?.plan ?? PLAN.FREE, ...adminView(result) });
+  }),
+);
+
+/* ------------------------------------------------------------------ *
+ * Test papers
+ * ------------------------------------------------------------------ */
+
+/** Test-paper list for one class. Metadata only; questions need entitlement. */
+router.get(
+  '/api/content/papers',
+  handled('Could not load the test papers.', async (request) => {
+    await requireUser(request);
+    let grade;
+    try {
+      grade = parseGrade(queryParam(request, 'grade'));
+    } catch (error) {
+      throw new HttpError(error.message, 400);
+    }
+    return noStore(json({ grade, offlineDays: offlineDays(), papers: await listPapers(grade) }));
+  }),
+);
+
+/** One paper with its questions. Paid access only. */
+router.get(
+  '/api/content/papers/:id',
+  handled('Could not load that test paper.', async (request) => {
+    const user = await requireUser(request);
+    const paper = await getPaper(request.params.id);
+    if (!paper) throw new HttpError('That test paper was not found.', 404);
+    if (!(await userEntitledToClass(user.uid, paper.grade))) {
+      throw new HttpError(
+        'Test papers are included with class access. Unlock this class to continue.',
+        403,
+      );
+    }
+    return noStore(json({ paper }));
+  }),
+);
+
+/** A paid account downloads a class's papers for offline use. */
+router.post(
+  '/api/content/offline',
+  handled('Could not prepare the offline pack.', async (request) => {
+    const user = await requireUser(request);
+    const body = await readJson(request);
+    let grade;
+    try {
+      grade = parseGrade(body.grade);
+    } catch (error) {
+      throw new HttpError(error.message, 400);
+    }
+    if (!(await userEntitledToClass(user.uid, grade))) {
+      throw new HttpError(
+        'Test-paper downloads are included with class access. Unlock this class to continue.',
+        403,
+      );
+    }
+    return noStore(json(await buildOfflinePack({ uid: user.uid, grade })));
+  }),
+);
+
+/** Re-checks the licence of an offline pack held on a device. */
+router.post(
+  '/api/content/offline/verify',
+  handled('Could not check the offline pack.', async (request) => {
+    const user = await requireUser(request);
+    const body = await readJson(request);
+    const result = verifyOfflinePack(body);
+    const ownDevice = result.claim.uid === user.uid;
+    return json({
+      ok: Boolean(result.valid && !result.expired && ownDevice),
+      valid: result.valid,
+      expired: result.expired,
+      serverTime: Date.now(),
+      expiresAt: result.claim.expiresAt,
+    });
+  }),
+);
+
+/** Owner-only: publish or replace one test paper in Firestore. */
+router.post(
+  '/api/admin/content/publish',
+  handled('Could not publish that paper.', async (request) => {
+    await requireOwner(request);
+    const body = await readJson(request);
+    try {
+      const paper = await publishPaper(body.paper ?? body, body.id ?? body.paper?.id);
+      return json({ ok: true, paper: { id: paper.id, grade: paper.grade, title: paper.title } });
+    } catch (error) {
+      throw new HttpError(error.message ?? 'Could not publish that paper.', 400);
+    }
+  }),
+);
+
+/* ------------------------------------------------------------------ *
+ * Entitlements
+ * ------------------------------------------------------------------ */
+
+/** Creates the Firestore entitlement record on first use. */
+router.post(
+  '/api/entitlement/bootstrap',
+  handled('Could not open the entitlement record.', async (request) => {
+    const user = await requireUser(request);
+    const email = user.email ?? null;
+    const entitlement = await ensureEntitlement({
+      uid: user.uid,
+      email,
+      owner: isOwnerEmail(email),
+      claims: user.customClaims ?? {},
+    });
+    return noStore(json({ ok: true, entitlement }));
+  }),
+);
+
+/** The signed-in account's resolved entitlement, for debugging and fallback. */
+router.get(
+  '/api/entitlement',
+  handled('Could not read the entitlement.', async (request) => {
+    const user = await requireUser(request);
+    const entitlement = await getEntitlement(user.uid);
+    if (!entitlement) throw new HttpError('No entitlement record yet.', 404);
+    return noStore(json({ ok: true, entitlement }));
+  }),
+);
+
+/** Consumes one free-plan activity for today. Paid and trial plans are unlimited. */
+router.post(
+  '/api/entitlement/consume',
+  handled('Could not use a free activity.', async (request) => {
+    const user = await requireUser(request);
+    const body = await readJson(request);
+    const result = await consumeAllowance(user.uid, body.key);
+    return noStore(
+      json({
+        ok: result.allowed,
+        allowed: result.allowed,
+        consumed: Boolean(result.consumed),
+        remaining: result.remaining ?? 0,
+        reason: result.reason ?? null,
+        entitlement: result.entitlement,
+      }),
+    );
+  }),
+);
+
+/** Mirrors the device's child profiles into the entitlement record. */
+router.put(
+  '/api/entitlement/profiles',
+  handled('Could not save the child profiles.', async (request) => {
+    const user = await requireUser(request);
+    const body = await readJson(request);
+    const entitlement = await syncProfiles(user.uid, body.profiles);
+    if (!entitlement) throw new HttpError('No entitlement record yet.', 404);
+    return json({ ok: true, entitlement });
+  }),
+);
+
+/* ------------------------------------------------------------------ *
+ * Google Play
+ * ------------------------------------------------------------------ */
+
+/**
+ * Google Play RTDN push endpoint. The Pub/Sub push URL is
+ *   https://<worker>/api/rtdn?token=<RTDN_WEBHOOK_SECRET>
+ */
+router.post(
+  '/api/rtdn',
+  handled('Notification could not be processed.', async (request) => {
+    const secret = optionalBinding('RTDN_WEBHOOK_SECRET');
+    if (!secret) {
+      console.error('[config] RTDN_WEBHOOK_SECRET is empty; refusing the notification.');
+      return json({ error: 'RTDN_WEBHOOK_SECRET is not configured.' }, 503);
+    }
+    if (queryParam(request, 'token') !== secret) {
+      return json({ error: 'Unauthorized.' }, 401);
+    }
+    const body = await readJson(request);
+    const result = await handleRtdn(body);
+    return json({ ok: true, ...result });
+  }),
+);
+
+/**
+ * Verifies one Google Play purchase and writes the Firestore entitlement. The
+ * receipt is checked with the Play Developer API; it is never trusted from the
+ * device.
+ */
+router.post(
+  '/api/play/verify',
+  handled('Could not confirm the purchase.', async (request) => {
+    const user = await requireUser(request);
+    const { productId, purchaseToken, grade, basePlanId } = await readJson(request);
+    return json(
+      await verifyPlayPurchase({
+        uid: user.uid,
+        productId,
+        purchaseToken,
+        grade,
+        basePlanId,
+      }),
+    );
+  }),
+);
+
+/* ------------------------------------------------------------------ *
+ * Fallbacks
+ * ------------------------------------------------------------------ */
+
+router.all('*', () => json({ error: 'Not found.' }, 404));
+
+const withCors = (response) => {
+  const headers = new Headers(response.headers);
+  headers.set('Access-Control-Allow-Origin', '*');
+  headers.set('Access-Control-Allow-Headers', 'Content-Type, Authorization');
+  headers.set('Access-Control-Allow-Methods', 'GET, POST, PUT, DELETE, OPTIONS');
+  return new Response(response.body, { status: response.status, headers });
+};
+
+export default {
+  /**
+   * Worker entry point. Every request is configured from `env` first, so a
+   * missing binding fails loudly and safely instead of falling back silently.
+   */
+  async fetch(request, env, ctx) {
+    configure(env);
+
+    if (request.method === 'OPTIONS') {
+      return new Response(null, {
+        status: 204,
+        headers: {
+          'Access-Control-Allow-Origin': '*',
+          'Access-Control-Allow-Headers': 'Content-Type, Authorization',
+          'Access-Control-Allow-Methods': 'GET, POST, PUT, DELETE, OPTIONS',
+          'Access-Control-Max-Age': '86400',
+        },
+      });
+    }
+
+    try {
+      const response = await router.fetch(request, env, ctx);
+      return response ? withCors(response) : json({ error: 'Not found.' }, 404);
+    } catch (error) {
+      return withCors(errorResponse(error));
+    }
+  },
+};

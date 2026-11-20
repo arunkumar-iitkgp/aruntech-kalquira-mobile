@@ -45,7 +45,7 @@ jobs:
       PLAY_UPLOAD_KEY_SHA1: "48:65:32:1A:64:43:93:B1:25:0C:D8:40:42:5F:45:B7:7D:89:F8:47"
       # Public build-time settings, inlined into the JS bundle at build time.
       # Keep in sync with eas.json -> build.preview.env. None of these is a secret.
-      EXPO_PUBLIC_PAYMENT_SERVER_URL: "https://kalquira-payments.vercel.app"
+      EXPO_PUBLIC_PAYMENT_SERVER_URL: "https://kalquira-payments.arunkumar-m20-iitkgp.workers.dev"
       EXPO_PUBLIC_GOOGLE_WEB_CLIENT_ID: "630725657065-0mvkrgvvrddjg683f691q30bia8gamkg.apps.googleusercontent.com"
     steps:
       - name: Check out repository

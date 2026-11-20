@@ -14,15 +14,15 @@
  * The key is read from GOOGLE_APPLICATION_CREDENTIALS (or
  * FIREBASE_SERVICE_ACCOUNT_JSON) — it is never copied into the app.
  */
-import 'dotenv/config';
-import { adminAuth, findUser } from '../firebase.mjs';
+import './bootstrap.mjs';
+import { findUser, listUsers } from '../src/lib/firebaseAuth.js';
 import {
   getEntitlementForUser,
   grantOwnerPlan,
   listEntitlements,
   PLAN,
   revokeAccess,
-} from '../entitlement.mjs';
+} from '../src/entitlement.js';
 
 const [command = 'help', identifier, ...rest] = process.argv.slice(2);
 
@@ -95,12 +95,11 @@ async function main() {
     }
 
     case 'list': {
-      const auth = adminAuth();
       const entitlements = await listEntitlements();
       let pageToken;
       let count = 0;
       do {
-        const result = await auth.listUsers(1000, pageToken);
+        const result = await listUsers(1000, pageToken);
         for (const user of result.users) {
           const entitlement = entitlements.get(user.uid);
           if (!entitlement || entitlement.plan === PLAN.FREE) continue;

@@ -104,7 +104,7 @@ time, so the owner can publish new papers without shipping a new build.
   (2 maths, 1 English and 1 EVS paper per class, 10 questions each) to Firestore.
   Individual papers can be replaced with `POST /api/admin/content/publish`
   (owner token). If Firestore is not enabled yet, the server serves the same
-  built-in bank from `server/content-bank.mjs` — still server-side, never in the
+  built-in bank from `server/src/content-bank.js` — still server-side, never in the
   APK.
 - **App:** Class screen → **Test papers**. The list comes from
   `GET /api/content/papers?grade=N`; opening a paper fetches its questions from
@@ -430,9 +430,9 @@ GOOGLE_PLAY_SERVICE_ACCOUNT_JSON={"type":"service_account",...}
 GOOGLE_PLAY_PACKAGE_NAME=com.yourname.kidsplay
 ```
 
-Those belong in the server environment only — see
+Those belong in the Worker's secrets only — see
 [`server/README.md`](server/README.md) for the service-account role and the
-verification flow. Then set `EXPO_PUBLIC_PAYMENT_SERVER_URL` (already set in
+verification flow. Then set `EXPO_PUBLIC_PAYMENT_SERVER_URL` (in `.env`,
 `eas.json` and both Android workflows).
 
 ## Secrets — read this once
@@ -441,12 +441,12 @@ verification flow. Then set `EXPO_PUBLIC_PAYMENT_SERVER_URL` (already set in
 | --- | --- |
 | `google-services.json` | In the repo and inside the APK. It is client config, not a secret. |
 | `kidsplay-*-firebase-adminsdk-*.json` | **Server/CLI only.** It grants full control of the Firebase project. |
-| `GOOGLE_PLAY_SERVICE_ACCOUNT_JSON` | `server/.env` (or the host's env vars) only. It reads Play purchases; it is never part of the app. |
+| `GOOGLE_PLAY_SERVICE_ACCOUNT_JSON` | A Cloudflare Worker secret only. It reads Play purchases; it is never part of the app. |
 
-`*adminsdk*.json`, `service-account*.json` and `.env` are gitignored. The admin key
-is read from `GOOGLE_APPLICATION_CREDENTIALS` (or `FIREBASE_SERVICE_ACCOUNT_JSON`
-on a host) and is never imported by app code — the exported bundle contains no
-service-account material.
+`*adminsdk*.json`, `service-account*.json`, `.env` and `.dev.vars` are gitignored.
+The Worker reads both keys from its secret bindings; the owner CLI reads the
+Firebase key from `GOOGLE_APPLICATION_CREDENTIALS` on your machine. Neither key is
+imported by app code — the exported bundle contains no service-account material.
 
 ## Project layout
 
@@ -479,7 +479,7 @@ src/app/children.tsx     Add, rename, switch and delete child profiles (PIN-gate
 src/components/ParentGate.tsx  Parent PIN card: create, unlock, change and email reset
 src/lib/parentPin.ts     Parent PIN API client + in-memory unlocked session
 src/lib/tabBar.ts        Floating tab bar geometry and scroll clearance
-server/parentPin.mjs     Hashed PIN storage, attempt limits and reset-code email
+server/src/parentPin.js  Hashed PIN storage, attempt limits and reset-code email
 src/lib/params.ts        Route parameter validation
 src/lib/firebase.ts      Firebase app + auth (AsyncStorage persistence)
 src/lib/auth.tsx         Google sign in / reset / sign out
@@ -504,9 +504,9 @@ src/components/TraceModel.tsx    Animated model character that draws itself with
 src/components/TracingCanvas.tsx  One trace box: guides, dots, arrows and stroke checking
 src/lib/sfx.ts           Stroke, pop and cheer chimes (expo-audio)
 src/lib/voice.ts         Spoken cues such as "A for Apple" (expo-speech)
-server/                  Play verification + Firebase Admin content service
-server/content.mjs       Firestore test papers + signed offline packs
-server/content-bank.mjs Built-in test bank (seeded into Firestore)
+server/                  Cloudflare Worker: Play verification + content service
+server/src/content.js    Firestore test papers + signed offline packs
+server/src/content-bank.js Built-in test bank (seeded into Firestore)
 server/scripts/admin.mjs Owner CLI: grant / revoke / show / list
 server/scripts/seed-content.mjs  Copy the test bank into Firestore
 src/components/ui.tsx    Shared screen, top bar, stars and progress bar

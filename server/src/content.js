@@ -1,7 +1,7 @@
 import crypto from 'node:crypto';
-import { getFirestore } from 'firebase-admin/firestore';
-import { adminApp } from './firebase.mjs';
-import { buildDefaultPapers } from './content-bank.mjs';
+import { offlineDays as configuredOfflineDays, signingSecret } from './lib/config.js';
+import { firestore } from './lib/firestore.js';
+import { buildDefaultPapers } from './content-bank.js';
 
 /**
  * Cloud test series for Classes 1–5.
@@ -19,13 +19,13 @@ import { buildDefaultPapers } from './content-bank.mjs';
  */
 const COLLECTION = 'testSeries';
 
-let firestore = null;
 let warned = false;
 
-function db() {
-  if (!firestore) firestore = getFirestore(adminApp());
-  return firestore;
-}
+/**
+ * Firestore is the source of truth for published papers. When it is unreachable
+ * the built-in bank below is served so the feature keeps working.
+ */
+const db = () => firestore();
 
 function warnOnce(error) {
   if (warned) return;
@@ -36,16 +36,11 @@ function warnOnce(error) {
 }
 
 export function offlineDays() {
-  const value = Number(process.env.OFFLINE_DAYS ?? 7);
-  return Number.isFinite(value) && value > 0 ? Math.min(30, Math.round(value)) : 7;
+  return configuredOfflineDays();
 }
 
-function signingSecret() {
-  const secret = process.env.CONTENT_SIGNING_SECRET;
-  if (!secret) {
-    throw new Error('Set CONTENT_SIGNING_SECRET so offline packs can be signed.');
-  }
-  return secret;
+function contentSigningSecret() {
+  return signingSecret();
 }
 
 function normalizeQuestion(raw, index) {
@@ -168,7 +163,7 @@ function contentHash(papers) {
 }
 
 function sign(value) {
-  return crypto.createHmac('sha256', signingSecret()).update(value).digest('base64url');
+  return crypto.createHmac('sha256', contentSigningSecret()).update(value).digest('base64url');
 }
 
 function signedClaim(claim) {

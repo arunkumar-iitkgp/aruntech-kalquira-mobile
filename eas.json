@@ -14,7 +14,7 @@
         "buildType": "apk"
       },
       "env": {
-        "EXPO_PUBLIC_PAYMENT_SERVER_URL": "https://kalquira-payments.vercel.app",
+        "EXPO_PUBLIC_PAYMENT_SERVER_URL": "https://kalquira-payments.arunkumar-m20-iitkgp.workers.dev",
         "EXPO_PUBLIC_GOOGLE_WEB_CLIENT_ID": "630725657065-0mvkrgvvrddjg683f691q30bia8gamkg.apps.googleusercontent.com"
       }
     },
@@ -24,7 +24,7 @@
         "buildType": "app-bundle"
       },
       "env": {
-        "EXPO_PUBLIC_PAYMENT_SERVER_URL": "https://kalquira-payments.vercel.app",
+        "EXPO_PUBLIC_PAYMENT_SERVER_URL": "https://kalquira-payments.arunkumar-m20-iitkgp.workers.dev",
         "EXPO_PUBLIC_GOOGLE_WEB_CLIENT_ID": "630725657065-0mvkrgvvrddjg683f691q30bia8gamkg.apps.googleusercontent.com"
       }
     }

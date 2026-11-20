@@ -1,15 +1,14 @@
 {
   "name": "kalquira-payments",
-  "version": "1.0.0",
+  "version": "2.0.0",
   "private": true,
   "type": "module",
-  "description": "Google Play purchase verification + Firebase entitlement server for the kalquira app",
-  "engines": {
-    "node": ">=20"
-  },
+  "description": "Google Play purchase verification + Firebase entitlement server for the kalquira app, running on Cloudflare Workers",
   "scripts": {
-    "start": "node index.mjs",
-    "dev": "node --watch index.mjs",
+    "dev": "wrangler dev",
+    "deploy": "wrangler deploy",
+    "tail": "wrangler tail",
+    "check": "node --check src/index.js",
     "grant": "node scripts/admin.mjs grant",
     "revoke": "node scripts/admin.mjs revoke",
     "show": "node scripts/admin.mjs show",
@@ -17,8 +16,9 @@
     "seed": "node scripts/seed-content.mjs"
   },
   "dependencies": {
-    "dotenv": "^17.2.2",
-    "express": "^5.1.0",
-    "firebase-admin": "^13.5.0"
+    "itty-router": "^5.0.24"
+  },
+  "devDependencies": {
+    "wrangler": "^4.165.0"
   }
 }

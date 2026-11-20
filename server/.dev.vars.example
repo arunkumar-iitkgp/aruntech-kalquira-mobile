@@ -1,0 +1,33 @@
+# Local development secrets for `npx wrangler dev`.
+#
+# Copy this file to `.dev.vars` (gitignored) and fill in the values. In
+# production these are Worker secrets, set with:
+#   npx wrangler secret put FIREBASE_SERVICE_ACCOUNT_JSON
+#   npx wrangler secret put GOOGLE_PLAY_SERVICE_ACCOUNT_JSON
+#   npx wrangler secret put RTDN_WEBHOOK_SECRET
+#   npx wrangler secret put CONTENT_SIGNING_SECRET
+#   npx wrangler secret put RESEND_API_KEY
+#
+# Non-secret configuration (Firebase project, package name, owner emails,
+# plan lengths) lives in `vars` in wrangler.jsonc.
+
+# Firebase Admin service account: Firestore, Firebase Auth admin calls and FCM.
+# The whole JSON on one line.
+FIREBASE_SERVICE_ACCOUNT_JSON=
+
+# Google Play Developer API service account (Play Console → Setup → API access).
+GOOGLE_PLAY_SERVICE_ACCOUNT_JSON=
+
+# Shared secret in the Pub/Sub push URL: /api/rtdn?token=<this value>.
+RTDN_WEBHOOK_SECRET=
+
+# Signs offline test-paper licences. 32+ random bytes.
+# Generate: node -e "console.log(require('crypto').randomBytes(32).toString('hex'))"
+CONTENT_SIGNING_SECRET=
+
+# Resend key for parent PIN reset / notification email.
+RESEND_API_KEY=
+
+# Set to "production" to stop printing reset emails to the console when no
+# Resend key is present. Wrangler sets this automatically on deploy.
+ENVIRONMENT=

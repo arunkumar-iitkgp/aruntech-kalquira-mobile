@@ -1,11 +1,11 @@
-import { getPurchaseLink } from './entitlement.mjs';
+import { getPurchaseLink } from './entitlement.js';
 import {
   packageName,
   PlayError,
   refundPurchase,
   refreshOneTimePurchase,
   refreshSubscription,
-} from './play.mjs';
+} from './play.js';
 
 /**
  * Google Play Real-time Developer Notifications.

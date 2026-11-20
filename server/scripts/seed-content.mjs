@@ -9,9 +9,9 @@
  * converges on the bank instead of duplicating papers. Pass --dry-run to check
  * the bank without Firestore.
  */
-import 'dotenv/config';
-import { buildDefaultPapers } from '../content-bank.mjs';
-import { normalizePaper, publishPaper } from '../content.mjs';
+import './bootstrap.mjs';
+import { buildDefaultPapers } from '../src/content-bank.js';
+import { normalizePaper, publishPaper } from '../src/content.js';
 
 const dryRun = process.argv.includes('--dry-run');
 
