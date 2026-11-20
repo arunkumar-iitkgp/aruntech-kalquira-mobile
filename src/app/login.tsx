@@ -1,5 +1,14 @@
 import { useState } from 'react';
-import { ActivityIndicator, Platform, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import {
+  ActivityIndicator,
+  Image,
+  Platform,
+  Pressable,
+  ScrollView,
+  StyleSheet,
+  Text,
+  View,
+} from 'react-native';
 import { PageWrap, Screen } from '@/components/ui';
 import { describeAuthError, useAuth } from '@/lib/auth';
 import { colors, shadow } from '@/theme';
@@ -31,7 +40,12 @@ export default function LoginScreen() {
       <ScrollView contentContainerStyle={styles.scroll} showsVerticalScrollIndicator={false}>
         <PageWrap>
           <View style={styles.brand}>
-            <Text style={styles.logo}>🚀</Text>
+            {/* The owl mascot artwork, shown exactly as supplied. */}
+            <Image
+              source={require('../../assets/icon.png')}
+              style={styles.mascot}
+              accessibilityLabel="kalquira owl mascot"
+            />
             <Text style={styles.kicker}>WELCOME TO</Text>
             <Text style={styles.title}>kalquira</Text>
             <Text style={styles.tagline}>
@@ -115,8 +129,11 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     marginBottom: 22,
   },
-  logo: {
-    fontSize: 46,
+  mascot: {
+    width: 96,
+    height: 96,
+    marginBottom: 2,
+    ...shadow,
   },
   kicker: {
     fontSize: 11,

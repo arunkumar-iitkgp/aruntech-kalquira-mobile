@@ -147,16 +147,16 @@ export default function ParentScreen() {
               label="Average best score"
               value={summary.accuracy === null ? '—' : `${summary.accuracy}%`}
               emoji="🎯"
-              background="#E3F0FF"
+              background={colors.claySoft}
             />
-            <ParentStat label="Time spent" value={formatDuration(summary.playMs)} emoji="⏱️" background="#EDE7FF" />
+            <ParentStat label="Time spent" value={formatDuration(summary.playMs)} emoji="⏱️" background={colors.primarySoft} />
             <ParentStat label="Stars earned" value={`${summary.stars}`} emoji="⭐" background={colors.goldSoft} />
           </View>
 
           <Text style={styles.sectionTitle}>Nursery &amp; Classes 1–5</Text>
           <View style={styles.tableCard}>
             <View style={styles.tableRow}>
-              <Text style={[styles.tableName, { color: '#7048E8' }]}>✍️ Nursery</Text>
+              <Text style={[styles.tableName, { color: colors.primary }]}>✍️ Nursery</Text>
               <Text style={styles.tableValue}>{nurseryTraced} traced</Text>
               <Text style={styles.tableTime}>{formatDuration(summary.nurseryMs)}</Text>
             </View>
@@ -432,7 +432,7 @@ const styles = StyleSheet.create({
     backgroundColor: colors.card,
     borderRadius: 20,
     borderWidth: 1.5,
-    borderColor: '#7048E8',
+    borderColor: colors.primary,
     padding: 16,
     marginTop: 4,
     marginBottom: 4,
@@ -485,7 +485,7 @@ const styles = StyleSheet.create({
   changeButton: {
     marginTop: 14,
     borderRadius: 14,
-    backgroundColor: '#12294B',
+    backgroundColor: colors.ink,
     paddingVertical: 13,
     alignItems: 'center',
   },
@@ -517,8 +517,8 @@ const styles = StyleSheet.create({
     padding: 12,
   },
   childCardActive: {
-    borderColor: '#7048E8',
-    backgroundColor: '#F3EEFF',
+    borderColor: colors.primary,
+    backgroundColor: colors.primarySoft,
   },
   childName: {
     fontSize: 15,
@@ -633,7 +633,7 @@ const styles = StyleSheet.create({
   },
   weakChip: {
     backgroundColor: colors.goldSoft,
-    color: '#B26A00',
+    color: colors.goldInk,
     borderRadius: 999,
     paddingHorizontal: 11,
     paddingVertical: 6,

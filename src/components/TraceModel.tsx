@@ -8,6 +8,7 @@ import {
   pointsToPath,
   slicePath,
 } from '@/lib/tracePath';
+import { colors } from '@/theme';
 
 type TraceModelProps = {
   item: TraceItem;
@@ -243,7 +244,7 @@ export function TraceModel({ item, accent, size, onDrawn }: TraceModelProps) {
 const styles = StyleSheet.create({
   box: {
     borderRadius: 22,
-    backgroundColor: '#FFFFFF',
+    backgroundColor: colors.card,
     borderWidth: 2,
     borderColor: '#EFE6D6',
     overflow: 'hidden',

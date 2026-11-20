@@ -225,7 +225,7 @@ const styles = StyleSheet.create({
   unlockAction: {
     fontSize: 12,
     fontWeight: '900',
-    color: '#7048E8',
+    color: colors.primary,
   },
   iconBubble: {
     width: 54,

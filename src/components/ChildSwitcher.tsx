@@ -121,7 +121,7 @@ const styles = StyleSheet.create({
   manageText: {
     fontSize: 12,
     fontWeight: '900',
-    color: '#7048E8',
+    color: colors.primary,
   },
   row: {
     flexDirection: 'row',
@@ -141,8 +141,8 @@ const styles = StyleSheet.create({
     ...shadow,
   },
   chipActive: {
-    borderColor: '#7048E8',
-    backgroundColor: '#F3EEFF',
+    borderColor: colors.primary,
+    backgroundColor: colors.primarySoft,
   },
   chipLocked: {
     opacity: 0.65,
@@ -160,7 +160,7 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
   },
   avatarActive: {
-    backgroundColor: '#7048E8',
+    backgroundColor: colors.primary,
   },
   avatarText: {
     fontSize: 14,
@@ -179,7 +179,7 @@ const styles = StyleSheet.create({
     color: colors.ink,
   },
   nameActive: {
-    color: '#5B34C9',
+    color: colors.primary,
   },
   grade: {
     fontSize: 10,
@@ -188,7 +188,7 @@ const styles = StyleSheet.create({
     marginTop: 1,
   },
   gradeActive: {
-    color: '#7048E8',
+    color: colors.primary,
   },
   pressed: {
     opacity: 0.7,

@@ -150,7 +150,7 @@ export function MatchingGame({
               {celebrate && (
                 <Confetti
                   count={50}
-                  colors={['#FF6B6B', '#F59F00', '#2F9E44', '#1C7ED6', '#7048E8']}
+                  colors={['#FF6B6B', colors.gold, colors.good, colors.clay, colors.primary]}
                 />
               )}
               <Pressable

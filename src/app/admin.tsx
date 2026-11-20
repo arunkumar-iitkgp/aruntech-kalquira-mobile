@@ -487,7 +487,7 @@ export default function AdminScreen() {
 
   return (
     <Screen>
-      <TopBar title="Admin" subtitle="Owner access" accent="#7048E8" />
+      <TopBar title="Admin" subtitle="Owner access" accent={colors.primary} />
       <FlatList
         data={owner ? visible : []}
         keyExtractor={(item) => item.uid}
@@ -803,8 +803,8 @@ const styles = StyleSheet.create({
     borderColor: colors.line,
   },
   classChoiceActive: {
-    backgroundColor: '#EDE7FF',
-    borderColor: '#7048E8',
+    backgroundColor: colors.primarySoft,
+    borderColor: colors.primary,
   },
   classChoiceText: {
     fontSize: 12,
@@ -812,7 +812,7 @@ const styles = StyleSheet.create({
     color: colors.ink,
   },
   classChoiceTextActive: {
-    color: '#7048E8',
+    color: colors.primary,
   },
   input: {
     backgroundColor: colors.bg,
@@ -830,7 +830,7 @@ const styles = StyleSheet.create({
     marginBottom: 4,
   },
   primary: {
-    backgroundColor: '#7048E8',
+    backgroundColor: colors.primary,
     borderRadius: 16,
     paddingVertical: 15,
     alignItems: 'center',
@@ -906,7 +906,7 @@ const styles = StyleSheet.create({
   rowPlan: {
     fontSize: 13,
     fontWeight: '800',
-    color: '#7048E8',
+    color: colors.primary,
     marginTop: 2,
   },
   rowStatus: {
@@ -961,7 +961,7 @@ const styles = StyleSheet.create({
   bannerLinkText: {
     fontSize: 13,
     fontWeight: '900',
-    color: '#7048E8',
+    color: colors.primary,
   },
   sectionHint: {
     fontSize: 12,

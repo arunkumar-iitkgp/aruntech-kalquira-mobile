@@ -594,7 +594,7 @@ const styles = StyleSheet.create({
     fontSize: 12,
     lineHeight: 18,
     fontWeight: '800',
-    color: '#B26A00',
+    color: colors.goldInk,
     backgroundColor: colors.goldSoft,
     borderRadius: 12,
     paddingHorizontal: 12,
@@ -621,7 +621,7 @@ const styles = StyleSheet.create({
   primary: {
     width: '100%',
     marginTop: 14,
-    backgroundColor: '#12294B',
+    backgroundColor: colors.ink,
     borderRadius: 16,
     paddingVertical: 14,
     alignItems: 'center',
@@ -638,7 +638,7 @@ const styles = StyleSheet.create({
   linkText: {
     fontSize: 12,
     fontWeight: '800',
-    color: '#7048E8',
+    color: colors.primary,
   },
   loadingText: {
     fontSize: 13,

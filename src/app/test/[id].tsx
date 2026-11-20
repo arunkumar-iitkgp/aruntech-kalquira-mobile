@@ -76,7 +76,7 @@ export default function TestPaperScreen() {
   if (loading) {
     return (
       <Screen>
-        <TopBar title="Test paper" accent="#7048E8" />
+        <TopBar title="Test paper" accent={colors.primary} />
         <View style={styles.center}>
           <ActivityIndicator color={colors.ink} />
           <Text style={styles.centerText}>Loading the paper…</Text>
@@ -88,7 +88,7 @@ export default function TestPaperScreen() {
   if (!paper) {
     return (
       <Screen>
-        <TopBar title="Test paper" accent="#7048E8" />
+        <TopBar title="Test paper" accent={colors.primary} />
         <View style={styles.center}>
           <Text style={styles.centerEmoji}>📄</Text>
           <Text style={styles.centerTitle}>Paper unavailable</Text>
@@ -457,7 +457,7 @@ const styles = StyleSheet.create({
     paddingVertical: 16,
     paddingHorizontal: 22,
     alignItems: 'center',
-    backgroundColor: '#7048E8',
+    backgroundColor: colors.primary,
   },
   primaryText: {
     color: '#FFFFFF',

@@ -67,9 +67,9 @@ export default function ProgressScreen() {
               label="Best score"
               value={summary.accuracy === null ? '—' : `${summary.accuracy}%`}
               emoji="🎯"
-              background="#E3F0FF"
+              background={colors.claySoft}
             />
-            <Stat label="Time learning" value={formatDuration(summary.playMs)} emoji="⏱️" background="#EDE7FF" />
+            <Stat label="Time learning" value={formatDuration(summary.playMs)} emoji="⏱️" background={colors.primarySoft} />
           </View>
 
           <Text style={styles.sectionTitle}>By class</Text>
@@ -318,7 +318,7 @@ const styles = StyleSheet.create({
   },
   weakChip: {
     backgroundColor: colors.goldSoft,
-    color: '#B26A00',
+    color: colors.goldInk,
     borderRadius: 999,
     paddingHorizontal: 11,
     paddingVertical: 6,

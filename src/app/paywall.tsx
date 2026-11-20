@@ -21,7 +21,7 @@ import { CLASS_ACTIVITIES } from '@/data/activities';
 import { useEntitlement } from '@/lib/entitlement';
 import { classInfo, colors, shadow, type Grade } from '@/theme';
 
-const NAVY = '#12294B';
+const NAVY = colors.ink;
 const NAVY_TEXT = '#FFFFFF';
 
 const CLASS_GRADES: Grade[] = [1, 2, 3, 4, 5];
@@ -341,7 +341,7 @@ export default function PaywallScreen() {
                   <Text style={styles.featureTitle}>{totalActivities} activities</Text>
                   <Text style={styles.featureSub}>across all 5 classes</Text>
                 </View>
-                <View style={[styles.feature, { backgroundColor: '#EDE7FF' }]}>
+                <View style={[styles.feature, { backgroundColor: colors.primarySoft }]}>
                   <Text style={styles.featureEmoji}>👶</Text>
                   <Text style={styles.featureTitle}>3 children</Text>
                   <Text style={styles.featureSub}>separate progress each</Text>
@@ -351,7 +351,7 @@ export default function PaywallScreen() {
                   <Text style={styles.featureTitle}>Nursery</Text>
                   <Text style={styles.featureSub}>Trace &amp; Write included</Text>
                 </View>
-                <View style={[styles.feature, { backgroundColor: '#E3F0FF' }]}>
+                <View style={[styles.feature, { backgroundColor: colors.claySoft }]}>
                   <Text style={styles.featureEmoji}>📶</Text>
                   <Text style={styles.featureTitle}>Works offline</Text>
                   <Text style={styles.featureSub}>no ads, ever</Text>

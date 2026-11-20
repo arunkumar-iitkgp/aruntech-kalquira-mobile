@@ -141,7 +141,7 @@ export default function RequestsScreen() {
 
   return (
     <Screen>
-      <TopBar title="Requests" subtitle="Waiting for your decision" accent="#F59F00" />
+      <TopBar title="Requests" subtitle="Waiting for your decision" accent={colors.gold} />
       <FlatList
         data={owner ? requests : []}
         keyExtractor={(item) => item.uid}

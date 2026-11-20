@@ -5,6 +5,7 @@ import {
   serializePath,
   type TracePoint,
 } from '@/lib/tracePath';
+import { colors } from '@/theme';
 
 /**
  * Handwriting practice data for children below Class 1.
@@ -335,7 +336,7 @@ export const TRACE_GROUPS: TraceGroup[] = [
     title: 'Capital letters',
     subtitle: '26 letters · start at 1 and follow the arrow',
     accent: '#FF6B6B',
-    soft: '#FFE3E3',
+    soft: colors.badSoft,
     items: uppercaseItems,
   },
   {
@@ -343,8 +344,8 @@ export const TRACE_GROUPS: TraceGroup[] = [
     tab: 'abc',
     title: 'Small letters',
     subtitle: '26 letters · stay between the lines',
-    accent: '#1C7ED6',
-    soft: '#E3F0FF',
+    accent: colors.clay,
+    soft: colors.primarySoft,
     items: lowercaseItems,
   },
   {
@@ -352,8 +353,8 @@ export const TRACE_GROUPS: TraceGroup[] = [
     tab: '123',
     title: 'Numbers',
     subtitle: 'Count and write 1 to 20',
-    accent: '#2F9E44',
-    soft: '#E3F7E8',
+    accent: colors.good,
+    soft: colors.goodSoft,
     items: numberItems,
   },
 ];

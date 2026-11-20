@@ -182,7 +182,7 @@ const styles = StyleSheet.create({
   todayText: {
     fontSize: 12,
     fontWeight: '900',
-    color: '#B26A00',
+    color: colors.goldInk,
   },
   nextCard: {
     backgroundColor: colors.card,
@@ -263,7 +263,7 @@ const styles = StyleSheet.create({
   badgeStars: {
     fontSize: 10,
     fontWeight: '800',
-    color: '#B26A00',
+    color: colors.goldInk,
     marginTop: 2,
   },
   badgeTextLocked: {

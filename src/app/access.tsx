@@ -114,7 +114,7 @@ export default function AccessRequestScreen() {
 
   return (
     <Screen>
-      <TopBar title="Ask for full access" subtitle="Owner approval" accent="#7048E8" />
+      <TopBar title="Ask for full access" subtitle="Owner approval" accent={colors.primary} />
       <ScrollView contentContainerStyle={styles.scroll} showsVerticalScrollIndicator={false}>
         <PageWrap>
           <View style={styles.card}>
@@ -298,7 +298,7 @@ const styles = StyleSheet.create({
     marginTop: 2,
   },
   primary: {
-    backgroundColor: '#7048E8',
+    backgroundColor: colors.primary,
     borderRadius: 18,
     paddingVertical: 16,
     alignItems: 'center',

@@ -2,7 +2,7 @@ import { Stack, useRouter } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
 import * as Notifications from 'expo-notifications';
 import { useEffect } from 'react';
-import { ActivityIndicator, Platform, StyleSheet, Text, View } from 'react-native';
+import { Platform } from 'react-native';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 import { AuthProvider, useAuth } from '@/lib/auth';
 import { BillingProvider } from '@/lib/billing';
@@ -54,21 +54,15 @@ function useOwnerNotificationTaps() {
   }, [router, user]);
 }
 
-function Splash() {
-  return (
-    <View style={styles.splash}>
-      <Text style={styles.splashLogo}>🚀</Text>
-      <Text style={styles.splashTitle}>kalquira</Text>
-      <ActivityIndicator color={colors.ink} style={styles.splashSpinner} />
-    </View>
-  );
-}
-
 function RootNavigator() {
   const { user, initializing } = useAuth();
   useOwnerNotificationTaps();
 
-  if (initializing) return <Splash />;
+  // Paint the interface on the first frame. Until Firebase reports the cached
+  // session the signed-in tree stays mounted (that is the common case), and a
+  // signed-out launch simply swaps to the login screen once the check lands.
+  // Children, stars and purchases keep loading in the background meanwhile.
+  const showApp = Boolean(user) || initializing;
 
   return (
     <>
@@ -79,7 +73,7 @@ function RootNavigator() {
           contentStyle: { backgroundColor: colors.bg },
         }}
       >
-        <Stack.Protected guard={Boolean(user)}>
+        <Stack.Protected guard={showApp}>
           <Stack.Screen name="(tabs)" />
           <Stack.Screen name="children" />
           <Stack.Screen name="class/[grade]" />
@@ -97,7 +91,7 @@ function RootNavigator() {
           <Stack.Screen name="tracing" />
         </Stack.Protected>
 
-        <Stack.Protected guard={!user}>
+        <Stack.Protected guard={!showApp}>
           <Stack.Screen name="login" />
         </Stack.Protected>
       </Stack>
@@ -123,24 +117,3 @@ export default function RootLayout() {
     </SafeAreaProvider>
   );
 }
-
-const styles = StyleSheet.create({
-  splash: {
-    flex: 1,
-    alignItems: 'center',
-    justifyContent: 'center',
-    backgroundColor: colors.bg,
-  },
-  splashLogo: {
-    fontSize: 58,
-  },
-  splashTitle: {
-    fontSize: 30,
-    fontWeight: '900',
-    color: colors.ink,
-    marginTop: 6,
-  },
-  splashSpinner: {
-    marginTop: 18,
-  },
-});

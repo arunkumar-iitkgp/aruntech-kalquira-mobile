@@ -207,7 +207,7 @@ export default function TracingScreen() {
         <TopBar
           title="Trace & write"
           subtitle={`${activeChild?.name ?? 'Nursery'} · letters and numbers`}
-          accent="#7048E8"
+          accent={colors.primary}
         />
         <ScrollView
           style={styles.body}
@@ -228,7 +228,7 @@ export default function TracingScreen() {
                 onPress={() => router.push('/paywall')}
                 style={({ pressed }) => [
                   styles.lockButton,
-                  { backgroundColor: '#7048E8' },
+                  { backgroundColor: colors.primary },
                   pressed && styles.pressed,
                 ]}
               >
@@ -246,7 +246,7 @@ export default function TracingScreen() {
       <TopBar
         title="Trace & write"
         subtitle={`${activeChild?.name ?? 'Nursery'} · letters and numbers`}
-        accent="#7048E8"
+        accent={colors.primary}
       />
 
       <ScrollView
@@ -599,7 +599,7 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: 10,
-    backgroundColor: '#F3EEFF',
+    backgroundColor: colors.primarySoft,
     borderColor: '#D6C7F7',
     borderWidth: 1,
     borderRadius: 18,
@@ -619,7 +619,7 @@ const styles = StyleSheet.create({
     fontSize: 8,
     fontWeight: '900',
     letterSpacing: 0.8,
-    color: '#7048E8',
+    color: colors.primary,
   },
   milestonesTitle: {
     fontSize: 14,
@@ -669,14 +669,14 @@ const styles = StyleSheet.create({
     paddingHorizontal: 10,
     paddingVertical: 6,
     borderRadius: 999,
-    backgroundColor: '#FFF3D6',
+    backgroundColor: colors.goldSoft,
     borderWidth: 1.2,
     borderColor: '#F5C76B',
   },
   unlockPillText: {
     fontSize: 11,
     fontWeight: '900',
-    color: '#9C6A00',
+    color: colors.goldInk,
   },
   tracedText: {
     fontSize: 12,
@@ -737,7 +737,7 @@ const styles = StyleSheet.create({
     paddingVertical: 5,
     borderRadius: 999,
     borderWidth: 1.4,
-    backgroundColor: '#FFFFFF',
+    backgroundColor: colors.card,
   },
   replayText: {
     fontSize: 11,
@@ -853,7 +853,7 @@ const styles = StyleSheet.create({
   },
   celebrateCard: {
     alignItems: 'center',
-    backgroundColor: '#FFFFFF',
+    backgroundColor: colors.card,
     borderRadius: 24,
     borderWidth: 2,
     paddingHorizontal: 18,
@@ -889,7 +889,7 @@ const styles = StyleSheet.create({
     borderRadius: 999,
   },
   celebrateGhost: {
-    backgroundColor: '#FFFFFF',
+    backgroundColor: colors.card,
     borderWidth: 1.5,
     borderColor: colors.line,
   },

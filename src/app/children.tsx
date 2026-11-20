@@ -109,8 +109,8 @@ export default function ChildrenScreen() {
               <View style={styles.gradeRow}>
                 {GRADES.map((grade) => {
                   const chosen = newGrade === grade;
-                  const color = grade === 'nursery' ? '#7048E8' : classInfo[grade].color;
-                  const soft = grade === 'nursery' ? '#EDE7FF' : classInfo[grade].soft;
+                  const color = grade === 'nursery' ? colors.primary : classInfo[grade].color;
+                  const soft = grade === 'nursery' ? colors.primarySoft : classInfo[grade].soft;
                   return (
                     <Pressable
                       key={String(grade)}
@@ -223,8 +223,8 @@ function ChildCard({
       <View style={styles.gradeRow}>
         {GRADES.map((entry) => {
           const chosen = grade === entry;
-          const color = entry === 'nursery' ? '#7048E8' : classInfo[entry].color;
-          const soft = entry === 'nursery' ? '#EDE7FF' : classInfo[entry].soft;
+          const color = entry === 'nursery' ? colors.primary : classInfo[entry].color;
+          const soft = entry === 'nursery' ? colors.primarySoft : classInfo[entry].soft;
           return (
             <Pressable
               key={String(entry)}
@@ -308,7 +308,7 @@ const styles = StyleSheet.create({
     ...shadow,
   },
   cardActive: {
-    borderColor: '#7048E8',
+    borderColor: colors.primary,
     backgroundColor: '#FBF8FF',
   },
   cardHead: {
@@ -326,7 +326,7 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
   },
   avatarActive: {
-    backgroundColor: '#7048E8',
+    backgroundColor: colors.primary,
   },
   avatarText: {
     fontSize: 17,
@@ -356,7 +356,7 @@ const styles = StyleSheet.create({
     paddingVertical: 6,
   },
   statePillOn: {
-    backgroundColor: '#7048E8',
+    backgroundColor: colors.primary,
   },
   statePillOff: {
     backgroundColor: colors.bg,
@@ -431,7 +431,7 @@ const styles = StyleSheet.create({
   save: {
     flex: 1,
     borderRadius: 14,
-    backgroundColor: '#12294B',
+    backgroundColor: colors.ink,
     paddingVertical: 11,
     alignItems: 'center',
   },
@@ -476,7 +476,7 @@ const styles = StyleSheet.create({
   addButton: {
     marginTop: 14,
     borderRadius: 14,
-    backgroundColor: '#7048E8',
+    backgroundColor: colors.primary,
     paddingVertical: 12,
     alignItems: 'center',
   },
@@ -495,7 +495,7 @@ const styles = StyleSheet.create({
     fontSize: 12,
     lineHeight: 18,
     fontWeight: '700',
-    color: '#8A5A00',
+    color: colors.goldInk,
   },
   pressed: {
     opacity: 0.7,

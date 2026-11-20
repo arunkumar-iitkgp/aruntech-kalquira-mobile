@@ -1,7 +1,7 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { paymentServerUrl } from '@/config/firebase';
 import { firebaseAuth } from '@/lib/firebase';
-import type { Grade } from '@/theme';
+import { colors, type Grade } from '@/theme';
 
 /**
  * Cloud test series.
@@ -292,10 +292,10 @@ export function remainingLabel(remainingMs: number): string {
 }
 
 export const SUBJECT_STYLE: Record<string, { emoji: string; color: string; soft: string }> = {
-  maths: { emoji: '➕', color: '#FF6B6B', soft: '#FFE3E3' },
-  english: { emoji: '🔤', color: '#1C7ED6', soft: '#E3F0FF' },
+  maths: { emoji: '➕', color: '#FF6B6B', soft: colors.badSoft },
+  english: { emoji: '🔤', color: colors.clay, soft: colors.primarySoft },
   evs: { emoji: '🌍', color: '#0CA678', soft: '#E3FAF3' },
 };
 
 export const subjectStyle = (subject: string) =>
-  SUBJECT_STYLE[subject] ?? { emoji: '📘', color: '#7048E8', soft: '#EDE7FF' };
+  SUBJECT_STYLE[subject] ?? { emoji: '📘', color: colors.primary, soft: colors.primarySoft };

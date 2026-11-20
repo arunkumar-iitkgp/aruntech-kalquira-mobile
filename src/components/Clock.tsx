@@ -2,8 +2,8 @@ import Svg, { Circle, G, Line, Text as SvgText } from 'react-native-svg';
 import { colors } from '@/theme';
 
 const CENTER = 100;
-const HIGHLIGHT_FILL = '#E3F0FF';
-const HIGHLIGHT_TEXT = '#1C7ED6';
+const HIGHLIGHT_FILL = colors.primarySoft;
+const HIGHLIGHT_TEXT = colors.clay;
 
 /** Maps a clock angle (0° = 12 o'clock, clockwise) to a point on the dial. */
 function pointOnDial(radius: number, angleDegrees: number) {
@@ -73,7 +73,7 @@ export function Clock({
         y1={CENTER}
         x2={minuteHand.x}
         y2={minuteHand.y}
-        stroke="#1C7ED6"
+        stroke={colors.clay}
         strokeWidth={4}
         strokeLinecap="round"
       />

@@ -3,7 +3,7 @@
     "name": "kalquira",
     "slug": "KidsPlay",
     "version": "1.0.4",
-    "orientation": "portrait",
+    "orientation": "default",
     "icon": "./assets/icon.png",
     "userInterfaceStyle": "light",
     "ios": {
@@ -12,7 +12,7 @@
     "android": {
       "versionCode": 5,
       "adaptiveIcon": {
-        "backgroundColor": "#E6F4FE",
+        "backgroundColor": "#EFE5F8",
         "foregroundImage": "./assets/android-icon-foreground.png",
         "backgroundImage": "./assets/android-icon-background.png",
         "monochromeImage": "./assets/android-icon-monochrome.png"
@@ -51,6 +51,8 @@
       ],
       "expo-asset",
       "./plugins/withAndroidReleaseBuild",
+      "./plugins/withFlexibleOrientation",
+      "./plugins/withInstantLaunch",
       "expo-iap"
     ],
     "scheme": "kalquira",

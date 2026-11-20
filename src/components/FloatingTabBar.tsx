@@ -1,6 +1,6 @@
 import type { BottomTabBarProps } from 'expo-router/build/layouts/Tabs';
 import { Platform, Pressable, StyleSheet, Text, View } from 'react-native';
-import { colors } from '@/theme';
+import { colors, shadow } from '@/theme';
 import {
   TAB_BAR_BOTTOM_GAP,
   TAB_BAR_HEIGHT,
@@ -9,7 +9,7 @@ import {
   TAB_BAR_SIDE_MARGIN,
 } from '@/lib/tabBar';
 
-const ACTIVE_COLOR = '#7048E8';
+const ACTIVE_COLOR = colors.primary;
 
 /**
  * The floating capsule that replaces the default tab bar.
@@ -94,7 +94,7 @@ const styles = StyleSheet.create({
     paddingVertical: 8,
     paddingHorizontal: 6,
     elevation: 12,
-    shadowColor: '#0B1B33',
+    shadowColor: shadow.shadowColor,
     shadowOffset: { width: 0, height: 8 },
     shadowOpacity: Platform.OS === 'android' ? 0 : 0.16,
     shadowRadius: 18,

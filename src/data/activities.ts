@@ -1,4 +1,4 @@
-import type { Grade } from '@/theme';
+import { colors, type Grade } from '@/theme';
 
 export type ActivityId =
   | 'addition'
@@ -31,35 +31,35 @@ export const ACTIVITIES: Record<
     emoji: '➕',
     description: 'Add the numbers',
     color: '#FF6B6B',
-    soft: '#FFE3E3',
+    soft: colors.badSoft,
   },
   subtraction: {
     title: 'Subtraction',
     emoji: '➖',
     description: 'Take away and find what is left',
-    color: '#F59F00',
-    soft: '#FFF3D6',
+    color: colors.gold,
+    soft: colors.goldSoft,
   },
   multiplication: {
     title: 'Multiplication',
     emoji: '✖️',
     description: 'Times tables and groups',
-    color: '#2F9E44',
-    soft: '#E3F7E8',
+    color: colors.good,
+    soft: colors.goodSoft,
   },
   division: {
     title: 'Division',
     emoji: '➗',
     description: 'Share equally into groups',
-    color: '#1C7ED6',
-    soft: '#E3F0FF',
+    color: colors.clay,
+    soft: colors.primarySoft,
   },
   counting: {
     title: 'Counting',
     emoji: '🔢',
     description: 'Count the things you see',
-    color: '#7048E8',
-    soft: '#EDE7FF',
+    color: colors.primary,
+    soft: colors.primarySoft,
   },
   compare: {
     title: 'Compare',
@@ -86,8 +86,8 @@ export const ACTIVITIES: Record<
     title: 'Shapes',
     emoji: '🔷',
     description: 'Sides, corners and solid shapes',
-    color: '#3B5BDB',
-    soft: '#E8ECFF',
+    color: colors.clay,
+    soft: colors.claySoft,
   },
   time: {
     title: 'Time',
@@ -114,8 +114,8 @@ export const ACTIVITIES: Record<
     title: 'Match the Following',
     emoji: '🔗',
     description: 'Join each sum to its answer',
-    color: '#1971C2',
-    soft: '#E7F1FF',
+    color: colors.clay,
+    soft: colors.claySoft,
   },
   letters: {
     title: 'Alphabet',
@@ -135,15 +135,15 @@ export const ACTIVITIES: Record<
     title: 'Spelling',
     emoji: '✏️',
     description: 'Missing letters and correct spellings',
-    color: '#1C7ED6',
-    soft: '#E7F1FF',
+    color: colors.clay,
+    soft: colors.claySoft,
   },
   wordplay: {
     title: 'Word Games',
     emoji: '🧠',
     description: 'Dictionary order and letter puzzles',
     color: '#5F3DC4',
-    soft: '#EDE7FF',
+    soft: colors.primarySoft,
   },
   pictures: {
     title: 'Picture Match',
@@ -156,8 +156,8 @@ export const ACTIVITIES: Record<
     title: 'Sides & Corners',
     emoji: '📐',
     description: 'Count the sides and corners of shapes',
-    color: '#3B5BDB',
-    soft: '#E8ECFF',
+    color: colors.clay,
+    soft: colors.claySoft,
   },
   'shape-picker': {
     title: 'Find the Shape',

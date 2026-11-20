@@ -339,7 +339,7 @@ const styles = StyleSheet.create({
     marginBottom: 14,
   },
   primary: {
-    backgroundColor: '#7048E8',
+    backgroundColor: colors.primary,
     borderRadius: 18,
     paddingVertical: 15,
     alignItems: 'center',
