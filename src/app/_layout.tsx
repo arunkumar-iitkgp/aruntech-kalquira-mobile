@@ -2,7 +2,7 @@ import { Stack, useRouter } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
 import * as Notifications from 'expo-notifications';
 import { useEffect } from 'react';
-import { Platform } from 'react-native';
+import { AppState, Platform } from 'react-native';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 import { AuthProvider, useAuth } from '@/lib/auth';
 import { BillingProvider } from '@/lib/billing';
@@ -10,18 +10,39 @@ import { ChildrenProvider } from '@/lib/children';
 import { EntitlementProvider } from '@/lib/entitlement';
 import { initMonitoring } from '@/lib/monitoring';
 import { ProgressProvider } from '@/lib/progress';
-import { registerOwnerPush } from '@/lib/push';
+import {
+  listenForForegroundPush,
+  listenForOwnerPushTokenRefresh,
+  refreshOwnerPush,
+  registerOwnerPush,
+} from '@/lib/push';
 import { colors } from '@/theme';
 
 // Install the global error and rejection handlers before the first render.
 initMonitoring();
 
-/** Registers the owner's phone for request alerts (native builds only). */
+/**
+ * Registers the owner's phone for request alerts (native builds only), keeps the
+ * token current when FCM rotates it, and re-checks permission when the owner
+ * returns from the system settings.
+ */
 function OwnerPushRegistrar() {
   const { user } = useAuth();
 
   useEffect(() => {
     void registerOwnerPush();
+
+    const stopTokenRefresh = listenForOwnerPushTokenRefresh();
+    const stopForeground = listenForForegroundPush();
+    const appState = AppState.addEventListener('change', (status) => {
+      if (status === 'active') void refreshOwnerPush();
+    });
+
+    return () => {
+      stopTokenRefresh();
+      stopForeground();
+      appState.remove();
+    };
   }, [user]);
 
   return null;

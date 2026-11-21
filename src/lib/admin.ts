@@ -113,3 +113,14 @@ export async function denyRequest(email: string): Promise<void> {
     body: JSON.stringify({ email }),
   });
 }
+
+/**
+ * Sends a real FCM alert to every owner device registered for request alerts.
+ * Reports how many deliveries FCM accepted, so the Admin screen can explain a
+ * missing notification instead of pretending it worked.
+ */
+export type TestPushResult = { sent: number; devices: number };
+
+export async function sendTestPush(): Promise<TestPushResult> {
+  return adminRequest<TestPushResult>('/api/push/test', { method: 'POST' });
+}

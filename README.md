@@ -385,22 +385,44 @@ The app owner never pays and never sees a locked game:
 ### 4. Push alerts for requests (Android)
 
 `expo-notifications` adds native code, so alerts arrive in a **development or
-release build**, not in Expo Go. The app registers the owner's FCM device token
-with the payment server, which sends the alert with the same service account it
-already uses for claims.
+release build**, not in Expo Go. The app registers the owner's native FCM device
+token with the payment Worker, which sends the alert through the FCM HTTP v1 API
+using the same `FIREBASE_SERVICE_ACCOUNT_JSON` secret it uses for Firestore and
+claims. No FCM credential ships inside the app.
+
+Client configuration (none of it secret):
+
+- `google-services.json` is committed and wired through
+  `expo.android.googleServicesFile`; the Android package must match the Firebase
+  app (`com.yourname.kidsplay`).
+- The `expo-notifications` plugin is already listed in `app.json`.
+- `EXPO_PUBLIC_PAYMENT_SERVER_URL` must point at the Worker, because the token is
+  registered there. EAS profiles set it in `eas.json`; local builds read `.env`.
+
+Token lifecycle: registered on owner sign-in, re-saved when FCM rotates the
+native token, re-checked when the app returns to the foreground (so enabling
+notifications in Android settings recovers without a restart), and removed on
+sign-out or account deletion. Denying permission never blocks the app: the
+in-app request count still works and the prompt can be answered on a later
+launch.
 
 1. Build again after this change: `npx expo run:android`, or
    `npx eas-cli@latest build --platform android --profile preview`.
 2. In Firebase Console → Project settings → Cloud Messaging, make sure the
    Firebase Cloud Messaging API is enabled (normally already on).
-3. Sign in as an owner on the phone and allow notifications when asked. The
-   token registers automatically and the server stores it.
-4. Check with `GET /api/push/devices` (owner token) or the server log; the
-   server needs no extra key beyond `GOOGLE_APPLICATION_CREDENTIALS`.
+3. Sign in as an owner on the phone and allow notifications when asked.
+   `GET /api/push/devices` (owner token) reports how many devices are stored.
+   The Admin screen's **Send test notification** button sends a real alert to
+   every registered phone and reports how many FCM accepted.
+4. Trigger a request from another account and check the alert: open app
+   (foreground banner and the waiting count updates), home screen (notification),
+   recents/closed app (notification), and tap-to-open (Manage users).
+5. Delete a device's registration with `POST /api/push/unregister`, or let FCM
+   report it invalid; the Worker removes it from `pushDevices` automatically.
 
-Alerts are best effort: if the owner has never opened the new build, or the
-server host has an ephemeral disk and restarted, opening the app registers the
-device again. The in-app request count still works without push.
+iOS push is not configured yet: the project has no iOS bundle identifier or
+`GoogleService-Info.plist`, so `pushSupported` in `src/lib/push.ts` stays
+Android-only.
 
 ### 5. Purchases (Google Play Billing)
 

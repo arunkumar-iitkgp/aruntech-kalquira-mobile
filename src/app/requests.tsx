@@ -19,6 +19,7 @@ import {
 } from '@/lib/admin';
 import { useAuth } from '@/lib/auth';
 import { useEntitlement } from '@/lib/entitlement';
+import { subscribeToPushEvents } from '@/lib/push';
 import { colors, shadow, type Grade } from '@/theme';
 
 const formatDate = (value: string | number | null) => {
@@ -93,7 +94,12 @@ export default function RequestsScreen() {
   useEffect(() => {
     if (!owner || !adminConfigured) return;
     const timer = setInterval(() => void sync(), 30000);
-    return () => clearInterval(timer);
+    // Reload as soon as a request notification arrives while the app is open.
+    const unsubscribe = subscribeToPushEvents(() => void sync());
+    return () => {
+      clearInterval(timer);
+      unsubscribe();
+    };
   }, [owner, sync]);
 
   const review = async (account: AdminUser, decision: 'approve' | 'deny') => {

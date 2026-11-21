@@ -17,6 +17,7 @@ import {
   grantAccess,
   listUsers,
   revokeAccess,
+  sendTestPush,
   type AdminClassTarget,
   type AdminUser,
 } from '@/lib/admin';
@@ -289,6 +290,36 @@ export default function AdminScreen() {
     setMessage(`Left ${item.email ?? item.uid} as it is.`);
   };
 
+  /** Admin button: prove FCM delivery on the phones registered for alerts. */
+  const onTestPush = async () => {
+    setBusy('test-push');
+    setMessage(null);
+    setError(null);
+    try {
+      const { sent, devices } = await sendTestPush();
+      const phone = (count: number) => `${count} device${count === 1 ? '' : 's'}`;
+      if (devices === 0) {
+        setError(
+          'No phone is registered yet. Open the app on the owner phone, allow notifications, then try again.',
+        );
+      } else if (sent === 0) {
+        setError(
+          `FCM delivered to none of ${phone(devices)}. Stale tokens were removed; reopen the app to register this phone.`,
+        );
+      } else {
+        setMessage(`Test notification sent to ${sent} of ${phone(devices)}.`);
+      }
+    } catch (actionError) {
+      setError(
+        actionError instanceof Error
+          ? actionError.message
+          : 'Could not send the test notification.',
+      );
+    } finally {
+      setBusy(null);
+    }
+  };
+
   const query = search.trim().toLowerCase();
   const visible = users.filter(
     (item) =>
@@ -459,6 +490,27 @@ export default function AdminScreen() {
             <Text style={styles.primaryText}>
               {grantClass === 'full' ? 'Grant full access' : `Grant ${classWord(grantClass)}`}
             </Text>
+          )}
+        </Pressable>
+      </View>
+
+      <View style={styles.card}>
+        <Text style={styles.cardTitle}>Test notifications</Text>
+        <Text style={styles.cardSub}>
+          Sends a real FCM alert to every phone registered for owner alerts. If nothing arrives,
+          check that this phone allowed notifications and reopen the app to register it again.
+        </Text>
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel="Send a test notification to registered owner devices"
+          disabled={busy !== null}
+          onPress={() => void onTestPush()}
+          style={({ pressed }) => [styles.primary, (pressed || busy !== null) && styles.pressed]}
+        >
+          {busy === 'test-push' ? (
+            <ActivityIndicator color="#FFFFFF" />
+          ) : (
+            <Text style={styles.primaryText}>Send test notification</Text>
           )}
         </Pressable>
       </View>

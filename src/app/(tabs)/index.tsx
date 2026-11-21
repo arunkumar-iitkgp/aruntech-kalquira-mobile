@@ -20,6 +20,7 @@ import { useBilling } from '@/lib/billing';
 import { classLabel, useChildren } from '@/lib/children';
 import { useEntitlement } from '@/lib/entitlement';
 import { getActivityRecord, useProgress } from '@/lib/progress';
+import { subscribeToPushEvents } from '@/lib/push';
 import { useTabBarClearance } from '@/lib/tabBar';
 import { ChildSwitcher } from '@/components/ChildSwitcher';
 import { Chip, Page, PageWrap, StarRow } from '@/components/ui';
@@ -85,14 +86,18 @@ export default function HomeScreen() {
 
     void load();
     const timer = setInterval(() => void load(), 60000);
-    const subscription = AppState.addEventListener('change', (status) => {
+    const appState = AppState.addEventListener('change', (status) => {
       if (status === 'active') void load();
     });
+    // A foreground push (or a tap that navigates back here) refreshes the badge
+    // immediately instead of waiting for the next poll.
+    const unsubscribe = subscribeToPushEvents(() => void load());
 
     return () => {
       alive = false;
       clearInterval(timer);
-      subscription.remove();
+      appState.remove();
+      unsubscribe();
     };
   }, [owner]);
 

@@ -35,7 +35,14 @@ import {
   verifyParentPin,
 } from './parentPin.js';
 import { PlayError, verifyPlayPurchase } from './play.js';
-import { addPushToken, notifyOwnersOfRequest, pushTokenCount, removePushToken } from './push.js';
+import {
+  addPushToken,
+  notifyOwnersOfRequest,
+  pushTokenCount,
+  removePushToken,
+  removePushTokensForUser,
+  sendTestNotification,
+} from './push.js';
 import { handleRtdn } from './rtdn.js';
 
 /**
@@ -305,6 +312,10 @@ router.post(
       console.warn('entitlement delete failed', uid, error.message);
     });
     await deleteParentPin(uid);
+    // No device should keep receiving request alerts for a deleted account.
+    await removePushTokensForUser(uid).catch((error) => {
+      console.warn('push token delete failed', uid, error.message);
+    });
     try {
       await deleteUser(uid);
     } catch (error) {
@@ -411,12 +422,16 @@ router.post(
 router.post(
   '/api/push/register',
   handled('Could not register the device.', async (request) => {
-    await requireOwner(request);
+    const owner = await requireOwner(request);
     const { token, platform } = await readJson(request);
     if (typeof token !== 'string' || token.length < 20 || token.length > 4096) {
       throw new HttpError('A valid device push token is required.', 400);
     }
-    const devices = await addPushToken(token, typeof platform === 'string' ? platform : 'unknown');
+    const devices = await addPushToken(token, {
+      platform: typeof platform === 'string' ? platform : 'unknown',
+      uid: owner.uid,
+      email: owner.email ?? null,
+    });
     return json({ ok: true, devices });
   }),
 );
@@ -430,6 +445,15 @@ router.post(
       throw new HttpError('Pass the device push token to remove.', 400);
     }
     return json({ ok: true, devices: await removePushToken(token) });
+  }),
+);
+
+/** Admin screen button: sends a real FCM alert to every registered owner device. */
+router.post(
+  '/api/push/test',
+  handled('Could not send the test notification.', async (request) => {
+    await requireOwner(request);
+    return json(await sendTestNotification());
   }),
 );
 

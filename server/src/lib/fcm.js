@@ -9,20 +9,34 @@ import { googleAccessToken, googleFetch } from './google.js';
 
 const SCOPE = ['https://www.googleapis.com/auth/firebase.messaging'];
 
-const INVALID_CODES = new Set([
-  'messaging/registration-token-not-registered',
-  'messaging/invalid-registration-token',
-  'messaging/invalid-argument',
-]);
+// A malformed payload is also INVALID_ARGUMENT, so only treat it as a dead
+// token when FCM's own message says the token is the problem.
+const TOKEN_HINT = /registration[- ]token|device token/i;
 
-const mapErrorCode = (status, body) => {
+/**
+ * Turns an HTTP v1 error into a code the caller can log, plus `invalid`, which
+ * means the token should be forgotten rather than retried. A quota or server
+ * error never marks a token invalid.
+ */
+export function classifyFcmError(status, body) {
   const raw = body?.error?.status ?? '';
+  const detail = body?.error?.message ?? '';
+
+  let code;
   if (status === 404 || raw === 'NOT_FOUND' || raw === 'UNREGISTERED') {
-    return 'messaging/registration-token-not-registered';
+    code = 'messaging/registration-token-not-registered';
+  } else if (status === 400 || raw === 'INVALID_ARGUMENT') {
+    code = 'messaging/invalid-argument';
+  } else {
+    code = `messaging/${raw || status}`;
   }
-  if (status === 400 || raw === 'INVALID_ARGUMENT') return 'messaging/invalid-argument';
-  return `messaging/${raw || status}`;
-};
+
+  const invalid =
+    code === 'messaging/registration-token-not-registered' ||
+    (code === 'messaging/invalid-argument' && TOKEN_HINT.test(detail));
+
+  return { code, invalid, message: detail || `FCM responded ${status}.` };
+}
 
 /**
  * Sends one notification to many tokens, one request per token (the HTTP v1 API
@@ -52,11 +66,7 @@ export async function sendEach(tokens, message) {
           return {
             success: false,
             token: deviceToken,
-            error: {
-              code: mapErrorCode(response.status, body),
-              message: body?.error?.message ?? `FCM responded ${response.status}.`,
-              invalid: INVALID_CODES.has(mapErrorCode(response.status, body)),
-            },
+            error: classifyFcmError(response.status, body),
           };
         } catch (error) {
           return {

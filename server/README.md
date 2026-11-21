@@ -179,22 +179,32 @@ The app owner never pays and never sees a locked game:
 ### 4. Push alerts for requests (Android)
 
 `expo-notifications` adds native code, so alerts arrive in a **development or
-release build**, not in Expo Go. The app registers the owner's FCM device token
-with the payment server, which sends the alert with the same service account it
-already uses for claims.
+release build**, not in Expo Go. The app registers the owner's native FCM device
+token here; this Worker sends the alert through the FCM HTTP v1 API with the
+`FIREBASE_SERVICE_ACCOUNT_JSON` secret above (scope
+`firebase.messaging`). No extra FCM key is needed, and no credential ships in
+the app.
+
+The Worker stores one Firestore document per token in `pushDevices`, keyed by
+`sha256(token)` and carrying `token`, `platform`, `uid`, `email` and `at`.
+Registration is owner-only (`POST /api/push/register`); sign-out calls
+`/api/push/unregister`, account deletion removes all of that account's tokens,
+and FCM errors that mean the token is dead (`UNREGISTERED`/`NOT_FOUND`, or
+`INVALID_ARGUMENT` naming the registration token) delete it automatically. A
+quota or outage error keeps the token for the next request.
 
 1. Build again after this change: `npx expo run:android`, or
    `npx eas-cli@latest build --platform android --profile preview`.
 2. In Firebase Console → Project settings → Cloud Messaging, make sure the
    Firebase Cloud Messaging API is enabled (normally already on).
 3. Sign in as an owner on the phone and allow notifications when asked. The
-   token registers automatically and the server stores it.
-4. Check with `GET /api/push/devices` (owner token) or the server log; the
-   server needs no extra key beyond `GOOGLE_APPLICATION_CREDENTIALS`.
-
-Alerts are best effort: if the owner has never opened the new build, or the
-server host has an ephemeral disk and restarted, opening the app registers the
-device again. The in-app request count still works without push.
+   client registers the token, refreshes it when FCM rotates it, and re-checks
+   permission when the app returns to the foreground.
+4. Check with `GET /api/push/devices` (owner token) or the server log, or press
+   **Send test notification** on the Admin screen (`POST /api/push/test`).
+5. Trigger an access request and verify foreground, background, quit, and tap
+   behaviour. Push is best effort: the in-app request count still works when
+   permission is denied or a token is stale.
 
 ### 4b. Parent PIN and email reset
 
@@ -422,6 +432,7 @@ The same operations remain available from the CLI in section 2.
 | `POST /api/push/register` | owner only | register the owner's device for request alerts |
 | `POST /api/push/unregister` | owner only | stop alerts on that device (sign-out) |
 | `GET /api/push/devices` | owner only | number of registered owner devices |
+| `POST /api/push/test` | owner only | send a real test alert to every registered owner device |
 | `GET /api/parent/pin/status` | signed-in user | whether a parent PIN exists and whether the gate is locked |
 | `POST /api/parent/pin/setup` | signed-in user | create the first parent PIN (stored as a salted scrypt hash) |
 | `POST /api/parent/pin/verify` | signed-in user | check a PIN, with a 5-attempt lockout |

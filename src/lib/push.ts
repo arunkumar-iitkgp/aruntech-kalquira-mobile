@@ -55,16 +55,29 @@ async function post(
   }
 }
 
+const currentOwner = () => {
+  const user = firebaseAuth.currentUser;
+  return user && isOwnerEmail(user.email) ? user : null;
+};
+
+const saveToken = (token: string) =>
+  post('/api/push/register', { token, platform: Platform.OS });
+
+// Android 13 asks for the permission only after a channel exists, and it will
+// not show the prompt twice in one session. Remember that we asked so returning
+// to the foreground (or re-rendering) never nags the owner again.
+let promptedThisSession = false;
+
 /**
- * Asks for notification permission (once) and registers this phone so the
- * owner hears about a request even when the app is closed. Safe to call on
- * every sign-in; the server de-duplicates the token.
+ * Registers this phone when permission is already granted. With `prompt`, asks
+ * once per session. A refused prompt is not an error: the in-app request count
+ * still works, and the next launch offers the prompt again.
  */
-export async function registerOwnerPush(): Promise<void> {
+async function ensureRegistered(prompt: boolean): Promise<void> {
   if (!pushSupported) return;
 
-  const user = firebaseAuth.currentUser;
-  if (!user || !isOwnerEmail(user.email)) return;
+  const user = currentOwner();
+  if (!user) return;
 
   try {
     await Notifications.setNotificationChannelAsync('owner-requests', {
@@ -76,7 +89,8 @@ export async function registerOwnerPush(): Promise<void> {
 
     const existing = await Notifications.getPermissionsAsync();
     let granted = existing.granted;
-    if (!granted && existing.canAskAgain) {
+    if (!granted && prompt && !promptedThisSession && existing.canAskAgain) {
+      promptedThisSession = true;
       granted = (await Notifications.requestPermissionsAsync()).granted;
     }
     if (!granted) return;
@@ -84,11 +98,82 @@ export async function registerOwnerPush(): Promise<void> {
     const device = await Notifications.getDevicePushTokenAsync();
     if (!device.data) return;
 
-    await post('/api/push/register', { token: String(device.data), platform: Platform.OS });
+    await saveToken(String(device.data));
   } catch {
     // A missing FCM setup or denied permission only costs the alert; the
     // request still reaches the owner's in-app request list.
   }
+}
+
+/**
+ * Asks for notification permission (once) and registers this phone so the
+ * owner hears about a request even when the app is closed. Safe to call on
+ * every sign-in; the server de-duplicates the token.
+ */
+export async function registerOwnerPush(): Promise<void> {
+  await ensureRegistered(true);
+}
+
+/**
+ * Re-registers without prompting, for when the owner returns from the system
+ * settings after granting permission or turns notifications back on.
+ */
+export async function refreshOwnerPush(): Promise<void> {
+  await ensureRegistered(false);
+}
+
+/**
+ * FCM may rotate a device token while the app is running; the old token then
+ * stops delivering. Subscribe once at the root so the server always holds the
+ * current one.
+ */
+export function listenForOwnerPushTokenRefresh(): () => void {
+  if (!pushSupported) return () => {};
+
+  const subscription = Notifications.addPushTokenListener((device) => {
+    const token = String(device.data ?? '');
+    if (!token) return;
+
+    // Ignore a rotation that lands after sign-out: re-registering it would
+    // revive alerts for a device nobody is signed in on.
+    void (async () => {
+      if (!currentOwner()) return;
+      try {
+        await saveToken(token);
+      } catch {
+        // The listener fires again on the next rotation; nothing to surface.
+      }
+    })();
+  });
+
+  return () => subscription.remove();
+}
+
+const foregroundListeners = new Set<() => void>();
+
+/**
+ * Screens subscribe here to reload their data when a push arrives while the
+ * app is open, so the request count updates without waiting for the poll.
+ */
+export function subscribeToPushEvents(listener: () => void): () => void {
+  foregroundListeners.add(listener);
+  return () => {
+    foregroundListeners.delete(listener);
+  };
+}
+
+/**
+ * One native foreground listener for the whole app. Call from the root layout
+ * and clean up on unmount to avoid duplicate handlers.
+ */
+export function listenForForegroundPush(): () => void {
+  if (Platform.OS === 'web') return () => {};
+
+  const subscription = Notifications.addNotificationReceivedListener(() => {
+    for (const listener of foregroundListeners) listener();
+  });
+
+  return () => subscription.remove();
 }
 
 /**
