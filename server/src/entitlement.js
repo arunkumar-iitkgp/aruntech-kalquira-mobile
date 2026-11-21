@@ -1,4 +1,5 @@
 import crypto from 'node:crypto';
+import { cached, invalidate } from './lib/cache.js';
 import { firestore } from './lib/firestore.js';
 
 /**
@@ -97,9 +98,13 @@ const normaliseProfile = (raw, index) => {
 export const normaliseProfiles = (raw) => {
   if (!Array.isArray(raw)) return [];
   const clean = [];
-  for (const entry of raw.slice(0, MAX_PROFILES)) {
+  // Walk the whole list until MAX_PROFILES valid profiles are collected: a
+  // malformed entry must not eat one of the child slots. The bound stops a
+  // pathological array from costing more than a few iterations.
+  for (const entry of raw.slice(0, MAX_PROFILES * 4)) {
     const profile = normaliseProfile(entry, clean.length);
     if (profile) clean.push(profile);
+    if (clean.length >= MAX_PROFILES) break;
   }
   return clean;
 };
@@ -149,6 +154,16 @@ const newRecord = (uid, at, overrides = {}) => ({
 
 const db = () => firestore();
 const refFor = (uid) => db().collection(ENTITLEMENTS).doc(String(uid));
+
+/**
+ * Entitlements are read on every content and purchase request, so the resolved
+ * document is cached for a few seconds. Every write below drops it, and the TTL
+ * bounds staleness between isolates (the app's Firestore subscription is still
+ * the instant source of truth).
+ */
+const ENTITLEMENT_TTL_MS = 5000;
+const entitlementKey = (uid) => `entitlement:${uid}`;
+const forgetEntitlement = (uid) => invalidate(entitlementKey(uid));
 const linkId = (token) =>
   crypto.createHash('sha256').update(String(token)).digest('hex');
 const linkRefFor = (token) => db().collection(PURCHASE_LINKS).doc(linkId(token));
@@ -256,6 +271,17 @@ export function resolve(record, at = Date.now()) {
     classes = [];
   }
 
+  // A lapsed plan or trial reads as "expired", matching the app's offline
+  // mirror and the admin dashboard. A brand-new account stays "active".
+  if (
+    plan === PLAN.FREE &&
+    !record.blocked &&
+    status !== 'refunded' &&
+    (purchases.length > 0 || record.trial)
+  ) {
+    status = 'expired';
+  }
+
   if (record.blocked) {
     plan = PLAN.FREE;
     status = 'blocked';
@@ -286,7 +312,11 @@ export function resolve(record, at = Date.now()) {
     purchasedAt,
     expiresAt: paid ? expiresAt : plan === PLAN.TRIAL ? expiresAt : null,
     graceUntil: paid ? graceUntil : null,
-    trial: record.trial ?? null,
+    // Publish the capped window, not the stored one: an old build could store
+    // seven days, and every reader must see the same three-day end date.
+    trial: record.trial
+      ? { ...record.trial, endsAt: trialEnds ? iso(trialEnds) : record.trial.endsAt }
+      : null,
     trialActive,
     trialExpired,
     // Free plan means the trial is over (or a plan lapsed): every class,
@@ -422,43 +452,46 @@ export async function ensureEntitlement({ uid, email = null, owner = false, clai
   const ref = refFor(uid);
   const created = await db().runTransaction(async (tx) => {
     const snapshot = await tx.get(ref);
-    if (snapshot.exists) {
-      return writeResolved(tx, ref, snapshot.data(), at);
-    }
-
-    const record = owner
-      ? newRecord(uid, at, {
-          plan: PLAN.LIFETIME,
-          status: 'active',
-          source: 'owner',
-          purchasedAt: iso(at),
-          purchases: [
-            {
-              kind: 'owner',
-              plan: PLAN.LIFETIME,
-              productId: null,
-              purchaseToken: `owner:${uid}:lifetime:${at}`,
-              orderId: null,
-              purchasedAt: iso(at),
-              expiresAt: null,
-              status: 'active',
-              source: 'owner',
-              grade: null,
-            },
-          ],
-        })
-      : recordFromLegacyClaims(uid, claims, at);
+    const record = snapshot.exists
+      ? snapshot.data()
+      : owner
+        ? newRecord(uid, at, {
+            plan: PLAN.LIFETIME,
+            status: 'active',
+            source: 'owner',
+            purchasedAt: iso(at),
+            purchases: [
+              {
+                kind: 'owner',
+                plan: PLAN.LIFETIME,
+                productId: null,
+                purchaseToken: `owner:${uid}:lifetime:${at}`,
+                orderId: null,
+                purchasedAt: iso(at),
+                expiresAt: null,
+                status: 'active',
+                source: 'owner',
+                grade: null,
+              },
+            ],
+          })
+        : recordFromLegacyClaims(uid, claims, at);
     if (owner) record.profiles = normaliseProfiles(record.profiles);
+    // Persist the address the account signs in with. It used to be attached
+    // only to the returned object, so support could never see it.
+    if (email && record.email !== email) record.email = email;
     return writeResolved(tx, ref, record, at);
   });
-  if (email) created.email = email;
+  await forgetEntitlement(uid);
   return created;
 }
 
 export async function getEntitlement(uid) {
-  const snapshot = await refFor(uid).get();
-  if (!snapshot.exists) return null;
-  return mergeResolved(snapshot.data(), Date.now());
+  return cached(entitlementKey(uid), ENTITLEMENT_TTL_MS, async () => {
+    const snapshot = await refFor(uid).get();
+    if (!snapshot.exists) return null;
+    return mergeResolved(snapshot.data(), Date.now());
+  });
 }
 
 export async function getEntitlementForUser(uid, claims = {}) {
@@ -556,13 +589,14 @@ export async function grantPurchase({
     return writeResolved(tx, ref, record, at);
   });
 
+  await forgetEntitlement(uid);
   return result;
 }
 
 export async function applyNurseryAccess({ uid, until, source = 'play', token = null }) {
   const at = Date.now();
   const ref = refFor(uid);
-  return db().runTransaction(async (tx) => {
+  const applied = await db().runTransaction(async (tx) => {
     const snapshot = await tx.get(ref);
     const record = snapshot.exists ? snapshot.data() : newRecord(uid, at);
     const untilMs = toMs(until);
@@ -588,12 +622,14 @@ export async function applyNurseryAccess({ uid, until, source = 'play', token = 
     record.lastVerifiedAt = iso(at);
     return writeResolved(tx, ref, record, at);
   });
+  await forgetEntitlement(uid);
+  return applied;
 }
 
 export async function clearNurseryAccess(uid) {
   const at = Date.now();
   const ref = refFor(uid);
-  return db().runTransaction(async (tx) => {
+  const cleared = await db().runTransaction(async (tx) => {
     const snapshot = await tx.get(ref);
     if (!snapshot.exists) return null;
     const record = snapshot.data();
@@ -602,12 +638,14 @@ export async function clearNurseryAccess(uid) {
     record.lastVerifiedAt = iso(at);
     return writeResolved(tx, ref, record, at);
   });
+  await forgetEntitlement(uid);
+  return cleared;
 }
 
 export async function setPurchaseStatus(uid, purchaseToken, status) {
   const at = Date.now();
   const ref = refFor(uid);
-  return db().runTransaction(async (tx) => {
+  const updated = await db().runTransaction(async (tx) => {
     const snapshot = await tx.get(ref);
     if (!snapshot.exists) return null;
     const record = snapshot.data();
@@ -623,6 +661,8 @@ export async function setPurchaseStatus(uid, purchaseToken, status) {
     record.lastVerifiedAt = iso(at);
     return writeResolved(tx, ref, record, at);
   });
+  await forgetEntitlement(uid);
+  return updated;
 }
 
 export async function getPurchaseLink(purchaseToken) {
@@ -659,7 +699,8 @@ export async function consumeAllowance(uid, key) {
   }
 
   const ref = refFor(uid);
-  return db().runTransaction(async (tx) => {
+  let consumed = false;
+  const result = await db().runTransaction(async (tx) => {
     const snapshot = await tx.get(ref);
     if (!snapshot.exists) {
       return { allowed: false, reason: 'no_entitlement', remaining: 0, entitlement: null };
@@ -716,6 +757,7 @@ export async function consumeAllowance(uid, key) {
     };
     record.lastVerifiedAt = iso(at);
     const next = writeResolved(tx, ref, record, at);
+    consumed = true;
     return {
       allowed: true,
       consumed: true,
@@ -724,13 +766,15 @@ export async function consumeAllowance(uid, key) {
       entitlement: next,
     };
   });
+  if (consumed) await forgetEntitlement(uid);
+  return result;
 }
 
 export async function syncProfiles(uid, profiles) {
   const at = Date.now();
   const clean = normaliseProfiles(profiles);
   const ref = refFor(uid);
-  return db().runTransaction(async (tx) => {
+  const synced = await db().runTransaction(async (tx) => {
     const snapshot = await tx.get(ref);
     if (!snapshot.exists) return null;
     const record = snapshot.data();
@@ -738,6 +782,8 @@ export async function syncProfiles(uid, profiles) {
     record.lastVerifiedAt = iso(at);
     return writeResolved(tx, ref, record, at);
   });
+  await forgetEntitlement(uid);
+  return synced;
 }
 
 /** Owner grant: family or lifetime by default, or a single class. */
@@ -756,7 +802,7 @@ export async function grantOwnerPlan(uid, { plan = PLAN.FAMILY, grade = null, da
   const dayCount = clampNumber(days, 1, 3650, 365);
   const ref = refFor(uid);
 
-  return db().runTransaction(async (tx) => {
+  const granted = await db().runTransaction(async (tx) => {
     const snapshot = await tx.get(ref);
     const record = snapshot.exists ? snapshot.data() : newRecord(uid, at);
     const kept = (Array.isArray(record.purchases) ? record.purchases : []).filter(
@@ -784,6 +830,8 @@ export async function grantOwnerPlan(uid, { plan = PLAN.FAMILY, grade = null, da
     record.lastVerifiedAt = iso(at);
     return writeResolved(tx, ref, record, at);
   });
+  await forgetEntitlement(uid);
+  return granted;
 }
 
 /**
@@ -794,7 +842,7 @@ export async function grantOwnerPlan(uid, { plan = PLAN.FAMILY, grade = null, da
 export async function revokeAccess(uid, { grade = null } = {}) {
   const at = Date.now();
   const ref = refFor(uid);
-  return db().runTransaction(async (tx) => {
+  const revoked = await db().runTransaction(async (tx) => {
     const snapshot = await tx.get(ref);
     if (!snapshot.exists) return null;
     const record = snapshot.data();
@@ -818,24 +866,28 @@ export async function revokeAccess(uid, { grade = null } = {}) {
     record.lastVerifiedAt = iso(at);
     return writeResolved(tx, ref, record, at);
   });
+  await forgetEntitlement(uid);
+  return revoked;
 }
 
 export async function setAccessRequest(uid, request) {
   const at = Date.now();
   const ref = refFor(uid);
-  return db().runTransaction(async (tx) => {
+  const updated = await db().runTransaction(async (tx) => {
     const snapshot = await tx.get(ref);
     const record = snapshot.exists ? snapshot.data() : newRecord(uid, at);
     record.accessRequest = request ?? null;
     record.lastVerifiedAt = iso(at);
     return writeResolved(tx, ref, record, at);
   });
+  await forgetEntitlement(uid);
+  return updated;
 }
 
 export async function setBlocked(uid, blocked) {
   const at = Date.now();
   const ref = refFor(uid);
-  return db().runTransaction(async (tx) => {
+  const updated = await db().runTransaction(async (tx) => {
     const snapshot = await tx.get(ref);
     if (!snapshot.exists) return null;
     const record = snapshot.data();
@@ -843,6 +895,8 @@ export async function setBlocked(uid, blocked) {
     record.lastVerifiedAt = iso(at);
     return writeResolved(tx, ref, record, at);
   });
+  await forgetEntitlement(uid);
+  return updated;
 }
 
 const paidPlanAt = (entitlement) => {
@@ -920,4 +974,5 @@ export async function deleteEntitlement(uid) {
     await deletePurchaseLinks(uid, purchases);
   }
   await refFor(uid).delete().catch(() => {});
+  await forgetEntitlement(uid);
 }

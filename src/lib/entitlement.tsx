@@ -253,7 +253,9 @@ const readClass = (value: unknown): ChildClass =>
 const normaliseProfiles = (raw: unknown): EntitlementProfile[] => {
   if (!Array.isArray(raw)) return [];
   const profiles: EntitlementProfile[] = [];
-  for (const entry of raw.slice(0, MAX_PROFILES)) {
+  // Collect valid profiles until the cap: a malformed entry must not consume
+  // one of the child slots.
+  for (const entry of raw.slice(0, MAX_PROFILES * 4)) {
     if (!entry || typeof entry !== 'object') continue;
     const profile = entry as Partial<EntitlementProfile> & { grade?: unknown };
     if (typeof profile.id !== 'string' || !profile.id) continue;
@@ -262,6 +264,7 @@ const normaliseProfiles = (raw: unknown): EntitlementProfile[] => {
       name: typeof profile.name === 'string' ? profile.name.slice(0, 24) : 'Child',
       class: readClass(profile.class ?? profile.grade),
     });
+    if (profiles.length >= MAX_PROFILES) break;
   }
   return profiles;
 };
@@ -377,6 +380,17 @@ function resolveMirror(
   } else {
     plan = 'free';
     status = record.status === 'refunded' ? 'refunded' : 'active';
+  }
+
+  // The server now reports a lapsed plan as 'expired'; keep the mirror in step
+  // for records cached by older builds too.
+  if (
+    plan === 'free' &&
+    status === 'active' &&
+    record.status !== 'blocked' &&
+    (record.plan !== 'free' || record.trial)
+  ) {
+    status = 'expired';
   }
 
   const paidClasses: Grade[] =
@@ -505,6 +519,10 @@ export function EntitlementProvider({ children }: { children: ReactNode }) {
   const state = snapshot.state;
   const stateRef = useRef<EntitlementState>(EMPTY_STATE);
   const userRef = useRef(user);
+  // The account id drives the effects below; the User object changes identity
+  // on every token refresh and must not restart them.
+  const uid = user?.uid ?? null;
+  const refreshingRef = useRef<Promise<EntitlementSnapshot> | null>(null);
   const lastCheckedRef = useRef(0);
   const lastUnlockedRef = useRef<Grade[]>([]);
   const lastTraceRef = useRef(false);
@@ -592,7 +610,7 @@ export function EntitlementProvider({ children }: { children: ReactNode }) {
     }
   }, []);
 
-  const refresh = useCallback(
+  const runRefresh = useCallback(
     async (force = true): Promise<EntitlementSnapshot> => {
       const current = userRef.current;
       if (!current) {
@@ -670,13 +688,31 @@ export function EntitlementProvider({ children }: { children: ReactNode }) {
     [applyRecord, bootstrap, owner, publish],
   );
 
+  /**
+   * Single-flight refresh: a foreground recheck and an AppState recheck that
+   * land together share one Firestore read instead of racing each other and
+   * leaving `checking` stuck on.
+   */
+  const refresh = useCallback(
+    (force = true): Promise<EntitlementSnapshot> => {
+      const inFlight = refreshingRef.current;
+      if (inFlight) return inFlight;
+      const tracked = runRefresh(force).finally(() => {
+        if (refreshingRef.current === tracked) refreshingRef.current = null;
+      });
+      refreshingRef.current = tracked;
+      return tracked;
+    },
+    [runRefresh],
+  );
+
   // Load the cached record and the local allowance keys on sign-in, then start
   // the reverse trial or read the server record.
   useEffect(() => {
     let alive = true;
     localKeysRef.current = { date: todayKey(), keys: [] };
 
-    if (!user) {
+    if (!uid) {
       // Signed out: the mirror below is what screens read, so only the
       // imperative refs need clearing here.
       stateRef.current = EMPTY_STATE;
@@ -687,8 +723,6 @@ export function EntitlementProvider({ children }: { children: ReactNode }) {
 
     // The owner's plan is derived below, so there is nothing to read.
     if (owner) return;
-
-    const uid = user.uid;
 
     void (async () => {
       const rawAllowance = await AsyncStorage.getItem(allowanceKeyFor(uid)).catch(
@@ -740,14 +774,14 @@ export function EntitlementProvider({ children }: { children: ReactNode }) {
     return () => {
       alive = false;
     };
-  }, [applyLocalTrial, applyRecord, owner, publish, refresh, user?.uid]);
+  }, [applyLocalTrial, applyRecord, owner, publish, refresh, uid]);
 
   // Live document updates: RTDN writes reach every signed-in device here.
   useEffect(() => {
-    if (!user || owner) return;
+    if (!uid || owner) return;
     let alive = true;
     const unsubscribe = onSnapshot(
-      doc(firebaseDb, 'entitlements', user.uid),
+      doc(firebaseDb, 'entitlements', uid),
       (snapshot) => {
         if (!alive || !snapshot.exists()) return;
         const record = normaliseRecord(snapshot.data());
@@ -769,16 +803,16 @@ export function EntitlementProvider({ children }: { children: ReactNode }) {
       alive = false;
       unsubscribe();
     };
-  }, [applyRecord, owner, user?.uid]);
+  }, [applyRecord, owner, uid]);
 
   useEffect(() => {
     const subscription = AppState.addEventListener('change', (status) => {
-      if (status !== 'active' || !user) return;
+      if (status !== 'active' || !uid) return;
       if (Date.now() - lastCheckedRef.current < BACKGROUND_RECHECK_MS) return;
       void refresh(true);
     });
     return () => subscription.remove();
-  }, [refresh, user]);
+  }, [refresh, uid]);
 
   const isUnlocked = useCallback(
     (grade: Grade, activity: ActivityId) => {
@@ -917,7 +951,7 @@ export function EntitlementProvider({ children }: { children: ReactNode }) {
   // A signed-out device, or one whose state belongs to a different account,
   // never shows the previous account's plan.
   const visible =
-    snapshot.uid === (user?.uid ?? null)
+    snapshot.uid === uid
       ? state
       : owner
         ? OWNER_STATE

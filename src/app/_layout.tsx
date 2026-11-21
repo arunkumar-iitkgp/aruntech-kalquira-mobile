@@ -8,9 +8,13 @@ import { AuthProvider, useAuth } from '@/lib/auth';
 import { BillingProvider } from '@/lib/billing';
 import { ChildrenProvider } from '@/lib/children';
 import { EntitlementProvider } from '@/lib/entitlement';
+import { initMonitoring } from '@/lib/monitoring';
 import { ProgressProvider } from '@/lib/progress';
 import { registerOwnerPush } from '@/lib/push';
 import { colors } from '@/theme';
+
+// Install the global error and rejection handlers before the first render.
+initMonitoring();
 
 /** Registers the owner's phone for request alerts (native builds only). */
 function OwnerPushRegistrar() {

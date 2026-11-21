@@ -116,7 +116,7 @@ export async function parentPinStatus(uid, email = null) {
 }
 
 /** First-time setup. Changing an existing PIN needs the old PIN or a reset. */
-export async function setupParentPin(uid, email, pin) {
+export async function setupParentPin(uid, email, pin, defer = (task) => void task) {
   const clean = assertPin(pin);
   const record = await loadRecord(uid);
   if (record?.pinHash) {
@@ -139,13 +139,16 @@ export async function setupParentPin(uid, email, pin) {
     reset: null,
   });
 
-  // Best effort: the PIN is already saved, so a mail failure must not undo it.
+  // The PIN is already saved, so the notice is sent after the response.
   if (next.email) {
-    void sendParentEmail({
-      to: next.email,
-      subject: 'Your kalquira parent PIN was set',
-      text: `A parent PIN was just created for ${next.email}. If this was not you, open the app, choose "Forgot PIN" and use the emailed code to replace it.`,
-    }).catch((error) => console.error('parent pin notice failed', error.message));
+    const email_ = next.email;
+    defer(() =>
+      sendParentEmail({
+        to: email_,
+        subject: 'Your kalquira parent PIN was set',
+        text: `A parent PIN was just created for ${email_}. If this was not you, open the app, choose "Forgot PIN" and use the emailed code to replace it.`,
+      }),
+    );
   }
 
   return publicState(next);
@@ -201,7 +204,7 @@ export async function verifyParentPin(uid, pin) {
 }
 
 /** Changes a known PIN. The caller must already be in an unlocked session. */
-export async function changeParentPin(uid, currentPin, nextPin) {
+export async function changeParentPin(uid, currentPin, nextPin, defer = (task) => void task) {
   await verifyParentPin(uid, currentPin);
   const clean = assertPin(nextPin);
   const record = await loadRecord(uid);
@@ -215,11 +218,14 @@ export async function changeParentPin(uid, currentPin, nextPin) {
     reset: null,
   });
   if (record?.email) {
-    void sendParentEmail({
-      to: record.email,
-      subject: 'Your kalquira parent PIN was changed',
-      text: `The parent PIN for ${record.email} was just changed. If this was not you, use "Forgot PIN" in the app straight away.`,
-    }).catch((error) => console.error('parent pin notice failed', error.message));
+    const email = record.email;
+    defer(() =>
+      sendParentEmail({
+        to: email,
+        subject: 'Your kalquira parent PIN was changed',
+        text: `The parent PIN for ${email} was just changed. If this was not you, use "Forgot PIN" in the app straight away.`,
+      }),
+    );
   }
   return publicState(next);
 }

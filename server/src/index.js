@@ -17,10 +17,13 @@ import {
   syncProfiles,
 } from './entitlement.js';
 import { parseAdminClass, parseGrade } from './grades.js';
+import { attachWaitUntil, background } from './lib/background.js';
+import { cacheStats } from './lib/cache.js';
 import { AuthError, deleteUser, findUser, getUser, listUsers, verifyIdToken } from './lib/firebaseAuth.js';
 import { configure, isOwnerEmail, optionalBinding } from './lib/config.js';
 import { HttpError } from './lib/errors.js';
 import { bearerToken, errorResponse, html, json, noStore, queryParam, readJson } from './lib/http.js';
+import { captureException, logRequest, monitoringStats } from './lib/monitoring.js';
 import {
   changeParentPin,
   confirmParentPinReset,
@@ -100,9 +103,26 @@ function handled(fallback, handler) {
       if (error instanceof PlayError) {
         return json({ error: error.message }, error.status);
       }
-      if (error instanceof HttpError) return errorResponse(error);
-      console.error(fallback, error);
-      return json({ error: fallback }, 500);
+      if (error instanceof HttpError) {
+        // A 5xx is still a server fault (Firestore, Google, configuration) and
+        // belongs in the error dashboard; 4xx is the caller's problem.
+        if (error.status >= 500) {
+          captureException(error, {
+            route: new URL(request.url).pathname,
+            method: request.method,
+            status: error.status,
+          });
+        }
+        return errorResponse(error);
+      }
+      // An unexpected failure: capture the stack with the route that hit it.
+      const eventId = captureException(error, {
+        route: new URL(request.url).pathname,
+        method: request.method,
+        status: 500,
+        message: fallback,
+      });
+      return json({ error: fallback, eventId }, 500);
     }
   };
 }
@@ -136,7 +156,14 @@ async function userEntitledToClass(uid, grade) {
  * ------------------------------------------------------------------ */
 
 router.get('/health', () =>
-  json({ ok: true, store: 'google-play', entitlements: 'firestore', runtime: 'cloudflare-workers' }),
+  json({
+    ok: true,
+    store: 'google-play',
+    entitlements: 'firestore',
+    runtime: 'cloudflare-workers',
+    cache: cacheStats(),
+    monitoring: monitoringStats(),
+  }),
 );
 
 router.get('/admin', () => html(adminPage()));
@@ -244,14 +271,16 @@ router.post(
     if (!wantsFull) pending.grade = grade;
     await setAccessRequest(user.uid, pending);
 
-    // Best effort: the request is already saved, so a push failure only means
-    // the owner sees it on the next refresh instead of instantly.
-    void notifyOwnersOfRequest({
-      email,
-      grade,
-      plan: wantsFull ? 'full' : 'class',
-      requestedAt,
-    });
+    // The request is already saved; the push runs after the response so it is
+    // never cancelled when the Worker returns.
+    background(request, () =>
+      notifyOwnersOfRequest({
+        email,
+        grade,
+        plan: wantsFull ? 'full' : 'class',
+        requestedAt,
+      }),
+    );
 
     return json({
       ok: true,
@@ -317,7 +346,11 @@ router.post(
   handled('Could not save the parent PIN. Please try again.', async (request) => {
     const account = await accountFor(await requireUser(request));
     const body = await readJson(request);
-    return json(await setupParentPin(account.uid, account.email ?? null, body.pin));
+    return json(
+      await setupParentPin(account.uid, account.email ?? null, body.pin, (task) =>
+        background(request, task),
+      ),
+    );
   }),
 );
 
@@ -338,7 +371,11 @@ router.post(
   handled('Could not change the parent PIN. Please try again.', async (request) => {
     const user = await requireUser(request);
     const body = await readJson(request);
-    return json(await changeParentPin(user.uid, body.currentPin, body.pin));
+    return json(
+      await changeParentPin(user.uid, body.currentPin, body.pin, (task) =>
+        background(request, task),
+      ),
+    );
   }),
 );
 
@@ -723,6 +760,8 @@ export default {
    */
   async fetch(request, env, ctx) {
     configure(env);
+    attachWaitUntil(request, ctx);
+    const startedAt = Date.now();
 
     if (request.method === 'OPTIONS') {
       return new Response(null, {
@@ -738,8 +777,22 @@ export default {
 
     try {
       const response = await router.fetch(request, env, ctx);
-      return response ? withCors(response) : json({ error: 'Not found.' }, 404);
+      const final = response ? withCors(response) : json({ error: 'Not found.' }, 404);
+      logRequest({
+        method: request.method,
+        path: new URL(request.url).pathname,
+        status: final.status,
+        durationMs: Date.now() - startedAt,
+        cache: cacheStats(),
+      });
+      return final;
     } catch (error) {
+      captureException(error, {
+        route: new URL(request.url).pathname,
+        method: request.method,
+        status: 500,
+        durationMs: Date.now() - startedAt,
+      });
       return withCors(errorResponse(error));
     }
   },

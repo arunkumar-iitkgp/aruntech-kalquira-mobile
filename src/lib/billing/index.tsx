@@ -243,8 +243,12 @@ export function BillingProvider({ children }: { children: ReactNode }) {
 
   // Recover purchases Play still holds (app killed mid-purchase, or the same
   // account on a new phone). Silent: it only confirms what was already paid for.
+  // Keyed by uid, not by the User object: Firebase replaces that object on
+  // every token refresh, and re-verifying every purchase each time hammered
+  // both Play and the payment server.
+  const uid = user?.uid ?? null;
   useEffect(() => {
-    if (!connected || !user) return;
+    if (!connected || !uid) return;
     let alive = true;
 
     const sync = async () => {
@@ -253,7 +257,9 @@ export function BillingProvider({ children }: { children: ReactNode }) {
       const owned = available.filter(ours);
       if (owned.length === 0) return;
 
-      const idToken = await user.getIdToken().catch(() => null);
+      const current = userRef.current;
+      if (!current) return;
+      const idToken = await current.getIdToken().catch(() => null);
       if (!idToken) return;
       let changed = false;
       for (const purchase of owned) {
@@ -280,7 +286,7 @@ export function BillingProvider({ children }: { children: ReactNode }) {
     return () => {
       alive = false;
     };
-  }, [connected, user]);
+  }, [connected, uid]);
 
   useEffect(
     () => () => {

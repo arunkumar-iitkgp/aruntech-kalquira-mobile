@@ -1,4 +1,5 @@
 import crypto from 'node:crypto';
+import { cached, invalidate } from './lib/cache.js';
 import { offlineDays as configuredOfflineDays, signingSecret } from './lib/config.js';
 import { firestore } from './lib/firestore.js';
 import { buildDefaultPapers } from './content-bank.js';
@@ -18,6 +19,12 @@ import { buildDefaultPapers } from './content-bank.js';
  * and refuses to open it once that expiry passes or the account changes.
  */
 const COLLECTION = 'testSeries';
+
+/** Curriculum papers change only when the owner publishes, so cache them. */
+const LIST_TTL_MS = 60 * 1000;
+const PAPER_TTL_MS = 5 * 60 * 1000;
+const listKey = (grade) => `papers:list:${grade}`;
+const paperKey = (id) => `papers:paper:${id}`;
 
 let warned = false;
 
@@ -124,16 +131,19 @@ async function readFirestorePapers(grade) {
   }
 }
 
-/** Metadata for every paper in one class, newest bank first. */
-export async function listPapers(grade) {
+async function loadListPapers(grade) {
   const papers = (await readFirestorePapers(grade)) ?? fallbackPapers(grade);
   return papers
     .sort((a, b) => a.subject.localeCompare(b.subject) || a.title.localeCompare(b.title))
     .map(summary);
 }
 
-/** One full paper, with its questions. */
-export async function getPaper(id) {
+/** Metadata for every paper in one class, newest bank first. */
+export async function listPapers(grade) {
+  return cached(listKey(grade), LIST_TTL_MS, () => loadListPapers(grade));
+}
+
+async function loadPaper(id) {
   try {
     const doc = await db().collection(COLLECTION).doc(String(id)).get();
     if (doc.exists) return normalizePaper({ ...doc.data(), id: doc.id }, doc.id);
@@ -148,6 +158,13 @@ export async function getPaper(id) {
   return null;
 }
 
+/** One full paper, with its questions. */
+export async function getPaper(id) {
+  const key = String(id);
+  // A missing paper is not cached, so a later publish shows up immediately.
+  return cached(paperKey(key), PAPER_TTL_MS, () => loadPaper(key));
+}
+
 /** Owner-only: create or replace one paper in Firestore. */
 export async function publishPaper(raw, id) {
   const paper = normalizePaper(raw, id ?? raw?.id);
@@ -155,6 +172,8 @@ export async function publishPaper(raw, id) {
     .collection(COLLECTION)
     .doc(paper.id)
     .set({ ...paper, publishedAt: Date.now() }, { merge: false });
+  await invalidate(listKey(paper.grade));
+  await invalidate(paperKey(paper.id));
   return paper;
 }
 
@@ -218,9 +237,11 @@ export function verifyOfflinePack({ uid, grade, packId, contentHash, issuedAt, s
   const a = Buffer.from(expected, 'utf8');
   const b = Buffer.from(String(signature ?? ''), 'utf8');
   const valid = a.length === b.length && crypto.timingSafeEqual(a, b);
+  const expiry = Number(expiresAt);
   return {
     valid,
-    expired: Number(expiresAt) <= Date.now(),
+    // A missing or malformed expiry must never read as "still valid forever".
+    expired: !Number.isFinite(expiry) || expiry <= Date.now(),
     claim,
   };
 }

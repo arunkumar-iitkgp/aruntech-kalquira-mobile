@@ -9,6 +9,7 @@
     "deploy": "wrangler deploy",
     "tail": "wrangler tail",
     "check": "node --check src/index.js",
+    "test": "node --test test/*.test.mjs",
     "grant": "node scripts/admin.mjs grant",
     "revoke": "node scripts/admin.mjs revoke",
     "show": "node scripts/admin.mjs show",

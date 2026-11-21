@@ -642,3 +642,60 @@ Delete). Nothing in this repository deploys to Vercel any more.
   `obfuscatedAccountId`.
 - Revoking every class calls `revokeRefreshTokens`, so the device cannot keep
   using an old full-access token.
+
+## Scaling, caching and monitoring
+
+The Worker is stateless: every request re-reads its bindings, all state lives in
+Firestore or the cache, and there is no per-user data in module scope. Cloudflare
+therefore runs as many isolates as the traffic needs and load-balances between
+them automatically, so no extra load-balancer configuration is required. Keep it
+that way when adding routes — no request may depend on a previous request
+landing on the same isolate.
+
+### Cache (optional Redis, with fallbacks)
+
+`src/lib/cache.js` is a read-through cache with three tiers: an in-isolate map,
+[Upstash Redis](https://upstash.com) over its HTTP REST API, and the Cloudflare
+Cache API. To enable the shared Redis tier, set two Worker secrets:
+
+```bash
+wrangler secret put UPSTASH_REDIS_REST_URL
+wrangler secret put UPSTASH_REDIS_REST_TOKEN
+```
+
+Cached data and TTLs:
+
+| Key | TTL | Invalidated by |
+| --- | --- | --- |
+| `entitlement:<uid>` | 5 s | every entitlement write (grant, revoke, consume, profiles, PIN-free routes) |
+| `papers:list:<grade>` | 60 s | `POST /api/admin/content/publish` |
+| `papers:paper:<id>` | 5 min | `POST /api/admin/content/publish` |
+
+The entitlement TTL is deliberately short — writes invalidate immediately, and
+the app's Firestore subscription is still the real-time source of truth. Do not
+raise it without checking the purchase flow.
+
+### Background work
+
+`src/lib/background.js` wraps `ctx.waitUntil`, so owner push alerts and PIN
+notification emails finish after the response is sent. A floating promise used
+to be cancelled when the Worker returned. Any new slow, non-essential side
+effect should go through `background(request, …)`.
+
+### Database
+
+Firestore is reached over its REST API through the Worker's `fetch`, which
+Cloudflare pools and reuses per isolate; there is no connection pool to size and
+no count that can be exhausted by concurrency. Every query in this codebase
+filters on one equality field (`testSeries.grade`, `playPurchases.uid`), so
+Firestore's automatic single-field indexes serve them; no composite index is
+required. If you add a query with a filter plus an order or range, declare the
+composite index in `firestore.indexes.json` before deploying.
+
+### Errors and metrics
+
+Set `SENTRY_DSN` (and optionally `APP_RELEASE`, `ENVIRONMENT`) with
+`wrangler secret put` to send unhandled Worker exceptions to Sentry. `GET
+/health` reports cache counters and whether Sentry is active, and every request
+logs one structured line with its status and duration. On the app side, set
+`EXPO_PUBLIC_SENTRY_DSN` to capture unhandled JS errors and promise rejections.

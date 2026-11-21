@@ -85,7 +85,16 @@ export function errorResponse(error, fallbackMessage = 'Something went wrong.') 
     error && Number.isInteger(error.status) && error.status >= 400 && error.status <= 599
       ? error.status
       : 500;
-  if (status >= 500) console.error('request failed', error);
+  if (status >= 500) {
+    console.error(
+      JSON.stringify({
+        level: 'error',
+        message: 'request failed',
+        status,
+        error: error?.message ?? String(error),
+      }),
+    );
+  }
   const body = { error: error?.message || fallbackMessage };
   if (error?.code) body.code = error.code;
   return json(body, status);
