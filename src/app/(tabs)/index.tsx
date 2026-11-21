@@ -1,6 +1,15 @@
 import { useRouter } from 'expo-router';
 import { useEffect, useState } from 'react';
-import { AppState, Image, ScrollView, Pressable, StyleSheet, Text, View } from 'react-native';
+import {
+  AppState,
+  Image,
+  ScrollView,
+  Pressable,
+  StyleSheet,
+  Text,
+  useWindowDimensions,
+  View,
+} from 'react-native';
 import { freeActivitiesPerDay } from '@/config/firebase';
 import { adminConfigured, listUsers } from '@/lib/admin';
 import { ACTIVITIES, CLASS_ACTIVITIES, type ActivityId } from '@/data/activities';
@@ -29,6 +38,9 @@ const activityRoute = (grade: Grade, activity: ActivityId) => {
 
 export default function HomeScreen() {
   const router = useRouter();
+  const { width } = useWindowDimensions();
+  // Scale the logo with the screen, capped so the hero text keeps its room.
+  const logoSize = Math.min(84, Math.max(56, Math.round(width * 0.18)));
   const tabBarSpace = useTabBarClearance();
   const { progress, totalStars, lastActivity } = useProgress();
   const { activeChild } = useChildren();
@@ -167,7 +179,12 @@ export default function HomeScreen() {
                 <Chip background={colors.goodSoft}>🎮 {gamesPlayed} games played</Chip>
               </View>
             </View>
-            <Text style={styles.heroEmoji}>🚀</Text>
+            <Image
+              source={require('../../../assets/icon.png')}
+              style={[styles.heroLogo, { width: logoSize, height: logoSize }]}
+              resizeMode="contain"
+              accessibilityLabel="kalquira app logo"
+            />
           </View>
 
           <ChildSwitcher />
@@ -547,9 +564,9 @@ const styles = StyleSheet.create({
     gap: 8,
     marginTop: 14,
   },
-  heroEmoji: {
-    fontSize: 58,
+  heroLogo: {
     marginLeft: 8,
+    borderRadius: 18,
   },
   sectionTitle: {
     fontSize: 20,

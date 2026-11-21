@@ -7,6 +7,7 @@ import {
   ScrollView,
   StyleSheet,
   Text,
+  useWindowDimensions,
   View,
 } from 'react-native';
 import { PageWrap, Screen } from '@/components/ui';
@@ -17,6 +18,9 @@ export default function LoginScreen() {
   const { signInWithGoogle, googleAvailable, accountDeleted } = useAuth();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const { width } = useWindowDimensions();
+  // Grow with the screen but stay small enough to leave room for the sign-in card.
+  const logoSize = Math.min(104, Math.max(72, Math.round(width * 0.24)));
 
   // On the web the Google picker is a popup and always available; on a phone it
   // needs the native client ID, so say so instead of showing a dead button.
@@ -43,8 +47,9 @@ export default function LoginScreen() {
             {/* The owl mascot artwork, shown exactly as supplied. */}
             <Image
               source={require('../../assets/icon.png')}
-              style={styles.mascot}
-              accessibilityLabel="kalquira owl mascot"
+              style={[styles.mascot, { width: logoSize, height: logoSize }]}
+              resizeMode="contain"
+              accessibilityLabel="kalquira app logo"
             />
             <Text style={styles.kicker}>WELCOME TO</Text>
             <Text style={styles.title}>kalquira</Text>
@@ -130,8 +135,6 @@ const styles = StyleSheet.create({
     marginBottom: 22,
   },
   mascot: {
-    width: 96,
-    height: 96,
     marginBottom: 2,
     ...shadow,
   },
