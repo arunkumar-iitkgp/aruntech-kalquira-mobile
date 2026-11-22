@@ -5,10 +5,15 @@ import {
   addPushToken,
   buildRequestNotification,
   deviceId,
+  filterPushTargets,
   notifyOwnersOfRequest,
   removePushTokensForUser,
+  sendPushNotification,
   sendTestNotification,
 } from '../src/push.js';
+
+const DAY_MS = 24 * 60 * 60 * 1000;
+const NOW = Date.parse('2026-11-22T12:00:00Z');
 
 /** A Firestore-shaped collection that records writes and deletions. */
 function fakeStore(initial = []) {
@@ -183,7 +188,9 @@ test('a test notification with no registered devices sends nothing', async () =>
     },
   });
 
-  assert.deepEqual(result, { sent: 0, devices: 0 });
+  assert.equal(result.sent, 0);
+  assert.equal(result.devices, 0);
+  assert.equal(result.pruned, 0);
   assert.equal(called, false);
 });
 
@@ -248,4 +255,253 @@ test('deleting an account removes every device it registered', async () => {
   assert.equal(store.docs.has(deviceId('tok-a')), false);
   assert.equal(store.docs.has(deviceId('tok-b')), true);
   assert.equal(store.docs.has(deviceId('tok-c')), true);
+});
+
+test('a registration records the account, role, version and last open time', async () => {
+  const store = fakeStore();
+
+  await addPushToken('tok-a', {
+    platform: 'android',
+    uid: 'user-1',
+    email: 'Parent@Example.com',
+    isOwner: false,
+    appVersion: '1.0.4',
+    lastOpenedAt: NOW,
+    collection: store.collection,
+  });
+
+  const [write] = store.state.writes;
+  assert.equal(write.data.isOwner, false);
+  assert.equal(write.data.appVersion, '1.0.4');
+  assert.equal(write.data.lastOpenedAt, NOW);
+  assert.equal(typeof write.data.updatedAt, 'number');
+  assert.equal(write.data.email, 'parent@example.com');
+  assert.equal(write.data.uid, 'user-1');
+});
+
+test('all targeting sends to every device, optionally by platform or role', () => {
+  const devices = [
+    { id: deviceId('tok-owner'), token: 'tok-owner', platform: 'android', isOwner: true },
+    { id: deviceId('tok-parent'), token: 'tok-parent', platform: 'android', isOwner: false },
+    { id: deviceId('tok-legacy'), token: 'tok-legacy', platform: 'web' },
+  ];
+
+  assert.equal(filterPushTargets(devices, { mode: 'all' }).length, 3);
+  assert.deepEqual(
+    filterPushTargets(devices, { mode: 'all', platform: 'android' }).map((d) => d.token),
+    ['tok-owner', 'tok-parent'],
+  );
+  assert.deepEqual(
+    filterPushTargets(devices, { mode: 'all', role: 'owner' }).map((d) => d.token),
+    ['tok-owner', 'tok-legacy'],
+  );
+  assert.deepEqual(
+    filterPushTargets(devices, { mode: 'all', role: 'user' }).map((d) => d.token),
+    ['tok-parent'],
+  );
+});
+
+test('user targeting matches by uid, email, token or device id', () => {
+  const devices = [
+    {
+      id: deviceId('tok-a'),
+      token: 'tok-a',
+      uid: 'user-1',
+      email: 'parent@example.com',
+      isOwner: false,
+    },
+    {
+      id: deviceId('tok-b'),
+      token: 'tok-b',
+      uid: 'user-2',
+      email: 'other@example.com',
+      isOwner: false,
+    },
+  ];
+
+  assert.deepEqual(
+    filterPushTargets(devices, { mode: 'user', uid: 'user-1' }).map((d) => d.token),
+    ['tok-a'],
+  );
+  assert.deepEqual(
+    filterPushTargets(devices, { mode: 'user', email: 'OTHER@example.com' }).map((d) => d.token),
+    ['tok-b'],
+  );
+  assert.deepEqual(
+    filterPushTargets(devices, { mode: 'user', token: 'tok-b' }).map((d) => d.token),
+    ['tok-b'],
+  );
+  assert.deepEqual(
+    filterPushTargets(devices, { mode: 'user', deviceId: deviceId('tok-a') }).map((d) => d.token),
+    ['tok-a'],
+  );
+
+  // One free-text value: an email, a 64-hex device id, a long FCM token or a uid.
+  assert.deepEqual(
+    filterPushTargets(devices, { mode: 'user', value: 'parent@example.com' }).map((d) => d.token),
+    ['tok-a'],
+  );
+  assert.deepEqual(
+    filterPushTargets(devices, { mode: 'user', value: deviceId('tok-b') }).map((d) => d.token),
+    ['tok-b'],
+  );
+  const longToken = 'f'.repeat(152);
+  assert.deepEqual(
+    filterPushTargets(
+      [...devices, { id: deviceId(longToken), token: longToken, uid: 'user-3' }],
+      { mode: 'user', value: longToken },
+    ).map((d) => d.token),
+    [longToken],
+  );
+  assert.deepEqual(
+    filterPushTargets(devices, { mode: 'user', value: 'user-2' }).map((d) => d.token),
+    ['tok-b'],
+  );
+  assert.deepEqual(filterPushTargets(devices, { mode: 'user', value: 'nobody' }), []);
+});
+
+test('inactive targeting uses the last-opened cutoff and keeps malformed timestamps', () => {
+  const devices = [
+    { id: 'a', token: 'tok-just-opened', lastOpenedAt: NOW - 60 * 1000 },
+    { id: 'b', token: 'tok-two-days', lastOpenedAt: NOW - 2 * DAY_MS },
+    { id: 'c', token: 'tok-eight-days', lastOpenedAt: NOW - 8 * DAY_MS },
+    { id: 'd', token: 'tok-never' },
+    { id: 'e', token: 'tok-garbage', lastOpenedAt: 'not a date' },
+  ];
+
+  assert.deepEqual(
+    filterPushTargets(devices, { mode: 'inactive', days: 7 }, { now: NOW }).map((d) => d.token),
+    ['tok-eight-days', 'tok-never', 'tok-garbage'],
+  );
+  assert.deepEqual(
+    filterPushTargets(devices, { mode: 'inactive', days: 1 }, { now: NOW }).map((d) => d.token),
+    ['tok-two-days', 'tok-eight-days', 'tok-never', 'tok-garbage'],
+  );
+  // A missing or nonsense window falls back to a week rather than sending to everyone.
+  assert.deepEqual(
+    filterPushTargets(devices, { mode: 'inactive' }, { now: NOW }).map((d) => d.token),
+    ['tok-eight-days', 'tok-never', 'tok-garbage'],
+  );
+});
+
+test('a composed send reports delivery, failures and pruned tokens', async () => {
+  const store = fakeStore([
+    {
+      token: 'tok-owner',
+      uid: 'owner-1',
+      email: 'owner@example.com',
+      isOwner: true,
+      lastOpenedAt: NOW - 1000,
+    },
+    {
+      token: 'tok-parent',
+      uid: 'user-1',
+      email: 'parent@example.com',
+      isOwner: false,
+      lastOpenedAt: NOW - 10 * DAY_MS,
+    },
+    {
+      token: 'tok-dead',
+      uid: 'user-2',
+      email: 'gone@example.com',
+      isOwner: false,
+      lastOpenedAt: NOW - 30 * DAY_MS,
+    },
+  ]);
+  let delivered = null;
+
+  const result = await quietly(() =>
+    sendPushNotification(
+      {
+        title: 'New papers are ready',
+        body: 'Open Kalquira to try this week\'s practice papers.',
+        url: '/requests',
+        type: 'announcement',
+        target: { mode: 'all' },
+      },
+      {
+        collection: store.collection,
+        now: NOW,
+        send: async (tokens, message) => {
+          delivered = message;
+          return tokens.map((token) =>
+            token === 'tok-dead'
+              ? {
+                  success: false,
+                  token,
+                  error: {
+                    code: 'messaging/registration-token-not-registered',
+                    message: 'Requested entity was not found.',
+                    invalid: true,
+                  },
+                }
+              : { success: true, token },
+          );
+        },
+      },
+    ),
+  );
+
+  assert.deepEqual(result, {
+    ok: true,
+    sent: 2,
+    failed: 1,
+    pruned: 1,
+    matchedDevices: 3,
+    totalDevices: 3,
+    devices: 2,
+  });
+  assert.deepEqual(store.state.deleted, [deviceId('tok-dead')]);
+  assert.equal(delivered.notification.title, 'New papers are ready');
+  assert.deepEqual(delivered.data, { url: '/requests', type: 'announcement' });
+});
+
+test('a composed send to one account reaches only that device', async () => {
+  const store = fakeStore([
+    { token: 'tok-a', uid: 'user-1', email: 'one@example.com', isOwner: false },
+    { token: 'tok-b', uid: 'user-2', email: 'two@example.com', isOwner: false },
+  ]);
+  const attempted = [];
+
+  const result = await quietly(() =>
+    sendPushNotification(
+      { title: 'Hi', body: 'Just for you.', target: { mode: 'user', email: 'two@example.com' } },
+      {
+        collection: store.collection,
+        now: NOW,
+        send: async (tokens) => {
+          attempted.push(...tokens);
+          return tokens.map((token) => ({ success: true, token }));
+        },
+      },
+    ),
+  );
+
+  assert.deepEqual(attempted, ['tok-b']);
+  assert.equal(result.sent, 1);
+  assert.equal(result.matchedDevices, 1);
+  assert.deepEqual(store.state.deleted, []);
+});
+
+test('a composed send with no matching device never calls FCM', async () => {
+  const store = fakeStore([{ token: 'tok-a', uid: 'user-1', email: 'one@example.com' }]);
+  let called = false;
+
+  const result = await sendPushNotification(
+    { title: 'Hi', body: 'Nobody?', target: { mode: 'user', email: 'missing@example.com' } },
+    {
+      collection: store.collection,
+      now: NOW,
+      send: async () => {
+        called = true;
+        return [];
+      },
+    },
+  );
+
+  assert.equal(called, false);
+  assert.equal(result.ok, false);
+  assert.equal(result.sent, 0);
+  assert.equal(result.matchedDevices, 0);
+  assert.equal(result.totalDevices, 1);
 });

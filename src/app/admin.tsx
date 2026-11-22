@@ -17,9 +17,11 @@ import {
   grantAccess,
   listUsers,
   revokeAccess,
+  sendPushNotification,
   sendTestPush,
   type AdminClassTarget,
   type AdminUser,
+  type PushTarget,
 } from '@/lib/admin';
 import { useAuth } from '@/lib/auth';
 import { CLASS_GRADES, useEntitlement } from '@/lib/entitlement';
@@ -33,6 +35,17 @@ const formatDate = (value: string | number | null) => {
 };
 
 const DAY_MS = 24 * 60 * 60 * 1000;
+
+/** How the owner chooses who receives a composed notification. */
+type PushMode = 'all' | 'user' | 'inactive';
+
+const PUSH_MODES: { mode: PushMode; label: string }[] = [
+  { mode: 'all', label: 'All devices' },
+  { mode: 'user', label: 'One user/device' },
+  { mode: 'inactive', label: 'Inactive' },
+];
+
+const deviceWord = (count: number) => `${count} device${count === 1 ? '' : 's'}`;
 
 const hasAccess = (user: AdminUser) =>
   user.premium || (user.unlockedClasses?.length ?? 0) > 0 || user.nursery;
@@ -137,6 +150,13 @@ export default function AdminScreen() {
   const [grantDays, setGrantDays] = useState('');
   const [busy, setBusy] = useState<string | null>(null);
   const [message, setMessage] = useState<string | null>(null);
+  const [pushMode, setPushMode] = useState<PushMode>('all');
+  const [pushTitle, setPushTitle] = useState('');
+  const [pushText, setPushText] = useState('');
+  const [pushUrl, setPushUrl] = useState('/admin');
+  const [pushWho, setPushWho] = useState('');
+  const [pushDays, setPushDays] = useState('7');
+  const [confirmAll, setConfirmAll] = useState(false);
 
   const load = useCallback(async () => {
     try {
@@ -318,6 +338,90 @@ export default function AdminScreen() {
     } finally {
       setBusy(null);
     }
+  };
+
+  const pushTarget = (): PushTarget | null => {
+    if (pushMode === 'all') return { mode: 'all' };
+    if (pushMode === 'user') {
+      const value = pushWho.trim();
+      return value ? { mode: 'user', value } : null;
+    }
+    const days = Number(pushDays);
+    return { mode: 'inactive', days: Number.isFinite(days) && days > 0 ? Math.round(days) : 7 };
+  };
+
+  /** Sends the composed notification and reports real delivery counts. */
+  const sendPush = async () => {
+    const title = pushTitle.trim();
+    const text = pushText.trim();
+    const target = pushTarget();
+    if (!title || !text) {
+      setConfirmAll(false);
+      setError('Add a title and a message before sending.');
+      setMessage(null);
+      return;
+    }
+    if (!target) {
+      setError('Enter the email, uid or device token to notify.');
+      setMessage(null);
+      return;
+    }
+
+    setBusy('push-send');
+    setConfirmAll(false);
+    setMessage(null);
+    setError(null);
+    try {
+      const result = await sendPushNotification({
+        title,
+        body: text,
+        url: pushUrl.trim() || '/admin',
+        target,
+      });
+      const pruned = result.pruned
+        ? ` ${result.pruned} invalid token${result.pruned === 1 ? '' : 's'} removed.`
+        : '';
+
+      if (result.matchedDevices === 0) {
+        setError(
+          `No device matches that audience yet (${deviceWord(result.totalDevices)} registered).`,
+        );
+      } else if (result.sent === 0) {
+        setError(`FCM delivered to none of ${deviceWord(result.matchedDevices)}.${pruned}`);
+      } else if (result.failed > 0) {
+        setMessage(
+          `Notification sent to ${result.sent} of ${deviceWord(result.matchedDevices)}; ` +
+            `${result.failed} failed.${pruned}`,
+        );
+      } else {
+        setMessage(`Notification sent to ${deviceWord(result.sent)}.${pruned}`);
+      }
+    } catch (actionError) {
+      setError(
+        actionError instanceof Error
+          ? actionError.message
+          : 'Could not send the notification.',
+      );
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  /** Broad sends ask for one confirmation before they leave the phone. */
+  const onSendPush = () => {
+    if (busy !== null) return;
+    if (pushMode === 'all' && !confirmAll) {
+      if (!pushTitle.trim() || !pushText.trim()) {
+        setError('Add a title and a message before sending.');
+        setMessage(null);
+        return;
+      }
+      setError(null);
+      setMessage(null);
+      setConfirmAll(true);
+      return;
+    }
+    void sendPush();
   };
 
   const query = search.trim().toLowerCase();
@@ -513,6 +617,159 @@ export default function AdminScreen() {
             <Text style={styles.primaryText}>Send test notification</Text>
           )}
         </Pressable>
+      </View>
+
+      <View style={styles.card}>
+        <Text style={styles.cardTitle}>Send a notification</Text>
+        <Text style={styles.cardSub}>
+          Compose an alert for every registered device, one account or device, or devices that
+          have not opened the app for N days. It arrives on phones even when the app is closed.
+        </Text>
+
+        <Text style={styles.label}>Audience</Text>
+        <View style={styles.classChoices}>
+          {PUSH_MODES.map(({ mode, label }) => (
+            <Pressable
+              key={mode}
+              accessibilityRole="button"
+              accessibilityState={{ selected: pushMode === mode }}
+              accessibilityLabel={`Audience: ${label}`}
+              disabled={busy !== null}
+              onPress={() => {
+                setPushMode(mode);
+                setConfirmAll(false);
+              }}
+              style={({ pressed }) => [
+                styles.classChoice,
+                pushMode === mode && styles.classChoiceActive,
+                pressed && styles.pressed,
+              ]}
+            >
+              <Text
+                style={[styles.classChoiceText, pushMode === mode && styles.classChoiceTextActive]}
+              >
+                {label}
+              </Text>
+            </Pressable>
+          ))}
+        </View>
+
+        {pushMode === 'user' ? (
+          <>
+            <Text style={styles.label}>Email, uid or device token</Text>
+            <TextInput
+              value={pushWho}
+              onChangeText={setPushWho}
+              style={styles.input}
+              placeholder="parent@example.com"
+              placeholderTextColor={colors.muted}
+              autoCapitalize="none"
+              autoCorrect={false}
+              editable={busy === null}
+            />
+          </>
+        ) : null}
+
+        {pushMode === 'inactive' ? (
+          <>
+            <Text style={styles.label}>No app open for (days)</Text>
+            <TextInput
+              value={pushDays}
+              onChangeText={setPushDays}
+              style={styles.input}
+              placeholder="7"
+              placeholderTextColor={colors.muted}
+              keyboardType="number-pad"
+              editable={busy === null}
+            />
+          </>
+        ) : null}
+
+        <Text style={styles.label}>Title</Text>
+        <TextInput
+          value={pushTitle}
+          onChangeText={setPushTitle}
+          style={styles.input}
+          placeholder="New tests are ready"
+          placeholderTextColor={colors.muted}
+          maxLength={120}
+          editable={busy === null}
+        />
+
+        <Text style={styles.label}>Message</Text>
+        <TextInput
+          value={pushText}
+          onChangeText={setPushText}
+          style={[styles.input, styles.messageInput]}
+          placeholder="Open Kalquira to try this week's practice papers."
+          placeholderTextColor={colors.muted}
+          maxLength={500}
+          multiline
+          textAlignVertical="top"
+          editable={busy === null}
+        />
+
+        <Text style={styles.label}>Open on tap (optional)</Text>
+        <TextInput
+          value={pushUrl}
+          onChangeText={setPushUrl}
+          style={styles.input}
+          placeholder="/admin"
+          placeholderTextColor={colors.muted}
+          autoCapitalize="none"
+          autoCorrect={false}
+          editable={busy === null}
+        />
+
+        {confirmAll ? (
+          <View style={styles.confirmBox}>
+            <Text style={styles.confirmTitle}>Send to every registered device?</Text>
+            <Text style={styles.confirmText}>
+              This cannot be undone. Everyone with the app registered receives “
+              {pushTitle.trim()}”.
+            </Text>
+            <View style={styles.confirmRow}>
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel="Cancel the broadcast"
+                disabled={busy !== null}
+                onPress={() => setConfirmAll(false)}
+                style={({ pressed }) => [styles.cancel, pressed && styles.pressed]}
+              >
+                <Text style={styles.cancelText}>Cancel</Text>
+              </Pressable>
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel="Confirm sending to every device"
+                disabled={busy !== null}
+                onPress={() => void sendPush()}
+                style={({ pressed }) => [styles.danger, pressed && styles.pressed]}
+              >
+                {busy === 'push-send' ? (
+                  <ActivityIndicator color="#FFFFFF" />
+                ) : (
+                  <Text style={styles.primaryText}>Send to all devices</Text>
+                )}
+              </Pressable>
+            </View>
+          </View>
+        ) : (
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel="Send the notification"
+            disabled={busy !== null}
+            onPress={onSendPush}
+            style={({ pressed }) => [styles.primary, (pressed || busy !== null) && styles.pressed]}
+          >
+            {busy === 'push-send' ? (
+              <ActivityIndicator color="#FFFFFF" />
+            ) : (
+              <Text style={styles.primaryText}>
+                {pushMode === 'all' ? 'Review & send to all' : 'Send notification'}
+              </Text>
+            )}
+          </Pressable>
+        )}
       </View>
 
       {message ? <Text style={styles.ok}>{message}</Text> : null}
@@ -877,6 +1134,57 @@ const styles = StyleSheet.create({
     fontWeight: '600',
     color: colors.ink,
     marginBottom: 12,
+  },
+  messageInput: {
+    minHeight: 96,
+    paddingTop: 12,
+  },
+  confirmBox: {
+    backgroundColor: colors.goldSoft,
+    borderRadius: 16,
+    borderWidth: 1.5,
+    borderColor: colors.gold,
+    padding: 14,
+  },
+  confirmTitle: {
+    fontSize: 15,
+    fontWeight: '900',
+    color: colors.ink,
+  },
+  confirmText: {
+    fontSize: 12,
+    lineHeight: 18,
+    color: colors.ink,
+    opacity: 0.75,
+    marginTop: 4,
+    marginBottom: 12,
+  },
+  confirmRow: {
+    flexDirection: 'row',
+    gap: 10,
+  },
+  cancel: {
+    flex: 1,
+    backgroundColor: colors.bg,
+    borderWidth: 1.5,
+    borderColor: colors.line,
+    borderRadius: 16,
+    paddingVertical: 14,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  cancelText: {
+    fontSize: 14,
+    fontWeight: '800',
+    color: colors.ink,
+  },
+  danger: {
+    flex: 1.4,
+    backgroundColor: colors.bad,
+    borderRadius: 16,
+    paddingVertical: 14,
+    alignItems: 'center',
+    justifyContent: 'center',
   },
   search: {
     marginBottom: 4,

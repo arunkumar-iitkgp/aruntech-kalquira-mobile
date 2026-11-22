@@ -12,9 +12,9 @@ import { initMonitoring } from '@/lib/monitoring';
 import { ProgressProvider } from '@/lib/progress';
 import {
   listenForForegroundPush,
-  listenForOwnerPushTokenRefresh,
-  refreshOwnerPush,
-  registerOwnerPush,
+  listenForPushTokenRefresh,
+  refreshPush,
+  registerPush,
 } from '@/lib/push';
 import { colors } from '@/theme';
 
@@ -22,20 +22,20 @@ import { colors } from '@/theme';
 initMonitoring();
 
 /**
- * Registers the owner's phone for request alerts (native builds only), keeps the
- * token current when FCM rotates it, and re-checks permission when the owner
- * returns from the system settings.
+ * Registers this phone for owner-sent notifications (native builds only), keeps
+ * the token current when FCM rotates it, and refreshes the last-opened time
+ * when the user returns to the app.
  */
-function OwnerPushRegistrar() {
+function PushRegistrar() {
   const { user } = useAuth();
 
   useEffect(() => {
-    void registerOwnerPush();
+    void registerPush();
 
-    const stopTokenRefresh = listenForOwnerPushTokenRefresh();
+    const stopTokenRefresh = listenForPushTokenRefresh();
     const stopForeground = listenForForegroundPush();
     const appState = AppState.addEventListener('change', (status) => {
-      if (status === 'active') void refreshOwnerPush();
+      if (status === 'active') void refreshPush();
     });
 
     return () => {
@@ -132,7 +132,7 @@ export default function RootLayout() {
           <BillingProvider>
             <ChildrenProvider>
               <ProgressProvider>
-                <OwnerPushRegistrar />
+                <PushRegistrar />
                 <RootNavigator />
               </ProgressProvider>
             </ChildrenProvider>

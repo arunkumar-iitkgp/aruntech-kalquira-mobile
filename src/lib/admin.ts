@@ -124,3 +124,53 @@ export type TestPushResult = { sent: number; devices: number };
 export async function sendTestPush(): Promise<TestPushResult> {
   return adminRequest<TestPushResult>('/api/push/test', { method: 'POST' });
 }
+
+/** Who receives a composed notification. */
+export type PushTarget =
+  | { mode: 'all'; platform?: string; role?: 'owner' | 'user' }
+  | {
+      mode: 'user';
+      /** Email, uid or device token; the server works out which one it is. */
+      value?: string;
+      uid?: string;
+      email?: string;
+      token?: string;
+      deviceId?: string;
+    }
+  | { mode: 'inactive'; days?: number };
+
+export type PushSendPayload = {
+  title: string;
+  body: string;
+  /** In-app route opened on tap, such as /admin. Defaults to /admin. */
+  url?: string;
+  type?: string;
+  target: PushTarget;
+};
+
+export type PushSendResult = {
+  ok: boolean;
+  /** Deliveries FCM accepted. */
+  sent: number;
+  /** Matched devices FCM rejected, for reasons other than a dead token. */
+  failed: number;
+  /** Dead tokens deleted during this send. */
+  pruned: number;
+  /** Devices the target selected before sending. */
+  matchedDevices: number;
+  /** Every device registered at the time of the send. */
+  totalDevices: number;
+  /** Devices still registered after pruning. */
+  devices: number;
+};
+
+/**
+ * Sends one notification to all devices, one account/device, or devices that
+ * have not opened the app for a number of days. Owner-only on the server.
+ */
+export async function sendPushNotification(payload: PushSendPayload): Promise<PushSendResult> {
+  return adminRequest<PushSendResult>('/api/push/send', {
+    method: 'POST',
+    body: JSON.stringify(payload),
+  });
+}

@@ -1,17 +1,19 @@
+import Constants from 'expo-constants';
 import * as Notifications from 'expo-notifications';
 import { AndroidImportance } from 'expo-notifications';
 import { Platform } from 'react-native';
 import { paymentServerUrl } from '@/config/firebase';
-import { isOwnerEmail } from '@/config/owner';
 import { firebaseAuth } from '@/lib/firebase';
 
 /**
- * Owner push alerts for new full-access requests.
+ * Device registration for owner-sent notifications.
  *
- * The device's native FCM token (Android) is registered with the payment
- * server, which sends the alert through Firebase Cloud Messaging with the
- * service account. Nothing secret ships in the app, and the server only sends
- * to tokens registered by an owner account.
+ * Any signed-in account registers its native FCM token (Android) with the
+ * payment server, which sends alerts through Firebase Cloud Messaging with the
+ * service account. Nothing secret ships in the app. The server records the
+ * account, whether it is an owner, the app version, and when the device last
+ * opened the app, so the owner can target everyone, one account/device, or
+ * devices that have gone quiet.
  *
  * Push is native-only: the web build keeps using the in-app request count.
  */
@@ -27,6 +29,14 @@ if (Platform.OS !== 'web') {
     }),
   });
 }
+
+const appVersion = (): string | undefined => {
+  try {
+    return Constants.expoConfig?.version ?? undefined;
+  } catch {
+    return undefined;
+  }
+};
 
 async function post(
   path: string,
@@ -55,34 +65,36 @@ async function post(
   }
 }
 
-const currentOwner = () => {
-  const user = firebaseAuth.currentUser;
-  return user && isOwnerEmail(user.email) ? user : null;
-};
+const currentUser = () => firebaseAuth.currentUser;
 
 const saveToken = (token: string) =>
-  post('/api/push/register', { token, platform: Platform.OS });
+  post('/api/push/register', { token, platform: Platform.OS, appVersion: appVersion() });
 
 // Android 13 asks for the permission only after a channel exists, and it will
 // not show the prompt twice in one session. Remember that we asked so returning
-// to the foreground (or re-rendering) never nags the owner again.
+// to the foreground (or re-rendering) never nags the user again.
 let promptedThisSession = false;
+
+// Re-registering refreshes `lastOpenedAt` on the server. Foreground transitions
+// can happen every few seconds, so skip them when the token was saved recently.
+const OPENED_INTERVAL_MS = 5 * 60 * 1000;
+let lastSavedAt = 0;
 
 /**
  * Registers this phone when permission is already granted. With `prompt`, asks
- * once per session. A refused prompt is not an error: the in-app request count
+ * once per session. A refused prompt is not an error: the in-app experience
  * still works, and the next launch offers the prompt again.
  */
 async function ensureRegistered(prompt: boolean): Promise<void> {
   if (!pushSupported) return;
 
-  const user = currentOwner();
+  const user = currentUser();
   if (!user) return;
 
   try {
     await Notifications.setNotificationChannelAsync('owner-requests', {
       name: 'Access requests',
-      description: 'Someone asked for full access',
+      description: 'Access requests and announcements',
       importance: AndroidImportance.HIGH,
       sound: 'default',
     });
@@ -99,26 +111,31 @@ async function ensureRegistered(prompt: boolean): Promise<void> {
     if (!device.data) return;
 
     await saveToken(String(device.data));
+    lastSavedAt = Date.now();
   } catch {
-    // A missing FCM setup or denied permission only costs the alert; the
-    // request still reaches the owner's in-app request list.
+    // A missing FCM setup or denied permission only costs the alert; the app
+    // keeps working without push.
   }
 }
 
 /**
- * Asks for notification permission (once) and registers this phone so the
- * owner hears about a request even when the app is closed. Safe to call on
- * every sign-in; the server de-duplicates the token.
+ * Asks for notification permission (once) and registers this phone. Safe to
+ * call on every sign-in; the server de-duplicates the token and refreshes the
+ * account, app version and last-opened time on the same record.
  */
-export async function registerOwnerPush(): Promise<void> {
+export async function registerPush(): Promise<void> {
   await ensureRegistered(true);
 }
 
 /**
- * Re-registers without prompting, for when the owner returns from the system
- * settings after granting permission or turns notifications back on.
+ * Refreshes the device record when the app returns to the foreground, without
+ * prompting for permission. Throttled so ordinary back-and-forth navigation
+ * does not write to the backend every few seconds; the first foreground after
+ * a launch (or after granting permission in system settings) always goes
+ * through because nothing has been saved yet in this session.
  */
-export async function refreshOwnerPush(): Promise<void> {
+export async function refreshPush(): Promise<void> {
+  if (Date.now() - lastSavedAt < OPENED_INTERVAL_MS) return;
   await ensureRegistered(false);
 }
 
@@ -127,7 +144,7 @@ export async function refreshOwnerPush(): Promise<void> {
  * stops delivering. Subscribe once at the root so the server always holds the
  * current one.
  */
-export function listenForOwnerPushTokenRefresh(): () => void {
+export function listenForPushTokenRefresh(): () => void {
   if (!pushSupported) return () => {};
 
   const subscription = Notifications.addPushTokenListener((device) => {
@@ -137,9 +154,10 @@ export function listenForOwnerPushTokenRefresh(): () => void {
     // Ignore a rotation that lands after sign-out: re-registering it would
     // revive alerts for a device nobody is signed in on.
     void (async () => {
-      if (!currentOwner()) return;
+      if (!currentUser()) return;
       try {
         await saveToken(token);
+        lastSavedAt = Date.now();
       } catch {
         // The listener fires again on the next rotation; nothing to surface.
       }
@@ -177,17 +195,18 @@ export function listenForForegroundPush(): () => void {
 }
 
 /**
- * Stops alerts for this device when the owner signs out. Pass the ID token when
- * calling this after Firebase has already signed out, so the request can still
- * authenticate. Always best effort and time-limited.
+ * Stops alerts for this device when the account signs out. Pass the ID token
+ * when calling this after Firebase has already signed out, so the request can
+ * still authenticate. Always best effort and time-limited.
  */
-export async function unregisterOwnerPush(idToken?: string): Promise<void> {
+export async function unregisterPush(idToken?: string): Promise<void> {
   if (!pushSupported) return;
 
   try {
     const device = await Notifications.getDevicePushTokenAsync();
     if (!device.data) return;
     await post('/api/push/unregister', { token: String(device.data) }, idToken);
+    lastSavedAt = 0;
   } catch {
     // Best effort: the server drops tokens FCM reports as unregistered.
   }

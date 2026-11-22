@@ -41,6 +41,7 @@ import {
   pushTokenCount,
   removePushToken,
   removePushTokensForUser,
+  sendPushNotification,
   sendTestNotification,
 } from './push.js';
 import { handleRtdn } from './rtdn.js';
@@ -419,20 +420,29 @@ router.post(
  * Owner device alerts
  * ------------------------------------------------------------------ */
 
+/**
+ * Any signed-in account can register this device, so the owner can target
+ * parents and not only the owner's own phones. Registering on every launch
+ * refreshes `lastOpenedAt`, which drives the inactive-audience targeting.
+ */
 router.post(
   '/api/push/register',
   handled('Could not register the device.', async (request) => {
-    const owner = await requireOwner(request);
-    const { token, platform } = await readJson(request);
-    if (typeof token !== 'string' || token.length < 20 || token.length > 4096) {
+    const user = await requireUser(request);
+    const { token, platform, appVersion } = await readJson(request);
+    if (typeof token !== 'string' || token.trim().length < 20 || token.length > 4096) {
       throw new HttpError('A valid device push token is required.', 400);
     }
+    const owner = isOwnerEmail(user.email);
     const devices = await addPushToken(token, {
-      platform: typeof platform === 'string' ? platform : 'unknown',
-      uid: owner.uid,
-      email: owner.email ?? null,
+      platform: typeof platform === 'string' ? platform.slice(0, 32) : 'unknown',
+      uid: user.uid,
+      email: user.email ?? null,
+      isOwner: owner,
+      appVersion: typeof appVersion === 'string' ? appVersion.slice(0, 40) : null,
+      lastOpenedAt: Date.now(),
     });
-    return json({ ok: true, devices });
+    return json({ ok: true, devices, isOwner: owner });
   }),
 );
 
@@ -454,6 +464,88 @@ router.post(
   handled('Could not send the test notification.', async (request) => {
     await requireOwner(request);
     return json(await sendTestNotification());
+  }),
+);
+
+/** Only in-app routes: no external links and no `javascript:` URLs. */
+const SAFE_ROUTE = /^\/[A-Za-z0-9\-_/[\]]*(\?[A-Za-z0-9\-_.~%&=:/]*)?$/;
+
+const PUSH_TARGET_MODES = new Set(['all', 'user', 'inactive']);
+
+/**
+ * Validates the Admin composer payload so a typo becomes a clear 400 instead of
+ * a half-sent campaign. The returned object is exactly what `sendPushNotification`
+ * expects.
+ */
+function parsePushSend(body) {
+  const title = String(body.title ?? '').trim();
+  if (!title) throw new HttpError('Enter a notification title.', 400);
+  if (title.length > 120) throw new HttpError('Keep the title under 120 characters.', 400);
+
+  const text = String(body.body ?? '').trim();
+  if (!text) throw new HttpError('Enter the notification message.', 400);
+  if (text.length > 500) throw new HttpError('Keep the message under 500 characters.', 400);
+
+  let url = '/admin';
+  const rawUrl = String(body.url ?? '').trim();
+  if (rawUrl) {
+    if (!SAFE_ROUTE.test(rawUrl)) {
+      throw new HttpError('Use an in-app route such as /admin or /requests.', 400);
+    }
+    url = rawUrl;
+  }
+
+  const type =
+    typeof body.type === 'string' && body.type.trim()
+      ? body.type.trim().slice(0, 40)
+      : 'admin_broadcast';
+
+  const rawTarget = body.target ?? { mode: 'all' };
+  if (!rawTarget || typeof rawTarget !== 'object' || Array.isArray(rawTarget)) {
+    throw new HttpError('Choose who receives the notification.', 400);
+  }
+
+  const mode = String(rawTarget.mode ?? 'all').toLowerCase();
+  if (!PUSH_TARGET_MODES.has(mode)) {
+    throw new HttpError('Choose target mode all, user or inactive.', 400);
+  }
+
+  const target = { mode };
+  if (mode === 'all') {
+    if (rawTarget.platform) target.platform = String(rawTarget.platform).slice(0, 32);
+    if (rawTarget.role === 'owner' || rawTarget.role === 'user') target.role = rawTarget.role;
+  } else if (mode === 'user') {
+    for (const key of ['uid', 'email', 'token', 'deviceId', 'value']) {
+      if (typeof rawTarget[key] === 'string' && rawTarget[key].trim()) {
+        target[key] = rawTarget[key].trim().slice(0, 4096);
+      }
+    }
+    if (!target.uid && !target.email && !target.token && !target.deviceId && !target.value) {
+      throw new HttpError('Enter the email, uid or device token to notify.', 400);
+    }
+  } else {
+    const days = Number(rawTarget.days ?? 7);
+    if (!Number.isFinite(days) || days <= 0 || days > 365) {
+      throw new HttpError('Enter the inactive period as 1 to 365 days.', 400);
+    }
+    target.days = Math.round(days);
+  }
+
+  return { title, body: text, url, type, target };
+}
+
+/**
+ * Owner-only composer: sends one notification to all devices, one account or
+ * device, or devices that have not opened the app for N days. Reports the
+ * delivery, failure and prune counts so the Admin screen can be honest about
+ * what happened.
+ */
+router.post(
+  '/api/push/send',
+  handled('Could not send the notification.', async (request) => {
+    await requireOwner(request);
+    const payload = parsePushSend(await readJson(request));
+    return json(await sendPushNotification(payload));
   }),
 );
 

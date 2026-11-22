@@ -32,7 +32,7 @@ import {
   requestGoogleIdToken,
 } from '@/lib/google-signin';
 import { lockParentSession } from '@/lib/parentPin';
-import { unregisterOwnerPush } from '@/lib/push';
+import { unregisterPush } from '@/lib/push';
 import { ENTITLEMENT_CACHE_KEY } from '@/lib/storageKeys';
 
 const AUTH_ERRORS: Record<string, string> = {
@@ -183,7 +183,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     if (!current) throw new Error('Please sign in again.');
 
     // Drop the push registration while the ID token still works.
-    await unregisterOwnerPush();
+    await unregisterPush();
     await deleteRemoteAccount(current);
     // The trial and the stars belong to the device, not the account, so only
     // the account's cache is removed here.
@@ -206,7 +206,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     if (current) {
       void current
         .getIdToken()
-        .then((idToken) => unregisterOwnerPush(idToken))
+        .then((idToken) => unregisterPush(idToken))
         .catch(() => {
           // A push token that lives a little longer only costs one stale alert.
         });
