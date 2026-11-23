@@ -34,7 +34,24 @@ export const googleWebClientId = process.env.EXPO_PUBLIC_GOOGLE_WEB_CLIENT_ID ??
  * Play purchase tokens and writes the signed entitlement claims; prices are
  * fetched from Play on the device, never from here.
  */
-export const paymentServerUrl = (process.env.EXPO_PUBLIC_PAYMENT_SERVER_URL ?? '').replace(/\/+$/, '');
+const rawPaymentServerUrl = (process.env.EXPO_PUBLIC_PAYMENT_SERVER_URL ?? '').replace(/\/+$/, '');
+
+/**
+ * A production build must never talk to the payment server over cleartext:
+ * Firebase ID tokens and purchase tokens travel to it. A non-HTTPS value is
+ * ignored (cloud features stay hidden) instead of silently leaking traffic,
+ * while development still allows a local HTTP server for testing.
+ */
+export const paymentServerUrl = (() => {
+  if (!rawPaymentServerUrl) return '';
+  if (/^https:\/\//i.test(rawPaymentServerUrl)) return rawPaymentServerUrl;
+  if (__DEV__) {
+    console.warn('Ignoring non-HTTPS EXPO_PUBLIC_PAYMENT_SERVER_URL:', rawPaymentServerUrl);
+    return rawPaymentServerUrl;
+  }
+  console.error('EXPO_PUBLIC_PAYMENT_SERVER_URL must use HTTPS; cloud features are disabled.');
+  return '';
+})();
 
 /** Activity starts the three-day trial gets per day, across the whole app. */
 export const freeActivitiesPerDay = 3;

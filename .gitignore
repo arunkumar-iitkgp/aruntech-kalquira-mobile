@@ -38,11 +38,16 @@ KidsPlay/
 .DS_Store
 *.pem
 
-# local env files — keep .env.example tracked, ignore the real ones
-.env
-.env*.local
-server/.env
-server/.env*.local
+# local env files — keep .env.example tracked, ignore every real one
+.env*
+!.env.example
+
+# Cloudflare local secrets and server env files
+server/.env*
+server/.dev.vars
+server/.dev.vars.*
+!server/.env.example
+!server/.dev.vars.example
 server/data/
 
 # Vercel local link state

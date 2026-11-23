@@ -1,6 +1,7 @@
 import { useEffect, useState, useSyncExternalStore } from 'react';
 import {
   ActivityIndicator,
+  Linking,
   Pressable,
   ScrollView,
   StyleSheet,
@@ -11,6 +12,7 @@ import {
 import { ChildSwitcher } from '@/components/ChildSwitcher';
 import { ParentGate } from '@/components/ParentGate';
 import { PageWrap, ProgressBar, Screen } from '@/components/ui';
+import { privacyPolicyUrl, supportEmail, termsUrl } from '@/config/legal';
 import { CLASS_GRADES, formatDuration, summarizeChild } from '@/lib/analytics';
 import { classLabel, useChildren } from '@/lib/children';
 import {
@@ -213,6 +215,45 @@ export default function ParentScreen() {
                 ))}
               </View>
             )}
+          </View>
+
+          <Text style={styles.sectionTitle}>Privacy &amp; support</Text>
+          <View style={styles.areaCard}>
+            <Text style={styles.supportText}>
+              Each child’s progress is stored on this device. Your email, child names and classes,
+              purchase status and this device’s notification token are linked to your account so
+              access and alerts work across devices.
+            </Text>
+            {privacyPolicyUrl ? (
+              <Pressable
+                accessibilityRole="link"
+                accessibilityLabel="Open the privacy policy"
+                onPress={() => void Linking.openURL(privacyPolicyUrl)}
+                style={({ pressed }) => [styles.supportLink, pressed && styles.pressed]}
+              >
+                <Text style={styles.supportLinkText}>Privacy Policy ›</Text>
+              </Pressable>
+            ) : null}
+            {termsUrl ? (
+              <Pressable
+                accessibilityRole="link"
+                accessibilityLabel="Open the terms of service"
+                onPress={() => void Linking.openURL(termsUrl)}
+                style={({ pressed }) => [styles.supportLink, pressed && styles.pressed]}
+              >
+                <Text style={styles.supportLinkText}>Terms of Service ›</Text>
+              </Pressable>
+            ) : null}
+            {supportEmail ? (
+              <Pressable
+                accessibilityRole="link"
+                accessibilityLabel="Email support"
+                onPress={() => void Linking.openURL(`mailto:${supportEmail}`)}
+                style={({ pressed }) => [styles.supportLink, pressed && styles.pressed]}
+              >
+                <Text style={styles.supportLinkText}>{supportEmail} ›</Text>
+              </Pressable>
+            ) : null}
           </View>
 
           <Text style={styles.privacy}>
@@ -647,6 +688,21 @@ const styles = StyleSheet.create({
     color: colors.muted,
     fontWeight: '600',
     marginTop: 22,
+  },
+  supportText: {
+    fontSize: 12,
+    lineHeight: 18,
+    fontWeight: '600',
+    color: colors.ink,
+    opacity: 0.8,
+  },
+  supportLink: {
+    paddingVertical: 8,
+  },
+  supportLinkText: {
+    fontSize: 13,
+    fontWeight: '800',
+    color: colors.primary,
   },
   pressed: {
     opacity: 0.7,

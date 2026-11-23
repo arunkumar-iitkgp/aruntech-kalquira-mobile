@@ -707,6 +707,7 @@ composite index in `firestore.indexes.json` before deploying.
 
 Set `SENTRY_DSN` (and optionally `APP_RELEASE`, `ENVIRONMENT`) with
 `wrangler secret put` to send unhandled Worker exceptions to Sentry. `GET
-/health` reports cache counters and whether Sentry is active, and every request
-logs one structured line with its status and duration. On the app side, set
+/api/health/details` (owner token required) reports cache counters and whether
+Sentry is active; the public `GET /health` only confirms the Worker is up. Every
+request logs one structured line with its status and duration. On the app side, set
 `EXPO_PUBLIC_SENTRY_DSN` to capture unhandled JS errors and promise rejections.

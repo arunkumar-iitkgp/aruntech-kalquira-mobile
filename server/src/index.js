@@ -1,3 +1,4 @@
+import crypto from 'node:crypto';
 import { Router } from 'itty-router';
 import { adminPage } from './adminPage.js';
 import { buildOfflinePack, getPaper, listPapers, offlineDays, publishPaper, verifyOfflinePack } from './content.js';
@@ -24,6 +25,7 @@ import { configure, isOwnerEmail, optionalBinding } from './lib/config.js';
 import { HttpError } from './lib/errors.js';
 import { bearerToken, errorResponse, html, json, noStore, queryParam, readJson } from './lib/http.js';
 import { captureException, logRequest, monitoringStats } from './lib/monitoring.js';
+import { allow } from './lib/rateLimit.js';
 import {
   changeParentPin,
   confirmParentPinReset,
@@ -39,7 +41,7 @@ import {
   addPushToken,
   notifyOwnersOfRequest,
   pushTokenCount,
-  removePushToken,
+  removePushTokenForUser,
   removePushTokensForUser,
   sendPushNotification,
   sendTestNotification,
@@ -169,8 +171,15 @@ router.get('/health', () =>
     store: 'google-play',
     entitlements: 'firestore',
     runtime: 'cloudflare-workers',
-    cache: cacheStats(),
-    monitoring: monitoringStats(),
+  }),
+);
+
+/** Operational counters are for the owner, not the public internet. */
+router.get(
+  '/api/health/details',
+  handled('Could not read the health counters.', async (request) => {
+    await requireOwner(request);
+    return noStore(json({ ok: true, cache: cacheStats(), monitoring: monitoringStats() }));
   }),
 );
 
@@ -222,6 +231,9 @@ router.post(
   '/api/access/request',
   handled('Could not send the request.', async (request) => {
     const user = await requireUser(request);
+    if (!allow(`access:${user.uid}`, 4, 60_000)) {
+      throw new HttpError('Too many requests. Please try again in a minute.', 429);
+    }
     const body = await readJson(request);
 
     let grade = null;
@@ -396,6 +408,9 @@ router.post(
   '/api/parent/pin/reset/request',
   handled('Could not send the reset code. Please try again.', async (request) => {
     const user = await requireUser(request);
+    if (!allow(`pin-reset:${user.uid}`, 5, 10 * 60_000)) {
+      throw new HttpError('Too many reset emails. Please try again later.', 429);
+    }
     const account = await accountFor(user);
     const result = await requestParentPinReset(
       account.uid,
@@ -449,12 +464,15 @@ router.post(
 router.post(
   '/api/push/unregister',
   handled('Could not remove the device.', async (request) => {
-    await requireOwner(request);
+    const user = await requireUser(request);
     const { token } = await readJson(request);
     if (typeof token !== 'string') {
       throw new HttpError('Pass the device push token to remove.', 400);
     }
-    return json({ ok: true, devices: await removePushToken(token) });
+    // Any signed-in caller may remove only the token this device registered,
+    // so signing out actually stops alerts without letting one account delete
+    // another account's device.
+    return json({ ok: true, devices: await removePushTokenForUser(token, user.uid) });
   }),
 );
 
@@ -824,7 +842,13 @@ router.post(
       console.error('[config] RTDN_WEBHOOK_SECRET is empty; refusing the notification.');
       return json({ error: 'RTDN_WEBHOOK_SECRET is not configured.' }, 503);
     }
-    if (queryParam(request, 'token') !== secret) {
+    // Prefer the header so the secret never lands in a request log; accept the
+    // query form for Pub/Sub subscriptions that cannot set one. Compare in
+    // constant time so the secret cannot be recovered by timing.
+    const provided = String(request.headers.get('x-rtdn-secret') ?? queryParam(request, 'token') ?? '');
+    const given = Buffer.from(provided);
+    const expected = Buffer.from(secret);
+    if (given.length !== expected.length || !crypto.timingSafeEqual(given, expected)) {
       return json({ error: 'Unauthorized.' }, 401);
     }
     const body = await readJson(request);
@@ -842,6 +866,9 @@ router.post(
   '/api/play/verify',
   handled('Could not confirm the purchase.', async (request) => {
     const user = await requireUser(request);
+    if (!allow(`play:${user.uid}`, 10, 60_000)) {
+      throw new HttpError('Too many purchase checks. Wait a minute and try again.', 429);
+    }
     const { productId, purchaseToken, grade, basePlanId } = await readJson(request);
     return json(
       await verifyPlayPurchase({
@@ -861,11 +888,34 @@ router.post(
 
 router.all('*', () => json({ error: 'Not found.' }, 404));
 
-const withCors = (response) => {
+/**
+ * Browser origins allowed to call this Worker. The owner dashboard is served
+ * from the same origin, so it needs no entry; native app requests send no
+ * Origin at all. Keep this narrow instead of `*`, because the API returns
+ * account emails and entitlements to anyone holding a valid token.
+ */
+const allowedOrigins = () =>
+  new Set(
+    (optionalBinding('ALLOWED_ORIGINS') || '')
+      .split(',')
+      .map((value) => value.trim())
+      .filter(Boolean),
+  );
+
+const corsFor = (request) => {
+  const origin = request.headers.get('origin');
+  if (!origin || !allowedOrigins().has(origin)) return {};
+  return {
+    'Access-Control-Allow-Origin': origin,
+    'Access-Control-Allow-Headers': 'Content-Type, Authorization',
+    'Access-Control-Allow-Methods': 'GET, POST, PUT, DELETE, OPTIONS',
+    Vary: 'Origin',
+  };
+};
+
+const withCors = (request, response) => {
   const headers = new Headers(response.headers);
-  headers.set('Access-Control-Allow-Origin', '*');
-  headers.set('Access-Control-Allow-Headers', 'Content-Type, Authorization');
-  headers.set('Access-Control-Allow-Methods', 'GET, POST, PUT, DELETE, OPTIONS');
+  for (const [name, value] of Object.entries(corsFor(request))) headers.set(name, value);
   return new Response(response.body, { status: response.status, headers });
 };
 
@@ -882,18 +932,13 @@ export default {
     if (request.method === 'OPTIONS') {
       return new Response(null, {
         status: 204,
-        headers: {
-          'Access-Control-Allow-Origin': '*',
-          'Access-Control-Allow-Headers': 'Content-Type, Authorization',
-          'Access-Control-Allow-Methods': 'GET, POST, PUT, DELETE, OPTIONS',
-          'Access-Control-Max-Age': '86400',
-        },
+        headers: { ...corsFor(request), 'Access-Control-Max-Age': '86400' },
       });
     }
 
     try {
       const response = await router.fetch(request, env, ctx);
-      const final = response ? withCors(response) : json({ error: 'Not found.' }, 404);
+      const final = response ? withCors(request, response) : json({ error: 'Not found.' }, 404);
       logRequest({
         method: request.method,
         path: new URL(request.url).pathname,
@@ -909,7 +954,7 @@ export default {
         status: 500,
         durationMs: Date.now() - startedAt,
       });
-      return withCors(errorResponse(error));
+      return withCors(request, errorResponse(error));
     }
   },
 };

@@ -18,8 +18,20 @@ import {
 } from '@/lib/push';
 import { colors } from '@/theme';
 
-// Install the global error and rejection handlers before the first render.
-initMonitoring();
+/**
+ * Install crash reporting only once an account is signed in. Nothing is sent
+ * from a device before the parent has seen the notice and signed in, which is
+ * what a child-directed app (DPDP / Families Policy) requires.
+ */
+function MonitoringGate() {
+  const { user } = useAuth();
+
+  useEffect(() => {
+    if (user) initMonitoring();
+  }, [user]);
+
+  return null;
+}
 
 /**
  * Registers this phone for owner-sent notifications (native builds only), keeps
@@ -132,6 +144,7 @@ export default function RootLayout() {
           <BillingProvider>
             <ChildrenProvider>
               <ProgressProvider>
+                <MonitoringGate />
                 <PushRegistrar />
                 <RootNavigator />
               </ProgressProvider>

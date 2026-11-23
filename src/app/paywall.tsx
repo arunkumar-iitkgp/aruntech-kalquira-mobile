@@ -148,7 +148,9 @@ export default function PaywallScreen() {
     isParentSessionUnlocked,
   );
   // Which Google Play action is waiting for the parent PIN, if any.
-  const [gateAction, setGateAction] = useState<'buy' | 'restore' | null>(null);
+  const [gateAction, setGateAction] = useState<
+    'buy' | 'restore' | 'signOut' | 'delete' | null
+  >(null);
   const [selectedTier, setSelectedTier] = useState<TierId>('family_annual');
   const [selectedGrade, setSelectedGrade] = useState<SingleClassId>(focusedClass ?? 1);
   const [message, setMessage] = useState<string | null>(null);
@@ -282,6 +284,24 @@ export default function PaywallScreen() {
       setSigningOut(false);
       Alert.alert('Could not sign out', describeAuthError(signOutError));
     }
+  };
+
+  // Signing out and deleting the account are parent actions too, so they sit
+  // behind the same gate as purchases.
+  const requestSignOut = () => {
+    if (!unlockedParent) {
+      setGateAction('signOut');
+      return;
+    }
+    void logOut();
+  };
+
+  const requestDelete = () => {
+    if (!unlockedParent) {
+      setGateAction('delete');
+      return;
+    }
+    setConfirmingDelete(true);
   };
 
   const confirmDelete = async () => {
@@ -581,7 +601,7 @@ export default function PaywallScreen() {
                 accessibilityRole="button"
                 accessibilityLabel="Sign out"
                 disabled={signingOut}
-                onPress={logOut}
+                onPress={requestSignOut}
                 style={({ pressed }) => [
                   styles.signOut,
                   (pressed || signingOut) && styles.pressed,
@@ -635,7 +655,7 @@ export default function PaywallScreen() {
               <Pressable
                 accessibilityRole="button"
                 accessibilityLabel="Delete my account"
-                onPress={() => setConfirmingDelete(true)}
+                onPress={requestDelete}
                 style={({ pressed }) => [styles.deleteLink, pressed && styles.pressed]}
               >
                 <Text style={styles.deleteLinkText}>Delete my account</Text>
@@ -653,13 +673,23 @@ export default function PaywallScreen() {
       >
         <View style={styles.gateBackdrop}>
           <ParentGate
-            title={gateAction === 'restore' ? 'Parent check' : 'Parent check before paying'}
+            title={
+              gateAction === 'buy'
+                ? 'Parent check before paying'
+                : gateAction === 'signOut'
+                  ? 'Parent check before signing out'
+                  : gateAction === 'delete'
+                    ? 'Parent check before deleting'
+                    : 'Parent check'
+            }
             onCancel={() => setGateAction(null)}
             onUnlocked={() => {
               const action = gateAction;
               setGateAction(null);
               if (action === 'buy') void runPurchase();
               if (action === 'restore') void runRestore();
+              if (action === 'signOut') void logOut();
+              if (action === 'delete') setConfirmingDelete(true);
             }}
           />
         </View>

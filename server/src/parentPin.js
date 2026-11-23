@@ -366,8 +366,12 @@ async function sendParentEmail({ to, subject, text }) {
   const from = optionalBinding('PARENT_EMAIL_FROM') || 'kalquira <onboarding@resend.dev>';
 
   if (!apiKey) {
-    if (optionalBinding('ENVIRONMENT') !== 'production') {
-      console.log(`[parent-pin] no RESEND_API_KEY; would email ${to}\n${subject}\n${text}`);
+    // Only an explicitly local Worker may echo the message (including the
+    // code) for testing. An unset ENVIRONMENT must fail closed: a production
+    // deploy that forgot the key previously logged live reset codes and then
+    // reported success without sending anything.
+    if (optionalBinding('ENVIRONMENT') === 'development') {
+      console.log(`[parent-pin][dev-only] no RESEND_API_KEY; would email ${to}\n${subject}\n${text}`);
       return;
     }
     throw new Error('Email is not set up on this server yet. Ask the app owner to add RESEND_API_KEY.');

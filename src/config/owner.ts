@@ -16,8 +16,6 @@
 export const ownerEmails = [
   // Owner: Arun Kumar (M20, IIT Kharagpur)
   'arunkumar.m20.iitkgp@gmail.com',
-  'owner1@example.com',
-  'owner2@example.com',
 ] as const;
 
 /** True when this signed-in address belongs to the app owner. */

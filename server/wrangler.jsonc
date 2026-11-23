@@ -8,6 +8,7 @@
     "enabled": true
   },
   "vars": {
+    "ENVIRONMENT": "production",
     "GOOGLE_PLAY_PACKAGE_NAME": "com.yourname.kidsplay",
     "ACCESS_DAYS": "365",
     "OFFLINE_DAYS": "7",

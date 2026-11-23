@@ -1,0 +1,17 @@
+rules_version = '2';
+
+/**
+ * The app does not read or write Firebase Storage: test papers are served by
+ * the Worker and progress stays on the device. Every path is refused so an
+ * enabled bucket can never become a file host for signed-in child accounts.
+ *
+ * Deploy with:
+ *   npx firebase-tools deploy --only storage --project kidsplay-a7433
+ */
+service firebase.storage {
+  match /b/{bucket}/o {
+    match /{allPaths=**} {
+      allow read, write: if false;
+    }
+  }
+}

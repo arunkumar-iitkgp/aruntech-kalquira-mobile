@@ -5,11 +5,12 @@ import { HttpError } from './errors.js';
  * on the standard Fetch API Request/Response objects — no Express.
  */
 
-const CORS_HEADERS = {
-  'Access-Control-Allow-Origin': '*',
-  'Access-Control-Allow-Headers': 'Content-Type, Authorization',
-  'Access-Control-Allow-Methods': 'GET, POST, PUT, DELETE, OPTIONS',
-};
+/**
+ * CORS is decided per request in `src/index.js` against ALLOWED_ORIGINS, so
+ * these builders stay origin-neutral: the owner dashboard is same-origin and
+ * the Android app sends no Origin header at all.
+ */
+const CORS_HEADERS = {};
 
 export const corsHeaders = (headers = {}) => ({ ...CORS_HEADERS, ...headers });
 
@@ -95,7 +96,12 @@ export function errorResponse(error, fallbackMessage = 'Something went wrong.') 
       }),
     );
   }
-  const body = { error: error?.message || fallbackMessage };
-  if (error?.code) body.code = error.code;
+  // A 5xx may carry a binding name or an upstream message; keep it in the log
+  // and send the caller a generic, non-revealing error.
+  const body =
+    status >= 500
+      ? { error: 'Something went wrong. Please try again.' }
+      : { error: error?.message || fallbackMessage };
+  if (status < 500 && error?.code) body.code = error.code;
   return json(body, status);
 }

@@ -58,7 +58,10 @@ export const isOwnerEmail = (email) =>
   Boolean(email) && ownerEmails().includes(String(email).toLowerCase());
 
 export const packageName = () =>
-  optionalBinding('GOOGLE_PLAY_PACKAGE_NAME') || 'com.yourname.kidsplay';
+  requireBinding(
+    'GOOGLE_PLAY_PACKAGE_NAME',
+    'GOOGLE_PLAY_PACKAGE_NAME is not configured, so Play purchases cannot be verified.',
+  );
 
 export function accessDays() {
   const value = Number(optionalBinding('ACCESS_DAYS') || 365);

@@ -2,6 +2,7 @@ import { useState } from 'react';
 import {
   ActivityIndicator,
   Image,
+  Linking,
   Platform,
   Pressable,
   ScrollView,
@@ -11,6 +12,7 @@ import {
   View,
 } from 'react-native';
 import { PageWrap, Screen } from '@/components/ui';
+import { hasLegalLinks, privacyPolicyUrl, supportEmail, termsUrl } from '@/config/legal';
 import { describeAuthError, useAuth } from '@/lib/auth';
 import { colors, shadow } from '@/theme';
 
@@ -109,6 +111,45 @@ export default function LoginScreen() {
                   SHA-1 fingerprint of this build in Firebase, then build again.
                 </Text>
               </View>
+            ) : null}
+          </View>
+
+          {/* Parental notice: shown before any account data is collected. */}
+          <View style={styles.legalBox}>
+            <Text style={styles.legalText}>
+              For parents and guardians. By continuing you confirm you are the parent or guardian
+              of the child using this app.
+            </Text>
+            {hasLegalLinks ? (
+              <Text style={styles.legalText}>
+                Read the{' '}
+                {termsUrl ? (
+                  <Text style={styles.legalLink} onPress={() => void Linking.openURL(termsUrl)}>
+                    Terms of Service
+                  </Text>
+                ) : null}
+                {termsUrl && privacyPolicyUrl ? ' and ' : null}
+                {privacyPolicyUrl ? (
+                  <Text
+                    style={styles.legalLink}
+                    onPress={() => void Linking.openURL(privacyPolicyUrl)}
+                  >
+                    Privacy Policy
+                  </Text>
+                ) : null}
+                .
+              </Text>
+            ) : null}
+            {supportEmail ? (
+              <Text style={styles.legalText}>
+                Questions?{' '}
+                <Text
+                  style={styles.legalLink}
+                  onPress={() => void Linking.openURL(`mailto:${supportEmail}`)}
+                >
+                  {supportEmail}
+                </Text>
+              </Text>
             ) : null}
           </View>
 
@@ -266,5 +307,22 @@ const styles = StyleSheet.create({
     fontWeight: '600',
     color: colors.ink,
     opacity: 0.8,
+  },
+  legalBox: {
+    marginTop: 16,
+    paddingHorizontal: 8,
+    gap: 6,
+  },
+  legalText: {
+    fontSize: 11,
+    lineHeight: 16,
+    fontWeight: '600',
+    color: colors.muted,
+    textAlign: 'center',
+  },
+  legalLink: {
+    color: colors.primary,
+    fontWeight: '800',
+    textDecorationLine: 'underline',
   },
 });

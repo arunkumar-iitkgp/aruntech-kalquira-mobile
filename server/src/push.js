@@ -75,6 +75,23 @@ export async function removePushToken(token, { collection = devices() } = {}) {
   return (await allDevices(collection)).length;
 }
 
+/**
+ * Removes a device only when the caller's own account registered it, so
+ * signing out stops alerts without letting one account delete another's
+ * device record mid-session.
+ */
+export async function removePushTokenForUser(token, uid, { collection = devices() } = {}) {
+  const value = text(token);
+  if (!value) return (await allDevices(collection)).length;
+
+  const id = deviceId(value);
+  const snapshot = await collection.doc(id).get();
+  if (snapshot.exists && String(snapshot.data()?.uid ?? '') === String(uid)) {
+    await collection.doc(id).delete().catch(() => {});
+  }
+  return (await allDevices(collection)).length;
+}
+
 /** Deletes every token registered by an account (used on account deletion). */
 export async function removePushTokensForUser(uid, { collection = devices() } = {}) {
   const value = text(uid);
