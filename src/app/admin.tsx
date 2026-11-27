@@ -1,5 +1,6 @@
+import AsyncStorage from '@react-native-async-storage/async-storage';
 import { useRouter } from 'expo-router';
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   FlatList,
@@ -25,6 +26,8 @@ import {
 } from '@/lib/admin';
 import { useAuth } from '@/lib/auth';
 import { CLASS_GRADES, useEntitlement } from '@/lib/entitlement';
+import { isRequestCancelled, requestErrorMessage } from '@/lib/network';
+import { PUSH_DRAFT_KEY } from '@/lib/storageKeys';
 import { colors, shadow, type Grade } from '@/theme';
 
 const formatDate = (value: string | number | null) => {
@@ -46,6 +49,39 @@ const PUSH_MODES: { mode: PushMode; label: string }[] = [
 ];
 
 const deviceWord = (count: number) => `${count} device${count === 1 ? '' : 's'}`;
+
+/** A notification composed on this phone but not sent yet. */
+type PushDraft = {
+  mode: PushMode;
+  title: string;
+  text: string;
+  url: string;
+  who: string;
+  days: string;
+};
+
+const isPushMode = (value: unknown): value is PushMode =>
+  value === 'all' || value === 'user' || value === 'inactive';
+
+/** Ignores a missing, corrupt or outdated draft instead of failing the screen. */
+const readPushDraft = (raw: string | null): PushDraft | null => {
+  if (!raw) return null;
+  try {
+    const value = JSON.parse(raw) as Partial<PushDraft> | null;
+    if (!value || typeof value !== 'object') return null;
+    const draft: PushDraft = {
+      mode: isPushMode(value.mode) ? value.mode : 'all',
+      title: typeof value.title === 'string' ? value.title.slice(0, 120) : '',
+      text: typeof value.text === 'string' ? value.text.slice(0, 500) : '',
+      url: typeof value.url === 'string' ? value.url.slice(0, 200) : '/admin',
+      who: typeof value.who === 'string' ? value.who.slice(0, 200) : '',
+      days: typeof value.days === 'string' ? value.days.slice(0, 4) : '7',
+    };
+    return draft.title.trim() || draft.text.trim() ? draft : null;
+  } catch {
+    return null;
+  }
+};
 
 const hasAccess = (user: AdminUser) =>
   user.premium || (user.unlockedClasses?.length ?? 0) > 0 || user.nursery;
@@ -157,6 +193,53 @@ export default function AdminScreen() {
   const [pushWho, setPushWho] = useState('');
   const [pushDays, setPushDays] = useState('7');
   const [confirmAll, setConfirmAll] = useState(false);
+  const [draftLoaded, setDraftLoaded] = useState(false);
+  const loadController = useRef<AbortController | null>(null);
+
+  /** Restores whatever was typed before the app was closed. */
+  useEffect(() => {
+    let alive = true;
+    AsyncStorage.getItem(PUSH_DRAFT_KEY)
+      .then((raw) => {
+        if (!alive) return;
+        const draft = readPushDraft(raw);
+        if (!draft) return;
+        setPushMode(draft.mode);
+        setPushTitle(draft.title);
+        setPushText(draft.text);
+        setPushUrl(draft.url);
+        setPushWho(draft.who);
+        setPushDays(draft.days);
+      })
+      .catch(() => {})
+      .finally(() => {
+        if (alive) setDraftLoaded(true);
+      });
+    return () => {
+      alive = false;
+    };
+  }, []);
+
+  /** Keeps the draft on the phone until it is sent; an empty composer has none. */
+  useEffect(() => {
+    if (!draftLoaded) return;
+    const draft: PushDraft = {
+      mode: pushMode,
+      title: pushTitle,
+      text: pushText,
+      url: pushUrl,
+      who: pushWho,
+      days: pushDays,
+    };
+    const timer = setTimeout(() => {
+      const write =
+        draft.title.trim() || draft.text.trim()
+          ? AsyncStorage.setItem(PUSH_DRAFT_KEY, JSON.stringify(draft))
+          : AsyncStorage.removeItem(PUSH_DRAFT_KEY);
+      write.catch(() => {});
+    }, 400);
+    return () => clearTimeout(timer);
+  }, [draftLoaded, pushMode, pushTitle, pushText, pushUrl, pushWho, pushDays]);
 
   const load = useCallback(async () => {
     try {
@@ -184,26 +267,44 @@ export default function AdminScreen() {
   useEffect(() => {
     if (!owner) return;
     let alive = true;
+    const controller = new AbortController();
+    loadController.current = controller;
 
     void (async () => {
       try {
-        const list = sortUsers(await listUsers());
-        if (!alive) return;
+        const list = sortUsers(await listUsers(controller.signal));
+        if (!alive || controller.signal.aborted) return;
         setUsers(list);
         setError(null);
       } catch (loadError) {
-        if (alive) {
-          setError(loadError instanceof Error ? loadError.message : 'Could not load accounts.');
+        if (alive && !isRequestCancelled(loadError) && !controller.signal.aborted) {
+          setError(requestErrorMessage(loadError, 'Could not load accounts.'));
         }
       } finally {
-        if (alive) setLoading(false);
+        if (alive && loadController.current === controller) {
+          loadController.current = null;
+          setLoading(false);
+        }
       }
     })();
 
     return () => {
       alive = false;
+      controller.abort();
     };
   }, [owner]);
+
+  const cancelLoad = () => {
+    loadController.current?.abort();
+    loadController.current = null;
+    setLoading(false);
+    setError('Loading cancelled. Tap Retry to try again.');
+  };
+
+  const retryLoad = () => {
+    setLoading(true);
+    void load();
+  };
 
   /** Background refresh so a new request appears without a pull. */
   const sync = useCallback(async () => {
@@ -381,6 +482,13 @@ export default function AdminScreen() {
       const pruned = result.pruned
         ? ` ${result.pruned} invalid token${result.pruned === 1 ? '' : 's'} removed.`
         : '';
+
+      if (result.sent > 0) {
+        // The draft was consumed by the send, so tomorrow's message starts empty.
+        setPushTitle('');
+        setPushText('');
+        void AsyncStorage.removeItem(PUSH_DRAFT_KEY).catch(() => {});
+      }
 
       if (result.matchedDevices === 0) {
         setError(
@@ -624,6 +732,7 @@ export default function AdminScreen() {
         <Text style={styles.cardSub}>
           Compose an alert for every registered device, one account or device, or devices that
           have not opened the app for N days. It arrives on phones even when the app is closed.
+          Your draft stays on this phone until you review and send it.
         </Text>
 
         <Text style={styles.label}>Audience</Text>
@@ -773,7 +882,19 @@ export default function AdminScreen() {
       </View>
 
       {message ? <Text style={styles.ok}>{message}</Text> : null}
-      {error ? <Text style={styles.error}>{error}</Text> : null}
+      {error ? (
+        <View style={styles.errorBox}>
+          <Text style={styles.error}>{error}</Text>
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel="Try loading the accounts again"
+            onPress={retryLoad}
+            style={({ pressed }) => [styles.retry, pressed && styles.pressed]}
+          >
+            <Text style={styles.retryText}>Retry</Text>
+          </Pressable>
+        </View>
+      ) : null}
 
       <Text style={styles.sectionTitle}>Registered accounts</Text>
       <Text style={styles.sectionHint}>
@@ -833,6 +954,14 @@ export default function AdminScreen() {
               <View style={styles.card}>
                 <ActivityIndicator color={colors.ink} />
                 <Text style={[styles.cardSub, styles.center]}>Loading accounts…</Text>
+                <Pressable
+                  accessibilityRole="button"
+                  accessibilityLabel="Cancel loading accounts"
+                  onPress={cancelLoad}
+                  style={({ pressed }) => [styles.cancel, pressed && styles.pressed]}
+                >
+                  <Text style={styles.cancelText}>Cancel</Text>
+                </Pressable>
               </View>
             ) : (
               header
@@ -1336,11 +1465,26 @@ const styles = StyleSheet.create({
     color: colors.good,
     marginBottom: 10,
   },
+  errorBox: {
+    marginBottom: 10,
+  },
   error: {
     fontSize: 13,
     fontWeight: '700',
     color: colors.bad,
-    marginBottom: 10,
+  },
+  retry: {
+    alignSelf: 'flex-start',
+    marginTop: 8,
+    paddingVertical: 8,
+    paddingHorizontal: 16,
+    borderRadius: 12,
+    backgroundColor: colors.ink,
+  },
+  retryText: {
+    color: '#FFFFFF',
+    fontSize: 12,
+    fontWeight: '900',
   },
   empty: {
     fontSize: 13,

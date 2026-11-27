@@ -2,6 +2,8 @@
 
 A colourful learning app for kids in Class 1–5 with **maths and alphabet games**, plus **cloud test papers** for every class. Built with **Expo (SDK 58)** and **Expo Router**, it runs as an Android app and in **Google Chrome** from the same codebase.
 
+Contributions follow the Gitflow branches, pull-request checklist and required CI gates in [`CONTRIBUTING.md`](CONTRIBUTING.md).
+
 ## What is inside
 
 Pick a class, then pick a game. Every game has **10 questions** and awards **up to 3 stars**; stars are saved on the device (AsyncStorage / localStorage) **per child profile**.
@@ -65,7 +67,7 @@ or the preview APK instead of Expo Go.
   stars follow the Google account to every device.
 - **Free after login:** the first **2 games of every class** (10 games total).
   Everything else shows a 🔒 and opens the paywall.
-- **Per-block access — ₹499 each:** the paywall lists Trace & Write and
+- **Per-block access — ₹500 each:** the paywall lists Trace & Write and
   Classes 1–5 as separate one-year blocks, so a family pays only for what it
   needs. A class block unlocks that class's games and test papers; the Trace &
   Write block unlocks every character except the free A–C, a–c and 1–3. The
@@ -251,9 +253,13 @@ Account details; it is not an app setting).
    privacy policy URL.
 
    **Billing policy:** Google Play requires Play Billing for in-app digital
-   purchases, and every plan here is sold through it. Create the products listed
-   in [Purchases](#5-purchases-google-play-billing) — seven subscriptions and one
-   one-time product — before the first Closed Testing upload.
+   purchases. The app offers Play Billing as its primary checkout; the optional
+   Razorpay UPI/card path is only allowed on Play if the developer account is
+   enrolled in an applicable alternative-billing programme (or when the APK is
+   distributed outside Play). Otherwise leave `EXPO_PUBLIC_RAZORPAY_KEY_ID` empty
+   for Play builds. Create the products listed in
+   [Purchases](#5-purchases-google-play-and-razorpay) — seven subscriptions and
+   one one-time product — before the first Closed Testing upload.
 3. Create a Play Console service account (Setup → API access), grant it
    *Release to testing tracks* (or Admin), download the JSON key, and store it as
    the repository secret `PLAY_SERVICE_ACCOUNT_JSON`.
@@ -350,7 +356,7 @@ opens. `--days 30` gives a shorter unlock. This is the same command the owner
 uses to give full access to anyone for free — no payment and no code change.
 
 A user can instead request access from the separate **Request full access** page
-(linked from the paywall). It asks for the ₹499 plan, which the owner approves
+(linked from the paywall). It asks for the ₹500 plan, which the owner approves
 for the whole app. In **Manage users** every account also has one chip per class
 (for single-class courtesies), plus two actions:
 
@@ -424,7 +430,7 @@ iOS push is not configured yet: the project has no iOS bundle identifier or
 `GoogleService-Info.plist`, so `pushSupported` in `src/lib/push.ts` stays
 Android-only.
 
-### 5. Purchases (Google Play Billing)
+### 5. Purchases (Google Play and Razorpay)
 
 Digital access is sold as seven **Google Play subscriptions** and one
 **one-time product** (Lifetime). The app uses `expo-iap` to open the Play sheet,
@@ -432,15 +438,28 @@ then sends the purchase token to `server/`, which verifies it with the Play
 Developer API and writes the signed entitlement claim. Prices are read from Play
 at runtime (`displayPrice`), so they are never hardcoded in the app.
 
+The paywall also offers **UPI, cards and netbanking through Razorpay** when the
+build has a public Razorpay Key ID. The Worker creates the order (amount in
+paise), verifies Razorpay's HMAC signature and the payment with the Razorpay API,
+then writes the same entitlement. A Razorpay purchase is one-time — one year for a
+class or the Family Pass, no expiry for Lifetime — and never auto-renews. Prices
+live in `server/src/razorpay.js` → `RAZORPAY_PLANS`, and the app reads them from
+the Worker. Set `EXPO_PUBLIC_RAZORPAY_KEY_ID` in `.env`, `eas.json` and both
+Android workflows, and keep `RAZORPAY_KEY_SECRET` and
+`RAZORPAY_WEBHOOK_SECRET` on the Worker. With no Key ID the UPI/card option is
+hidden and Play is the only path. Razorpay checkout is a native module, so it
+needs a development or release build — not Expo Go. Full setup:
+[`server/README.md`](server/README.md#6-upi--cards-razorpay).
+
 | Product ID | Type | Price to set in Play Console | Unlocks |
 | --- | --- | --- | --- |
-| `kalquira_nursery_sub` | subscription | ₹499/yr | Nursery Trace & Write on its own |
-| `kalquira_tier_1` | subscription | ₹499/yr | Class 1 |
-| `kalquira_tier_2` | subscription | ₹499/yr | Class 2 |
-| `kalquira_tier_3` | subscription | ₹499/yr | Class 3 |
-| `kalquira_tier_4` | subscription | ₹499/yr | Class 4 |
-| `kalquira_tier_5` | subscription | ₹499/yr | Class 5 |
-| `kalquira_tier_6` | subscription | ₹799/yr | all 5 classes + Nursery (Family Pass) |
+| `kalquira_nursery_sub` | subscription | ₹500/yr | Nursery Trace & Write on its own |
+| `kalquira_tier_1` | subscription | ₹500/yr | Class 1 |
+| `kalquira_tier_2` | subscription | ₹500/yr | Class 2 |
+| `kalquira_tier_3` | subscription | ₹500/yr | Class 3 |
+| `kalquira_tier_4` | subscription | ₹500/yr | Class 4 |
+| `kalquira_tier_5` | subscription | ₹500/yr | Class 5 |
+| `kalquira_tier_6` | subscription | ₹800/yr | all 5 classes + Nursery (Family Pass) |
 | `kalquira_tier_7` | one-time | ₹1,499 | all 5 classes + Nursery, no expiry (Lifetime) |
 
 The first two games in every class stay free without any purchase, as do A–C,
@@ -464,6 +483,8 @@ verification flow. Then set `EXPO_PUBLIC_PAYMENT_SERVER_URL` (in `.env`,
 | `google-services.json` | In the repo and inside the APK. It is client config, not a secret. |
 | `kidsplay-*-firebase-adminsdk-*.json` | **Server/CLI only.** It grants full control of the Firebase project. |
 | `GOOGLE_PLAY_SERVICE_ACCOUNT_JSON` | A Cloudflare Worker secret only. It reads Play purchases; it is never part of the app. |
+| `RAZORPAY_KEY_SECRET`, `RAZORPAY_WEBHOOK_SECRET` | Cloudflare Worker secrets only. They create Razorpay orders and verify webhooks; they never reach the app. |
+| `EXPO_PUBLIC_RAZORPAY_KEY_ID` | Public build config, like the Firebase web config. It can open checkout but cannot charge or verify anything. |
 
 `*adminsdk*.json`, `service-account*.json`, `.env` and `.dev.vars` are gitignored.
 The Worker reads both keys from its secret bindings; the owner CLI reads the
@@ -511,6 +532,8 @@ src/config/owner.ts      Owner emails that always get full access
 src/lib/billing/catalog.ts  Product IDs, plan copy and the billing context
 src/lib/billing/index.tsx  Play purchase, server verification, acknowledge, restore
 src/lib/billing/index.web.tsx  Web stub; purchases are Android-only
+src/lib/billing/razorpay.ts  UPI/card/netbanking checkout through Razorpay
+src/lib/billing/razorpay.web.ts  Web stub; Razorpay is Android-only
 src/lib/access.ts        User's "ask the owner" request for full access
 src/lib/push.ts          Owner push registration and unregistration
 src/config/firebase.ts   Public Firebase config and free-tier settings
@@ -526,7 +549,7 @@ src/components/TraceModel.tsx    Animated model character that draws itself with
 src/components/TracingCanvas.tsx  One trace box: guides, dots, arrows and stroke checking
 src/lib/sfx.ts           Stroke, pop and cheer chimes (expo-audio)
 src/lib/voice.ts         Spoken cues such as "A for Apple" (expo-speech)
-server/                  Cloudflare Worker: Play verification + content service
+server/                  Cloudflare Worker: Play + Razorpay payments and content
 server/src/content.js    Firestore test papers + signed offline packs
 server/src/content-bank.js Built-in test bank (seeded into Firestore)
 server/scripts/admin.mjs Owner CLI: grant / revoke / show / list

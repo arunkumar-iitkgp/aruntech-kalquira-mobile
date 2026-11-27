@@ -26,6 +26,7 @@ import {
 } from 'firebase/auth';
 import { paymentServerUrl } from '@/config/firebase';
 import { firebaseAuth } from '@/lib/firebase';
+import { fetchWithTimeout } from '@/lib/network';
 import {
   forgetGoogleAccount,
   googleSignInAvailable,
@@ -83,13 +84,17 @@ async function deleteRemoteAccount(user: User): Promise<void> {
   }
 
   const idToken = await user.getIdToken();
-  const response = await fetch(`${paymentServerUrl}/api/account/delete`, {
-    method: 'POST',
-    headers: {
-      'Content-Type': 'application/json',
-      Authorization: `Bearer ${idToken}`,
+  const response = await fetchWithTimeout(
+    `${paymentServerUrl}/api/account/delete`,
+    {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${idToken}`,
+      },
     },
-  });
+    { endpoint: '/api/account/delete', method: 'POST', screen: 'account-delete' },
+  );
 
   if (!response.ok) {
     const detail = (await response.json().catch(() => null)) as { error?: string } | null;

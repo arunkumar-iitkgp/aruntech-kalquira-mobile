@@ -7,6 +7,9 @@
 #   npx wrangler secret put RTDN_WEBHOOK_SECRET
 #   npx wrangler secret put CONTENT_SIGNING_SECRET
 #   npx wrangler secret put RESEND_API_KEY
+#   npx wrangler secret put RAZORPAY_KEY_ID
+#   npx wrangler secret put RAZORPAY_KEY_SECRET
+#   npx wrangler secret put RAZORPAY_WEBHOOK_SECRET
 #
 # Non-secret configuration (Firebase project, package name, owner emails,
 # plan lengths) lives in `vars` in wrangler.jsonc.
@@ -27,6 +30,26 @@ CONTENT_SIGNING_SECRET=
 
 # Resend key for parent PIN reset / notification email.
 RESEND_API_KEY=
+
+# Razorpay Dashboard → Account & Settings → API Keys. Test keys start rzp_test_.
+# RAZORPAY_KEY_ID is the public checkout key id; the secret must never reach the
+# app. Keep the pair on the same mode (both test or both live).
+RAZORPAY_KEY_ID=
+RAZORPAY_KEY_SECRET=
+
+# Razorpay Dashboard → Account & Settings → Webhooks → secret. The webhook URL is
+# https://<worker>/api/webhooks/razorpay and it verifies x-razorpay-signature
+# with this value.
+RAZORPAY_WEBHOOK_SECRET=
+
+# Optional Sentry DSN for Worker 5xx errors. The DSN is a public ingest URL,
+# not an auth token, but it still lives here rather than in source. Leave empty
+# to log structured errors only (local development and CI).
+SENTRY_DSN=
+
+# Release label attached to Worker error events. Bump with package.json when
+# deploying. `ENVIRONMENT` is set in wrangler.jsonc for production.
+APP_RELEASE=
 
 # Set to "production" to stop printing reset emails to the console when no
 # Resend key is present. Wrangler sets this automatically on deploy.

@@ -1,5 +1,5 @@
 import { useLocalSearchParams, useRouter } from 'expo-router';
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   Pressable,
@@ -10,6 +10,7 @@ import {
 } from 'react-native';
 import { PageWrap, ProgressBar, Screen, TopBar } from '@/components/ui';
 import { useAuth } from '@/lib/auth';
+import { isRequestCancelled, requestErrorMessage } from '@/lib/network';
 import { starsForScore } from '@/lib/questions';
 import {
   fetchPaper,
@@ -37,34 +38,67 @@ export default function TestPaperScreen() {
   const [selected, setSelected] = useState<string | null>(null);
   const [finished, setFinished] = useState(false);
 
-  useEffect(() => {
-    let alive = true;
-    if (!id) return;
+  const controllerRef = useRef<AbortController | null>(null);
 
-    void (async () => {
-      try {
-        const cloudPaper = await fetchPaper(id);
-        if (!alive) return;
-        setPaper(cloudPaper);
-        setOffline(false);
-      } catch {
-        const downloaded = user ? await readOfflinePaper(id, user.uid) : null;
-        if (!alive) return;
-        if (downloaded) {
-          setPaper(downloaded);
-          setOffline(true);
-        } else {
-          setError('This paper is not available. Download it from the test papers page first.');
-        }
-      } finally {
-        if (alive) setLoading(false);
+  const load = useCallback(async () => {
+    if (!id) {
+      setLoading(false);
+      setError('This paper link is missing an id.');
+      return;
+    }
+    controllerRef.current?.abort();
+    const controller = new AbortController();
+    controllerRef.current = controller;
+    setLoading(true);
+    setError(null);
+
+    try {
+      const cloudPaper = await fetchPaper(id, controller.signal);
+      if (controller.signal.aborted) return;
+      setPaper(cloudPaper);
+      setOffline(false);
+    } catch (loadError) {
+      if (isRequestCancelled(loadError) || controller.signal.aborted) return;
+      const downloaded = user ? await readOfflinePaper(id, user.uid) : null;
+      if (controller.signal.aborted) return;
+      if (downloaded) {
+        setPaper(downloaded);
+        setOffline(true);
+      } else {
+        setError(
+          requestErrorMessage(
+            loadError,
+            'This paper is not available. Download it from the test papers page first.',
+          ),
+        );
       }
-    })();
-
-    return () => {
-      alive = false;
-    };
+    } finally {
+      if (controllerRef.current === controller) {
+        controllerRef.current = null;
+        setLoading(false);
+      }
+    }
   }, [id, user]);
+
+  useEffect(() => {
+    // Defer the state-setting fetch out of the effect body so React does not
+    // cascade a second render on first paint.
+    const timer = setTimeout(() => {
+      void load();
+    }, 0);
+    return () => {
+      clearTimeout(timer);
+      controllerRef.current?.abort();
+      controllerRef.current = null;
+    };
+  }, [load]);
+
+  const cancel = () => {
+    controllerRef.current?.abort();
+    controllerRef.current = null;
+    setLoading(false);
+    setError('Loading cancelled. Tap Try again or go back.');
+  };
 
   const restart = useCallback(() => {
     setIndex(0);
@@ -80,6 +114,14 @@ export default function TestPaperScreen() {
         <View style={styles.center}>
           <ActivityIndicator color={colors.ink} />
           <Text style={styles.centerText}>Loading the paper…</Text>
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel="Cancel loading the paper"
+            onPress={cancel}
+            style={({ pressed }) => [styles.secondary, pressed && styles.pressed]}
+          >
+            <Text style={styles.secondaryText}>Cancel</Text>
+          </Pressable>
         </View>
       </Screen>
     );
@@ -95,11 +137,19 @@ export default function TestPaperScreen() {
           <Text style={styles.centerText}>{error}</Text>
           <Pressable
             accessibilityRole="button"
-            accessibilityLabel="Back to test papers"
-            onPress={() => router.back()}
+            accessibilityLabel="Try loading the paper again"
+            onPress={() => void load()}
             style={({ pressed }) => [styles.primary, pressed && styles.pressed]}
           >
-            <Text style={styles.primaryText}>Back to test papers</Text>
+            <Text style={styles.primaryText}>Try again</Text>
+          </Pressable>
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel="Back to test papers"
+            onPress={() => router.back()}
+            style={({ pressed }) => [styles.secondary, pressed && styles.pressed]}
+          >
+            <Text style={styles.secondaryText}>Back to test papers</Text>
           </Pressable>
         </View>
       </Screen>

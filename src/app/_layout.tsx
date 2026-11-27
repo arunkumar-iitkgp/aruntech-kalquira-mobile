@@ -1,14 +1,16 @@
-import { Stack, useRouter } from 'expo-router';
+import { Stack, useRouter, type ErrorBoundaryProps } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
 import * as Notifications from 'expo-notifications';
 import { useEffect } from 'react';
 import { AppState, Platform } from 'react-native';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
+import { AppErrorBoundary } from '@/components/AppErrorBoundary';
+import { SplashAnimation } from '@/components/SplashAnimation';
 import { AuthProvider, useAuth } from '@/lib/auth';
 import { BillingProvider } from '@/lib/billing';
 import { ChildrenProvider } from '@/lib/children';
 import { EntitlementProvider } from '@/lib/entitlement';
-import { initMonitoring } from '@/lib/monitoring';
+import { initMonitoring, setReportingEnabled } from '@/lib/monitoring';
 import { ProgressProvider } from '@/lib/progress';
 import {
   listenForForegroundPush,
@@ -19,6 +21,14 @@ import {
 import { colors } from '@/theme';
 
 /**
+ * Expo Router renders this when a route throws during render. Keeping the
+ * export in the root layout covers the signed-in and signed-out trees alike.
+ */
+export function ErrorBoundary(props: ErrorBoundaryProps) {
+  return <AppErrorBoundary {...props} />;
+}
+
+/**
  * Install crash reporting only once an account is signed in. Nothing is sent
  * from a device before the parent has seen the notice and signed in, which is
  * what a child-directed app (DPDP / Families Policy) requires.
@@ -27,7 +37,10 @@ function MonitoringGate() {
   const { user } = useAuth();
 
   useEffect(() => {
-    if (user) initMonitoring();
+    // Install the global handlers on the first render so an early crash is
+    // logged, but only transmit after sign-in (the DPDP consent gate).
+    initMonitoring();
+    setReportingEnabled(Boolean(user));
   }, [user]);
 
   return null;
@@ -152,6 +165,9 @@ export default function RootLayout() {
           </BillingProvider>
         </EntitlementProvider>
       </AuthProvider>
+      {/* Cold-launch branding: flies the owl in beside the wordmark, then fades
+          away to reveal this tree. Decorative only, so it ignores touches. */}
+      <SplashAnimation />
     </SafeAreaProvider>
   );
 }

@@ -14,6 +14,7 @@ import { requestFullAccess, requestsConfigured } from '@/lib/access';
 import { useAuth } from '@/lib/auth';
 import { useBilling } from '@/lib/billing';
 import { useEntitlement } from '@/lib/entitlement';
+import { isRequestCancelled, requestErrorMessage } from '@/lib/network';
 import { colors, shadow } from '@/theme';
 
 const formatUntil = (value: number | null) =>
@@ -36,6 +37,7 @@ export default function AccessRequestScreen() {
   const [message, setMessage] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const approvedRef = useRef(false);
+  const requestController = useRef<AbortController | null>(null);
   const working = busy !== null;
 
   const celebrate = useCallback(() => {
@@ -54,9 +56,14 @@ export default function AccessRequestScreen() {
     useCallback(() => {
       if (owner || fullAccess || requestStatus !== 'pending') return;
       let alive = true;
-      const timer = setInterval(async () => {
-        const { classes } = await refresh(true);
-        if (alive && classes.length === 5) celebrate();
+      const timer = setInterval(() => {
+        // A rejected refresh must not become an unhandled rejection from a
+        // timer callback; the next tick tries again.
+        void refresh(true)
+          .then(({ classes }) => {
+            if (alive && classes.length === 5) celebrate();
+          })
+          .catch(() => {});
       }, 30000);
       return () => {
         alive = false;
@@ -66,22 +73,35 @@ export default function AccessRequestScreen() {
   );
 
   const ask = async () => {
+    requestController.current?.abort();
+    const controller = new AbortController();
+    requestController.current = controller;
     setError(null);
     setMessage(null);
     setBusy('request');
     try {
-      await requestFullAccess();
+      await requestFullAccess(controller.signal);
+      if (controller.signal.aborted) return;
       setMessage(
         'Request sent. The owner will see it in Manage users and can approve it for the whole app.',
       );
       await refresh(true);
     } catch (requestError) {
-      setError(
-        requestError instanceof Error ? requestError.message : 'Could not send the request.',
-      );
+      if (isRequestCancelled(requestError) || controller.signal.aborted) return;
+      setError(requestErrorMessage(requestError, 'Could not send the request.'));
     } finally {
-      setBusy(null);
+      if (requestController.current === controller) {
+        requestController.current = null;
+        setBusy(null);
+      }
     }
+  };
+
+  const cancelRequest = () => {
+    requestController.current?.abort();
+    requestController.current = null;
+    setBusy(null);
+    setMessage('Request cancelled.');
   };
 
   const check = async () => {
@@ -195,6 +215,17 @@ export default function AccessRequestScreen() {
                     </Text>
                   )}
                 </Pressable>
+
+                {busy === 'request' ? (
+                  <Pressable
+                    accessibilityRole="button"
+                    accessibilityLabel="Cancel the access request"
+                    onPress={cancelRequest}
+                    style={({ pressed }) => [styles.secondary, pressed && styles.pressed]}
+                  >
+                    <Text style={styles.secondaryText}>Cancel request</Text>
+                  </Pressable>
+                ) : null}
 
                 <Pressable
                   accessibilityRole="button"

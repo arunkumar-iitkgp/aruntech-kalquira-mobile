@@ -1,5 +1,10 @@
 import { paymentServerUrl } from '@/config/firebase';
 import { firebaseAuth } from '@/lib/firebase';
+import {
+  RequestCancelledError,
+  RequestTimeoutError,
+  fetchWithTimeout,
+} from '@/lib/network';
 import type { Grade } from '@/theme';
 
 /**
@@ -43,7 +48,11 @@ export type AdminUser = {
 
 export const adminConfigured = paymentServerUrl.length > 0;
 
-async function adminRequest<T>(path: string, options: RequestInit = {}): Promise<T> {
+async function adminRequest<T>(
+  path: string,
+  options: RequestInit = {},
+  signal?: AbortSignal,
+): Promise<T> {
   if (!adminConfigured) {
     throw new Error('Set EXPO_PUBLIC_PAYMENT_SERVER_URL to manage users from the app.');
   }
@@ -55,15 +64,20 @@ async function adminRequest<T>(path: string, options: RequestInit = {}): Promise
 
   let response: Response;
   try {
-    response = await fetch(`${paymentServerUrl}${path}`, {
-      ...options,
-      headers: {
-        'Content-Type': 'application/json',
-        Authorization: `Bearer ${idToken}`,
-        ...(options.headers ?? {}),
+    response = await fetchWithTimeout(
+      `${paymentServerUrl}${path}`,
+      {
+        ...options,
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${idToken}`,
+          ...(options.headers ?? {}),
+        },
       },
-    });
-  } catch {
+      { endpoint: path, method: options.method ?? 'GET', screen: 'admin', signal },
+    );
+  } catch (error) {
+    if (error instanceof RequestCancelledError || error instanceof RequestTimeoutError) throw error;
     // Browsers only say "Failed to fetch" when the request never landed: the
     // server is stopped, the address is wrong, or the page is HTTPS and the
     // server is HTTP. Say which address was tried.
@@ -82,8 +96,8 @@ async function adminRequest<T>(path: string, options: RequestInit = {}): Promise
   return data as T;
 }
 
-export async function listUsers(): Promise<AdminUser[]> {
-  const data = await adminRequest<{ users: AdminUser[] }>('/api/admin/users');
+export async function listUsers(signal?: AbortSignal): Promise<AdminUser[]> {
+  const data = await adminRequest<{ users: AdminUser[] }>('/api/admin/users', {}, signal);
   return data.users ?? [];
 }
 
@@ -92,26 +106,43 @@ export async function grantAccess(
   email: string,
   grade?: AdminClassTarget,
   days = 365,
+  signal?: AbortSignal,
 ): Promise<void> {
-  await adminRequest('/api/admin/grant', {
-    method: 'POST',
-    body: JSON.stringify(grade ? { email, grade, days } : { email, plan: 'full', days }),
-  });
+  await adminRequest(
+    '/api/admin/grant',
+    {
+      method: 'POST',
+      body: JSON.stringify(grade ? { email, grade, days } : { email, plan: 'full', days }),
+    },
+    signal,
+  );
 }
 
-export async function revokeAccess(email: string, grade?: AdminClassTarget): Promise<void> {
-  await adminRequest('/api/admin/revoke', {
-    method: 'POST',
-    body: JSON.stringify(grade ? { email, grade } : { email }),
-  });
+export async function revokeAccess(
+  email: string,
+  grade?: AdminClassTarget,
+  signal?: AbortSignal,
+): Promise<void> {
+  await adminRequest(
+    '/api/admin/revoke',
+    {
+      method: 'POST',
+      body: JSON.stringify(grade ? { email, grade } : { email }),
+    },
+    signal,
+  );
 }
 
 /** Deny a user's request; the account stays on the free preview. */
-export async function denyRequest(email: string): Promise<void> {
-  await adminRequest('/api/admin/deny', {
-    method: 'POST',
-    body: JSON.stringify({ email }),
-  });
+export async function denyRequest(email: string, signal?: AbortSignal): Promise<void> {
+  await adminRequest(
+    '/api/admin/deny',
+    {
+      method: 'POST',
+      body: JSON.stringify({ email }),
+    },
+    signal,
+  );
 }
 
 /**
@@ -121,8 +152,8 @@ export async function denyRequest(email: string): Promise<void> {
  */
 export type TestPushResult = { sent: number; devices: number };
 
-export async function sendTestPush(): Promise<TestPushResult> {
-  return adminRequest<TestPushResult>('/api/push/test', { method: 'POST' });
+export async function sendTestPush(signal?: AbortSignal): Promise<TestPushResult> {
+  return adminRequest<TestPushResult>('/api/push/test', { method: 'POST' }, signal);
 }
 
 /** Who receives a composed notification. */
@@ -168,9 +199,16 @@ export type PushSendResult = {
  * Sends one notification to all devices, one account/device, or devices that
  * have not opened the app for a number of days. Owner-only on the server.
  */
-export async function sendPushNotification(payload: PushSendPayload): Promise<PushSendResult> {
-  return adminRequest<PushSendResult>('/api/push/send', {
-    method: 'POST',
-    body: JSON.stringify(payload),
-  });
+export async function sendPushNotification(
+  payload: PushSendPayload,
+  signal?: AbortSignal,
+): Promise<PushSendResult> {
+  return adminRequest<PushSendResult>(
+    '/api/push/send',
+    {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    },
+    signal,
+  );
 }

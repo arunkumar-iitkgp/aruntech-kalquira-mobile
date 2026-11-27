@@ -497,7 +497,17 @@ export async function getEntitlement(uid) {
 export async function getEntitlementForUser(uid, claims = {}) {
   const found = await getEntitlement(uid);
   if (found) return found;
-  return mergeResolved(recordFromLegacyClaims(uid, claims, Date.now()), Date.now());
+  return entitlementFromClaims(uid, claims);
+}
+
+/**
+ * What an account would have if it had no stored document yet: the legacy
+ * claims migration without the Firestore read. The owner listing resolves the
+ * accounts missing from its entitlement snapshot with this, so one page of
+ * users costs one read, not one read per account.
+ */
+export function entitlementFromClaims(uid, claims = {}, at = Date.now()) {
+  return mergeResolved(recordFromLegacyClaims(uid, claims, at), at);
 }
 
 export async function listEntitlements() {

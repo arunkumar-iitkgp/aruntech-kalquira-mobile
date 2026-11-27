@@ -9,6 +9,7 @@
   },
   "vars": {
     "ENVIRONMENT": "production",
+    "APP_RELEASE": "2.0.0",
     "GOOGLE_PLAY_PACKAGE_NAME": "com.yourname.kidsplay",
     "ACCESS_DAYS": "365",
     "OFFLINE_DAYS": "7",

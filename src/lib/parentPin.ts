@@ -1,5 +1,11 @@
 import { paymentServerUrl } from '@/config/firebase';
 import { firebaseAuth } from '@/lib/firebase';
+import {
+  RequestNetworkError,
+  RequestTimeoutError,
+  fetchWithTimeout,
+  isRequestCancelled,
+} from '@/lib/network';
 
 /**
  * Parent PIN client.
@@ -38,7 +44,11 @@ export class ParentPinRequestError extends Error {
   }
 }
 
-async function callServer<T>(path: string, body?: Record<string, unknown>): Promise<T> {
+async function callServer<T>(
+  path: string,
+  body?: Record<string, unknown>,
+  signal?: AbortSignal,
+): Promise<T> {
   if (!paymentServerUrl) {
     throw new ParentPinRequestError(
       'The parent PIN needs the kalquira server. Check your connection and try again.',
@@ -59,20 +69,38 @@ async function callServer<T>(path: string, body?: Record<string, unknown>): Prom
 
   let response: Response;
   try {
-    response = await fetch(`${paymentServerUrl}${path}`, {
-      method: body === undefined ? 'GET' : 'POST',
-      headers: {
-        Authorization: `Bearer ${token}`,
-        ...(body === undefined ? {} : { 'Content-Type': 'application/json' }),
+    response = await fetchWithTimeout(
+      `${paymentServerUrl}${path}`,
+      {
+        method: body === undefined ? 'GET' : 'POST',
+        headers: {
+          Authorization: `Bearer ${token}`,
+          ...(body === undefined ? {} : { 'Content-Type': 'application/json' }),
+        },
+        body: body === undefined ? undefined : JSON.stringify(body),
       },
-      body: body === undefined ? undefined : JSON.stringify(body),
-    });
-  } catch {
-    throw new ParentPinRequestError(
-      'No internet connection. Connect and try again.',
-      0,
-      'network',
+      {
+        endpoint: path,
+        method: body === undefined ? 'GET' : 'POST',
+        screen: 'parent-gate',
+        signal,
+      },
     );
+  } catch (error) {
+    // A Cancel button aborts the request; pass that through untouched so the
+    // gate can dismiss without showing an error.
+    if (isRequestCancelled(error)) throw error;
+    if (error instanceof RequestTimeoutError) {
+      throw new ParentPinRequestError(error.message, 0, 'timeout');
+    }
+    if (error instanceof RequestNetworkError) {
+      throw new ParentPinRequestError(
+        'No internet connection. Connect and try again.',
+        0,
+        'network',
+      );
+    }
+    throw error;
   }
 
   const data = (await response.json().catch(() => null)) as
@@ -90,22 +118,23 @@ async function callServer<T>(path: string, body?: Record<string, unknown>): Prom
   return data as T;
 }
 
-export const fetchParentPinStatus = () => callServer<ParentPinStatus>('/api/parent/pin/status');
+export const fetchParentPinStatus = (signal?: AbortSignal) =>
+  callServer<ParentPinStatus>('/api/parent/pin/status', undefined, signal);
 
-export const setupParentPin = (pin: string) =>
-  callServer<ParentPinStatus>('/api/parent/pin/setup', { pin });
+export const setupParentPin = (pin: string, signal?: AbortSignal) =>
+  callServer<ParentPinStatus>('/api/parent/pin/setup', { pin }, signal);
 
-export const verifyParentPin = (pin: string) =>
-  callServer<{ ok: boolean; verifiedAt: number }>('/api/parent/pin/verify', { pin });
+export const verifyParentPin = (pin: string, signal?: AbortSignal) =>
+  callServer<{ ok: boolean; verifiedAt: number }>('/api/parent/pin/verify', { pin }, signal);
 
-export const changeParentPin = (currentPin: string, pin: string) =>
-  callServer<ParentPinStatus>('/api/parent/pin/change', { currentPin, pin });
+export const changeParentPin = (currentPin: string, pin: string, signal?: AbortSignal) =>
+  callServer<ParentPinStatus>('/api/parent/pin/change', { currentPin, pin }, signal);
 
-export const requestParentPinReset = () =>
-  callServer<ParentResetRequest>('/api/parent/pin/reset/request', {});
+export const requestParentPinReset = (signal?: AbortSignal) =>
+  callServer<ParentResetRequest>('/api/parent/pin/reset/request', {}, signal);
 
-export const confirmParentPinReset = (code: string, pin: string) =>
-  callServer<ParentPinStatus>('/api/parent/pin/reset/confirm', { code, pin });
+export const confirmParentPinReset = (code: string, pin: string, signal?: AbortSignal) =>
+  callServer<ParentPinStatus>('/api/parent/pin/reset/confirm', { code, pin }, signal);
 
 /* ---------------------------------------------------------------- session */
 

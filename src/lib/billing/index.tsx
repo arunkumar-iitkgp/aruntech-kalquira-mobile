@@ -10,6 +10,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } fro
 import { paymentServerUrl } from '@/config/firebase';
 import { useAuth } from '@/lib/auth';
 import { useEntitlement } from '@/lib/entitlement';
+import { fetchWithTimeout } from '@/lib/network';
 import {
   BillingContext,
   KNOWN_PRODUCT_IDS,
@@ -68,19 +69,23 @@ async function verifyPurchase(
     );
   }
 
-  const response = await fetch(`${paymentServerUrl}/api/play/verify`, {
-    method: 'POST',
-    headers: {
-      'Content-Type': 'application/json',
-      Authorization: `Bearer ${idToken}`,
+  const response = await fetchWithTimeout(
+    `${paymentServerUrl}/api/play/verify`,
+    {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${idToken}`,
+      },
+      body: JSON.stringify({
+        productId,
+        purchaseToken,
+        ...(grade ? { grade } : {}),
+        ...(basePlanId ? { basePlanId } : {}),
+      }),
     },
-    body: JSON.stringify({
-      productId,
-      purchaseToken,
-      ...(grade ? { grade } : {}),
-      ...(basePlanId ? { basePlanId } : {}),
-    }),
-  });
+    { endpoint: '/api/play/verify', method: 'POST', screen: 'paywall' },
+  );
 
   const detail = (await response.json().catch(() => null)) as { error?: string } | null;
   if (!response.ok) {

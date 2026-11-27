@@ -7,9 +7,9 @@ import {
   consumeAllowance,
   deleteEntitlement,
   ensureEntitlement,
+  entitlementFromClaims,
   entitledToClass,
   getEntitlement,
-  getEntitlementForUser,
   grantOwnerPlan,
   listEntitlements,
   PLAN,
@@ -19,7 +19,7 @@ import {
 } from './entitlement.js';
 import { parseAdminClass, parseGrade } from './grades.js';
 import { attachWaitUntil, background } from './lib/background.js';
-import { cacheStats } from './lib/cache.js';
+import { cached, cacheStats, invalidate } from './lib/cache.js';
 import { AuthError, deleteUser, findUser, getUser, listUsers, verifyIdToken } from './lib/firebaseAuth.js';
 import { configure, isOwnerEmail, optionalBinding } from './lib/config.js';
 import { HttpError } from './lib/errors.js';
@@ -37,6 +37,12 @@ import {
   verifyParentPin,
 } from './parentPin.js';
 import { PlayError, verifyPlayPurchase } from './play.js';
+import {
+  createRazorpayOrder,
+  handleRazorpayWebhook,
+  razorpayCatalog,
+  verifyRazorpayPayment,
+} from './razorpay.js';
 import {
   addPushToken,
   notifyOwnersOfRequest,
@@ -194,27 +200,48 @@ router.get(
   }),
 );
 
+/**
+ * The owner listing changes only when someone signs up or the owner acts, so
+ * it is cached briefly. Every owner action below clears it, which keeps the
+ * screen honest while saving the full account scan on the app's 30 s polls.
+ */
+const ADMIN_USERS_KEY = 'admin:users';
+const ADMIN_USERS_TTL_MS = 15_000;
+const forgetAdminUsers = () => invalidate(ADMIN_USERS_KEY);
+
+async function loadAdminUsers() {
+  // The entitlement snapshot and the auth pages are independent, so they run
+  // together instead of one after the other.
+  const entitlementsPromise = listEntitlements();
+  const accounts = [];
+  let pageToken;
+  do {
+    const result = await listUsers(1000, pageToken);
+    accounts.push(...result.users);
+    pageToken = result.pageToken;
+  } while (pageToken);
+  const entitlements = await entitlementsPromise;
+
+  const users = accounts.map((user) =>
+    publicUser(
+      user,
+      // An account without a stored document is resolved from its claims in
+      // memory. Reading each one from Firestore made this route cost one serial
+      // round trip per account, which is what made the owner screen crawl.
+      entitlements.get(user.uid) ?? entitlementFromClaims(user.uid, user.customClaims ?? {}),
+    ),
+  );
+
+  users.sort((a, b) => String(b.lastSignInAt ?? '').localeCompare(String(a.lastSignInAt ?? '')));
+  return users;
+}
+
 /** Every account in the Firebase project, with its access state. */
 router.get(
   '/api/admin/users',
   handled('Could not load the accounts.', async (request) => {
     await requireOwner(request);
-
-    const users = [];
-    const entitlements = await listEntitlements();
-    let pageToken;
-    do {
-      const result = await listUsers(1000, pageToken);
-      for (const user of result.users) {
-        const entitlement =
-          entitlements.get(user.uid) ??
-          (await getEntitlementForUser(user.uid, user.customClaims ?? {}));
-        users.push(publicUser(user, entitlement));
-      }
-      pageToken = result.pageToken;
-    } while (pageToken);
-
-    users.sort((a, b) => String(b.lastSignInAt ?? '').localeCompare(String(a.lastSignInAt ?? '')));
+    const users = await cached(ADMIN_USERS_KEY, ADMIN_USERS_TTL_MS, loadAdminUsers);
     return json({ users });
   }),
 );
@@ -335,6 +362,7 @@ router.post(
       if (error?.code === 'auth/user-not-found') return json({ deleted: true });
       throw error;
     }
+    await forgetAdminUsers();
     console.log('account deleted', uid);
     return json({ deleted: true });
   }),
@@ -593,6 +621,7 @@ router.post(
       ? await grantOwnerPlan(user.uid, { plan: PLAN.FAMILY })
       : await grantOwnerPlan(user.uid, { plan: PLAN.SINGLE, grade: chosen });
     await setAccessRequest(user.uid, null);
+    await forgetAdminUsers();
     return json({ ok: true, plan: result.plan, status: result.status });
   }),
 );
@@ -611,6 +640,7 @@ router.post(
       at: Date.now(),
       by: owner.email ?? null,
     });
+    await forgetAdminUsers();
     return json({ ok: true, ...result });
   }),
 );
@@ -645,6 +675,7 @@ router.post(
       grade: gradeNumber,
       days: Number(days) || 365,
     });
+    await forgetAdminUsers();
     return json({ ok: true, plan: result.plan, status: result.status, ...adminView(result) });
   }),
 );
@@ -668,6 +699,7 @@ router.post(
 
     const user = await findUser(email);
     const result = await revokeAccess(user.uid, { grade: gradeNumber });
+    await forgetAdminUsers();
     return json({ ok: true, plan: result?.plan ?? PLAN.FREE, ...adminView(result) });
   }),
 );
@@ -879,6 +911,91 @@ router.post(
         basePlanId,
       }),
     );
+  }),
+);
+
+/* ------------------------------------------------------------------ *
+ * Razorpay (UPI / cards), alongside Google Play
+ * ------------------------------------------------------------------ *
+ *
+ * Play purchases are still verified by /api/play/verify above. These routes add
+ * a second payment source on the same Firestore entitlement: the server decides
+ * the amount, verifies Razorpay's HMAC signature, and grants the plan through
+ * the same `grantPurchase()` the Play flow uses.
+ */
+
+/** Price list in paise, so the app never hardcodes a Razorpay amount. */
+router.get(
+  '/api/payments/razorpay/catalog',
+  handled('Could not load the payment options.', async (request) => {
+    await requireUser(request);
+    return noStore(json(razorpayCatalog()));
+  }),
+);
+
+/** Creates a Razorpay order bound to the caller's uid and the chosen plan. */
+router.post(
+  '/api/payments/razorpay/order',
+  handled('Could not start the payment.', async (request) => {
+    const user = await requireUser(request);
+    if (!allow(`razorpay-order:${user.uid}`, 6, 60_000)) {
+      throw new HttpError('Too many payment attempts. Wait a minute and try again.', 429);
+    }
+    const body = await readJson(request);
+    return json(
+      await createRazorpayOrder({
+        uid: user.uid,
+        email: user.email ?? null,
+        plan: body.plan,
+        grade: body.grade ?? null,
+      }),
+    );
+  }),
+);
+
+/**
+ * Confirms the checkout callback: signature, then the Razorpay API, then the
+ * entitlement. The app refreshes its plan from Firestore after this returns.
+ */
+router.post(
+  '/api/payments/razorpay/verify',
+  handled('Could not confirm the payment.', async (request) => {
+    const user = await requireUser(request);
+    if (!allow(`razorpay-verify:${user.uid}`, 12, 60_000)) {
+      throw new HttpError('Too many payment checks. Wait a minute and try again.', 429);
+    }
+    const body = await readJson(request);
+    return noStore(
+      json(
+        await verifyRazorpayPayment({
+          uid: user.uid,
+          orderId: body.razorpay_order_id,
+          paymentId: body.razorpay_payment_id,
+          signature: body.razorpay_signature,
+        }),
+      ),
+    );
+  }),
+);
+
+/**
+ * Razorpay webhook. The signature covers the raw bytes, so the body is read
+ * once here and verified before it is parsed. Configure this URL in the
+ * Razorpay dashboard with RAZORPAY_WEBHOOK_SECRET as the secret.
+ */
+router.post(
+  '/api/webhooks/razorpay',
+  handled('The Razorpay webhook could not be processed.', async (request) => {
+    const rawBody = await request.text();
+    if (rawBody.length > 256 * 1024) {
+      throw new HttpError('The webhook body is too large.', 413);
+    }
+    const result = await handleRazorpayWebhook({
+      rawBody,
+      signature: request.headers.get('x-razorpay-signature'),
+      eventId: request.headers.get('x-razorpay-event-id'),
+    });
+    return json({ ok: true, ...result });
   }),
 );
 

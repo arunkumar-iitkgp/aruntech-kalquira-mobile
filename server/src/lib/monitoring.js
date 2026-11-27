@@ -12,7 +12,47 @@ import { optionalBinding } from './config.js';
  */
 
 const MAX_EVENTS_PER_ISOLATE = 25;
+const MAX_SCRUB_DEPTH = 6;
+const REDACTED = '[redacted]';
 const captured = { events: 0, suppressed: 0 };
+
+/**
+ * Removes personal data and credentials before an event reaches Sentry or a
+ * log line. The Worker should never transmit a parent's email, a bearer token
+ * or a Razorpay key to diagnose a 5xx.
+ */
+export function scrubText(value) {
+  return String(value)
+    .replace(/[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}/gi, '[email]')
+    .replace(/\b(Bearer\s+)[A-Za-z0-9._~+/=-]+/gi, `$1${REDACTED}`)
+    .replace(/\b(rzp_(?:test|live)_)[A-Za-z0-9]+/gi, `$1${REDACTED}`)
+    .replace(/\b(AIza)[A-Za-z0-9_-]{10,}/g, `$1${REDACTED}`)
+    .replace(/\beyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\b/g, '[token]')
+    .replace(
+      /([?&](?:token|key|secret|signature|password|api_key)=)[^&\s]+/gi,
+      `$1${REDACTED}`,
+    );
+}
+
+const SENSITIVE_KEY =
+  /email|phone|mobile|token|secret|password|passwd|authorization|cookie|otp|pin|dsn|api[_-]?key|private[_-]?key/i;
+
+/** Recursively scrubs an event payload with depth and size caps. */
+export function scrubValue(value, depth = 0) {
+  if (depth > MAX_SCRUB_DEPTH) return '[truncated]';
+  if (typeof value === 'string') return scrubText(value);
+  if (Array.isArray(value)) {
+    return value.slice(0, 50).map((entry) => scrubValue(entry, depth + 1));
+  }
+  if (value && typeof value === 'object') {
+    const safe = {};
+    for (const [key, entry] of Object.entries(value).slice(0, 100)) {
+      safe[key] = SENSITIVE_KEY.test(key) ? REDACTED : scrubValue(entry, depth + 1);
+    }
+    return safe;
+  }
+  return value;
+}
 
 const dsnConfig = () => {
   let raw = '';
@@ -102,17 +142,17 @@ async function sendToSentry(event, error) {
     timestamp: Date.now() / 1000,
     platform: 'javascript',
     level: event.level,
-    message: event.message,
-    logger: 'kaliquira-worker',
+    message: scrubText(event.message),
+    logger: 'kalquira-worker',
     environment: environment(),
     release: release(),
-    tags: event.context,
-    extra: { ...event.context, stack: detail.stack },
+    tags: scrubValue(event.context),
+    extra: scrubValue({ ...event.context, stack: detail.stack }),
     exception: {
       values: [
         {
           type: detail.type,
-          value: detail.value,
+          value: scrubText(detail.value),
         },
       ],
     },
@@ -161,10 +201,10 @@ export function captureException(error, context = {}) {
   console.error(
     JSON.stringify({
       level: event.level,
-      message: detail.value,
+      message: scrubText(detail.value),
       type: detail.type,
       eventId,
-      ...event.context,
+      ...scrubValue(event.context),
     }),
   );
 
@@ -176,7 +216,9 @@ export function captureException(error, context = {}) {
 export function captureMessage(message, context = {}) {
   const eventId = randomId();
   const level = context.level ?? 'warning';
-  console.warn(JSON.stringify({ level, message, eventId, ...describe(context) }));
+  console.warn(
+    JSON.stringify({ level, message: scrubText(message), eventId, ...scrubValue(describe(context)) }),
+  );
   void sendToSentry(
     { eventId, level: level === 'warning' ? 'warning' : 'info', message, context: describe(context) },
     new Error(message),

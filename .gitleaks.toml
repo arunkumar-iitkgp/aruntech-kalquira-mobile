@@ -1,0 +1,36 @@
+# Gitleaks configuration for kalquira.
+#
+# The default rule set is kept (AWS, GitHub, Slack, Stripe, private keys, …) and
+# supplemented by local, repository-specific paths below. CI runs gitleaks on
+# every pull request and push; the pre-commit hook uses the same file when the
+# gitleaks binary is installed.
+
+title = "kalquira secret scan"
+
+[extend]
+useDefault = true
+
+[allowlist]
+description = "Public client configuration, generated lockfiles and binary assets"
+
+# google-services.json is Firebase client configuration that intentionally ships
+# inside the APK. It contains a public API key, not a service-account key.
+# Lockfiles are generated and contain no credentials; binary assets and PDFs
+# cannot hold a usable secret and would only create noise.
+paths = [
+  '''google-services\.json$''',
+  '''package-lock\.json$''',
+  '''server/package-lock\.json$''',
+  '''\.env\.example$''',
+  '''server/\.dev\.vars\.example$''',
+  '''.*\.pdf$''',
+  '''assets/.*''',
+  '''scripts/secret-scan\.mjs$''',
+]
+
+# The Firebase web API key is public client configuration (it is also inside
+# google-services.json). Allow only this exact known value; a different key is
+# still reported.
+regexes = [
+  '''REDACTED-FIREBASE-API-KEY''',
+]

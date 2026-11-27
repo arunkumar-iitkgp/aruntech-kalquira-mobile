@@ -20,6 +20,8 @@ expo-env.d.ts
 *.p8
 *.p12
 *.key
+*.der
+*.csr
 *.mobileprovision
 
 # Metro
@@ -41,6 +43,7 @@ KidsPlay/
 # local env files — keep .env.example tracked, ignore every real one
 .env*
 !.env.example
+.envrc
 
 # Cloudflare local secrets and server env files
 server/.env*

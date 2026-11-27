@@ -1,6 +1,11 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { paymentServerUrl } from '@/config/firebase';
 import { firebaseAuth } from '@/lib/firebase';
+import {
+  fetchWithTimeout,
+  isRequestCancelled,
+  requestErrorMessage,
+} from '@/lib/network';
 import { colors, type Grade } from '@/theme';
 
 /**
@@ -88,17 +93,27 @@ async function authFetch(path: string, init: RequestInit = {}): Promise<Response
   const idToken = await user.getIdToken();
   let response: Response;
   try {
-    response = await fetch(`${paymentServerUrl}${path}`, {
-      ...init,
-      headers: {
-        'Content-Type': 'application/json',
-        Authorization: `Bearer ${idToken}`,
-        ...(init.headers ?? {}),
+    response = await fetchWithTimeout(
+      `${paymentServerUrl}${path}`,
+      {
+        ...init,
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${idToken}`,
+          ...(init.headers ?? {}),
+        },
       },
-    });
-  } catch {
+      {
+        endpoint: path,
+        method: init.method ?? 'GET',
+        screen: 'test-series',
+        signal: init.signal,
+      },
+    );
+  } catch (error) {
+    if (isRequestCancelled(error)) throw error;
     throw new TestSeriesError(
-      'No connection. Downloaded papers can still be opened offline.',
+      requestErrorMessage(error, 'No connection. Downloaded papers can still be opened offline.'),
     );
   }
 
@@ -112,14 +127,17 @@ async function authFetch(path: string, init: RequestInit = {}): Promise<Response
   return response;
 }
 
-export async function fetchPapers(grade: Grade): Promise<TestPaperSummary[]> {
-  const response = await authFetch(`/api/content/papers?grade=${grade}`);
+export async function fetchPapers(
+  grade: Grade,
+  signal?: AbortSignal,
+): Promise<TestPaperSummary[]> {
+  const response = await authFetch(`/api/content/papers?grade=${grade}`, { signal });
   const data = (await response.json()) as { papers?: TestPaperSummary[] };
   return data.papers ?? [];
 }
 
-export async function fetchPaper(id: string): Promise<TestPaper> {
-  const response = await authFetch(`/api/content/papers/${encodeURIComponent(id)}`);
+export async function fetchPaper(id: string, signal?: AbortSignal): Promise<TestPaper> {
+  const response = await authFetch(`/api/content/papers/${encodeURIComponent(id)}`, { signal });
   const data = (await response.json()) as { paper?: TestPaper };
   if (!data.paper) throw new TestSeriesError('That test paper was not found.', 404);
   return data.paper;
@@ -183,6 +201,7 @@ export async function readOfflinePack(
 export async function revalidateOfflinePack(
   grade: Grade,
   uid: string,
+  signal?: AbortSignal,
 ): Promise<CachedPack | null> {
   const cached = await readOfflinePack(grade, uid);
   if (!cached) return null;
@@ -190,6 +209,7 @@ export async function revalidateOfflinePack(
   try {
     const response = await authFetch('/api/content/offline/verify', {
       method: 'POST',
+      signal,
       body: JSON.stringify({
         uid: cached.pack.uid,
         grade: cached.pack.grade,
@@ -210,7 +230,8 @@ export async function revalidateOfflinePack(
       await removeOfflinePack(grade);
       return null;
     }
-  } catch {
+  } catch (error) {
+    if (isRequestCancelled(error)) throw error;
     // No connection or the endpoint is unavailable: keep using the local copy
     // until its own expiry passes.
   }
@@ -253,12 +274,16 @@ export async function readOfflinePaper(id: string, uid: string): Promise<TestPap
   return null;
 }
 
-export async function downloadOfflinePack(grade: Grade): Promise<CachedPack> {
+export async function downloadOfflinePack(
+  grade: Grade,
+  signal?: AbortSignal,
+): Promise<CachedPack> {
   const user = firebaseAuth.currentUser;
   if (!user) throw new TestSeriesError('Please sign in again.');
 
   const response = await authFetch('/api/content/offline', {
     method: 'POST',
+    signal,
     body: JSON.stringify({ grade }),
   });
   const pack = (await response.json()) as OfflinePack;

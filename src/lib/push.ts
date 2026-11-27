@@ -4,6 +4,7 @@ import { AndroidImportance } from 'expo-notifications';
 import { Platform } from 'react-native';
 import { paymentServerUrl } from '@/config/firebase';
 import { firebaseAuth } from '@/lib/firebase';
+import { fetchWithTimeout } from '@/lib/network';
 
 /**
  * Device registration for owner-sent notifications.
@@ -47,22 +48,26 @@ async function post(
   const token = idToken ?? (user ? await user.getIdToken() : '');
   if (!token) return;
 
-  // Never let a slow or unreachable server hold up sign-out.
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), 5000);
-  try {
-    await fetch(`${paymentServerUrl}${path}`, {
+  // Never let a slow or unreachable server hold up sign-out. Push registration
+  // is best effort, so its failures are not sent to Sentry.
+  await fetchWithTimeout(
+    `${paymentServerUrl}${path}`,
+    {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
         Authorization: `Bearer ${token}`,
       },
       body: JSON.stringify(body),
-      signal: controller.signal,
-    });
-  } finally {
-    clearTimeout(timer);
-  }
+    },
+    {
+      timeoutMs: 5000,
+      endpoint: path,
+      method: 'POST',
+      screen: 'push',
+      report: false,
+    },
+  );
 }
 
 const currentUser = () => firebaseAuth.currentUser;

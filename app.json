@@ -22,6 +22,7 @@
       ],
       "blockedPermissions": [
         "android.permission.SYSTEM_ALERT_WINDOW",
+        "android.permission.NFC",
         "android.permission.READ_EXTERNAL_STORAGE",
         "android.permission.WRITE_EXTERNAL_STORAGE"
       ],
@@ -57,7 +58,8 @@
       "./plugins/withAndroidReleaseBuild",
       "./plugins/withFlexibleOrientation",
       "./plugins/withInstantLaunch",
-      "expo-iap"
+      "expo-iap",
+      "./plugins/withRazorpayProguard"
     ],
     "scheme": "kalquira",
     "extra": {

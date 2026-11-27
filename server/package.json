@@ -14,7 +14,8 @@
     "revoke": "node scripts/admin.mjs revoke",
     "show": "node scripts/admin.mjs show",
     "list": "node scripts/admin.mjs list",
-    "seed": "node scripts/seed-content.mjs"
+    "seed": "node scripts/seed-content.mjs",
+    "test:e2e": "node --test test/e2e/*.e2e.test.mjs"
   },
   "dependencies": {
     "itty-router": "^5.0.24"

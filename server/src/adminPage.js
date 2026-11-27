@@ -88,7 +88,7 @@ export function adminPage() {
       <div class="field" style="margin:0">
         <label for="grantClass">Class</label>
         <select id="grantClass" style="width:160px">
-          <option value="full">All classes (₹499 plan)</option>
+          <option value="full">All classes</option>
           <option value="1">Class 1 only</option>
           <option value="2">Class 2 only</option>
           <option value="3">Class 3 only</option>

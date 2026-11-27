@@ -16,6 +16,7 @@ import { isOwnerEmail } from '@/config/owner';
 import { CLASS_ACTIVITIES, type ActivityId } from '@/data/activities';
 import { useAuth } from '@/lib/auth';
 import { firebaseDb } from '@/lib/firebase';
+import { fetchWithTimeout } from '@/lib/network';
 import { ENTITLEMENT_CACHE_KEY } from '@/lib/storageKeys';
 import {
   FREE_DAILY_LIMIT,
@@ -590,14 +591,18 @@ export function EntitlementProvider({ children }: { children: ReactNode }) {
     bootstrappingRef.current = true;
     try {
       const idToken = await current.getIdToken();
-      const response = await fetch(`${paymentServerUrl}/api/entitlement/bootstrap`, {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          Authorization: `Bearer ${idToken}`,
+      const response = await fetchWithTimeout(
+        `${paymentServerUrl}/api/entitlement/bootstrap`,
+        {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${idToken}`,
+          },
+          body: '{}',
         },
-        body: '{}',
-      });
+        { endpoint: '/api/entitlement/bootstrap', method: 'POST', screen: 'entitlement' },
+      );
       if (!response.ok) return null;
       const data = (await response.json().catch(() => null)) as {
         entitlement?: unknown;
@@ -611,7 +616,9 @@ export function EntitlementProvider({ children }: { children: ReactNode }) {
   }, []);
 
   const runRefresh = useCallback(
-    async (force = true): Promise<EntitlementSnapshot> => {
+    // `force` is part of the public refresh contract and forwarded by callers;
+    // this path always re-reads, so the parameter is intentionally unused here.
+    async (_force = true): Promise<EntitlementSnapshot> => {
       const current = userRef.current;
       if (!current) {
         publish({ ...EMPTY_STATE, allowance: EMPTY_ALLOWANCE() });
@@ -655,9 +662,11 @@ export function EntitlementProvider({ children }: { children: ReactNode }) {
         }
         try {
           const idToken = await current.getIdToken();
-          const response = await fetch(`${paymentServerUrl}/api/entitlement`, {
-            headers: { Authorization: `Bearer ${idToken}` },
-          });
+          const response = await fetchWithTimeout(
+            `${paymentServerUrl}/api/entitlement`,
+            { headers: { Authorization: `Bearer ${idToken}` } },
+            { endpoint: '/api/entitlement', method: 'GET', screen: 'entitlement' },
+          );
           if (response.ok) {
             const data = (await response.json().catch(() => null)) as {
               entitlement?: unknown;
@@ -906,14 +915,18 @@ export function EntitlementProvider({ children }: { children: ReactNode }) {
         if (!user) return;
         try {
           const idToken = await user.getIdToken();
-          const response = await fetch(`${paymentServerUrl}/api/entitlement/consume`, {
-            method: 'POST',
-            headers: {
-              'Content-Type': 'application/json',
-              Authorization: `Bearer ${idToken}`,
+          const response = await fetchWithTimeout(
+            `${paymentServerUrl}/api/entitlement/consume`,
+            {
+              method: 'POST',
+              headers: {
+                'Content-Type': 'application/json',
+                Authorization: `Bearer ${idToken}`,
+              },
+              body: JSON.stringify({ key }),
             },
-            body: JSON.stringify({ key }),
-          });
+            { endpoint: '/api/entitlement/consume', method: 'POST', screen: 'activity' },
+          );
           if (!response.ok) return;
           const data = (await response.json().catch(() => null)) as {
             entitlement?: unknown;
@@ -934,14 +947,18 @@ export function EntitlementProvider({ children }: { children: ReactNode }) {
     void (async () => {
       try {
         const idToken = await current.getIdToken();
-        await fetch(`${paymentServerUrl}/api/entitlement/profiles`, {
-          method: 'PUT',
-          headers: {
-            'Content-Type': 'application/json',
-            Authorization: `Bearer ${idToken}`,
+        await fetchWithTimeout(
+          `${paymentServerUrl}/api/entitlement/profiles`,
+          {
+            method: 'PUT',
+            headers: {
+              'Content-Type': 'application/json',
+              Authorization: `Bearer ${idToken}`,
+            },
+            body: JSON.stringify({ profiles }),
           },
-          body: JSON.stringify({ profiles }),
-        });
+          { endpoint: '/api/entitlement/profiles', method: 'PUT', screen: 'children' },
+        );
       } catch {
         // Profiles stay local if the sync fails; the next change retries.
       }

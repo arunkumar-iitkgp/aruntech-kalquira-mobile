@@ -751,7 +751,7 @@ function likeFraction(grade: Grade, operation: 'add' | 'subtract'): Question {
   return fractionQuestion('1/4 + 2/4 = ?', 'Add the fractions', 3, 4);
 }
 
-function unlikeFraction(grade: Grade, operation: 'add' | 'subtract'): Question {
+function unlikeFraction(_grade: Grade, operation: 'add' | 'subtract'): Question {
   for (let attempt = 0; attempt < 80; attempt++) {
     const base = pickOne([2, 3, 4, 5]);
     const denominator = base * 2;

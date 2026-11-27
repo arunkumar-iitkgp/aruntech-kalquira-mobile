@@ -1,4 +1,4 @@
-import { useEffect, useState, type ReactNode } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 import {
   ActivityIndicator,
   KeyboardAvoidingView,
@@ -10,6 +10,7 @@ import {
   TextInput,
   View,
 } from 'react-native';
+import { isRequestCancelled } from '@/lib/network';
 import { colors, shadow } from '@/theme';
 import {
   ParentPinRequestError,
@@ -60,6 +61,27 @@ export function ParentGate({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
+  const requestRef = useRef<AbortController | null>(null);
+
+  /** Starts a request, aborting whatever the gate was waiting on before. */
+  const startRequest = () => {
+    requestRef.current?.abort();
+    const controller = new AbortController();
+    requestRef.current = controller;
+    return controller;
+  };
+
+  /**
+   * Dismisses the gate and aborts the in-flight PIN call. A parent pressing
+   * Cancel is not an error, and no late reply can unlock the gate afterwards.
+   */
+  const cancelGate = () => {
+    requestRef.current?.abort();
+    requestRef.current = null;
+    setBusy(false);
+    setLoading(false);
+    onCancel?.();
+  };
 
   const applyStatus = (next: ParentPinStatus) => {
     setStatus(next);
@@ -74,9 +96,11 @@ export function ParentGate({
   // The gate mounts once per opening; state is only set from the async reply.
   useEffect(() => {
     let alive = true;
-    fetchParentPinStatus()
+    const controller = new AbortController();
+    requestRef.current = controller;
+    fetchParentPinStatus(controller.signal)
       .then((next) => {
-        if (!alive) return;
+        if (!alive || controller.signal.aborted) return;
         setStatus(next);
         setMode(next.resetPending ? 'reset' : next.hasPin ? 'verify' : 'create');
         if (next.resetPending) {
@@ -85,25 +109,34 @@ export function ParentGate({
         }
       })
       .catch((loadFailure) => {
-        if (alive) setLoadError(messageFor(loadFailure));
+        if (alive && !isRequestCancelled(loadFailure)) setLoadError(messageFor(loadFailure));
       })
       .finally(() => {
-        if (alive) setLoading(false);
+        if (alive && requestRef.current === controller) {
+          requestRef.current = null;
+          setLoading(false);
+        }
       });
     return () => {
       alive = false;
+      controller.abort();
     };
   }, []);
 
   const load = async () => {
+    const controller = startRequest();
     setLoading(true);
     setLoadError(null);
     try {
-      applyStatus(await fetchParentPinStatus());
+      const next = await fetchParentPinStatus(controller.signal);
+      if (!controller.signal.aborted) applyStatus(next);
     } catch (loadFailure) {
-      setLoadError(messageFor(loadFailure));
+      if (!isRequestCancelled(loadFailure)) setLoadError(messageFor(loadFailure));
     } finally {
-      setLoading(false);
+      if (requestRef.current === controller) {
+        requestRef.current = null;
+        setLoading(false);
+      }
     }
   };
 
@@ -135,12 +168,14 @@ export function ParentGate({
       setError('Enter the same 4-digit PIN in both boxes.');
       return;
     }
+    const controller = startRequest();
     setBusy(true);
     setError(null);
     try {
-      await setupParentPin(pin);
-      finish();
+      await setupParentPin(pin, controller.signal);
+      if (!controller.signal.aborted) finish();
     } catch (createFailure) {
+      if (isRequestCancelled(createFailure)) return;
       const requestError = createFailure as ParentPinRequestError;
       if (requestError.code === 'pin_exists') {
         setMode('verify');
@@ -149,41 +184,46 @@ export function ParentGate({
         setError(messageFor(createFailure));
       }
     } finally {
-      setBusy(false);
+      if (requestRef.current === controller) setBusy(false);
     }
   };
 
   const unlock = async () => {
     if (pin.length < 4) return;
+        const controller = startRequest();
     setBusy(true);
     setError(null);
     setNotice(null);
+
     try {
-      await verifyParentPin(pin);
-      finish();
+      await verifyParentPin(pin, controller.signal);
+      if (!controller.signal.aborted) finish();
     } catch (unlockFailure) {
+      if (isRequestCancelled(unlockFailure)) return;
       setError(messageFor(unlockFailure));
       setPin('');
     } finally {
-      setBusy(false);
+      if (requestRef.current === controller) setBusy(false);
     }
   };
 
   const sendCode = async () => {
+    const controller = startRequest();
     setBusy(true);
     setError(null);
     setNotice(null);
     try {
-      const result = await requestParentPinReset();
+      const result = await requestParentPinReset(controller.signal);
+      if (controller.signal.aborted) return;
       setStatus((previous) =>
         previous ? { ...previous, email: result.email, resetPending: true } : previous,
       );
       setResetStep('confirm');
       setNotice(`Code sent to ${maskParentEmail(result.email)}. It expires in 10 minutes.`);
     } catch (resetFailure) {
-      setError(messageFor(resetFailure));
+      if (!isRequestCancelled(resetFailure)) setError(messageFor(resetFailure));
     } finally {
-      setBusy(false);
+      if (requestRef.current === controller) setBusy(false);
     }
   };
 
@@ -196,15 +236,16 @@ export function ParentGate({
       setError('Enter the same new 4-digit PIN in both boxes.');
       return;
     }
+    const controller = startRequest();
     setBusy(true);
     setError(null);
     try {
-      await confirmParentPinReset(code, pin);
-      finish();
+      await confirmParentPinReset(code, pin, controller.signal);
+      if (!controller.signal.aborted) finish();
     } catch (resetFailure) {
-      setError(messageFor(resetFailure));
+      if (!isRequestCancelled(resetFailure)) setError(messageFor(resetFailure));
     } finally {
-      setBusy(false);
+      if (requestRef.current === controller) setBusy(false);
     }
   };
 
@@ -214,6 +255,16 @@ export function ParentGate({
         <View style={styles.card}>
           <ActivityIndicator color={colors.ink} />
           <Text style={styles.loadingText}>Checking the parent PIN…</Text>
+          {onCancel ? (
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel="Cancel parent unlock"
+              onPress={cancelGate}
+              style={({ pressed }) => [styles.link, pressed && styles.pressed]}
+            >
+              <Text style={styles.linkText}>Cancel</Text>
+            </Pressable>
+          ) : null}
         </View>
       </GateFrame>
     );
@@ -238,7 +289,7 @@ export function ParentGate({
             <Pressable
               accessibilityRole="button"
               accessibilityLabel="Cancel parent unlock"
-              onPress={onCancel}
+              onPress={cancelGate}
               style={({ pressed }) => [styles.link, pressed && styles.pressed]}
             >
               <Text style={styles.linkText}>Cancel</Text>
@@ -462,7 +513,7 @@ export function ParentGate({
           <Pressable
             accessibilityRole="button"
             accessibilityLabel="Cancel parent unlock"
-            onPress={onCancel}
+            onPress={cancelGate}
             style={({ pressed }) => [styles.link, pressed && styles.pressed]}
           >
             <Text style={styles.linkText}>Cancel</Text>

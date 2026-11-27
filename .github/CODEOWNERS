@@ -1,0 +1,48 @@
+# Code ownership for kalquira.
+#
+# Replace @arunkumar-iitkgp with a GitHub team (for example
+# @arunkumar-iitkgp/owners) when more maintainers join. Keep the critical paths
+# below covered: payments, auth/Firestore rules, the Worker, CI and app screens.
+#
+# GitHub reads the last matching rule, so broad rules come first and specific
+# rules come last.
+
+*                                   @arunkumar-iitkgp
+
+# Payments, entitlements and webhooks
+/src/lib/billing/                   @arunkumar-iitkgp
+/src/app/paywall.tsx                @arunkumar-iitkgp
+/server/src/play.js                 @arunkumar-iitkgp
+/server/src/razorpay.js             @arunkumar-iitkgp
+/server/src/rtdn.js                 @arunkumar-iitkgp
+/server/src/entitlement.js          @arunkumar-iitkgp
+/server/test/                       @arunkumar-iitkgp
+
+# Auth, parent controls and data-access rules
+/src/lib/auth.tsx                   @arunkumar-iitkgp
+/src/lib/parentPin.ts               @arunkumar-iitkgp
+/server/src/lib/firebaseAuth.js     @arunkumar-iitkgp
+/server/src/parentPin.js            @arunkumar-iitkgp
+/firestore.rules                    @arunkumar-iitkgp
+/storage.rules                      @arunkumar-iitkgp
+/google-services.json               @arunkumar-iitkgp
+
+# Backend Worker and its build/deploy configuration
+/server/                            @arunkumar-iitkgp
+/server/wrangler.jsonc              @arunkumar-iitkgp
+/eas.json                           @arunkumar-iitkgp
+/app.json                           @arunkumar-iitkgp
+
+# CI, security and repository governance
+/.github/                           @arunkumar-iitkgp
+/.githooks/                         @arunkumar-iitkgp
+/plugins/                           @arunkumar-iitkgp
+/scripts/                           @arunkumar-iitkgp
+/package.json                       @arunkumar-iitkgp
+/package-lock.json                  @arunkumar-iitkgp
+/tsconfig.json                      @arunkumar-iitkgp
+/eslint.config.js                   @arunkumar-iitkgp
+
+# App screens and shared UI
+/src/app/                           @arunkumar-iitkgp
+/src/components/                    @arunkumar-iitkgp

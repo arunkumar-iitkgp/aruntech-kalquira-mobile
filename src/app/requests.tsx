@@ -1,5 +1,5 @@
 import { useRouter } from 'expo-router';
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   FlatList,
@@ -19,6 +19,7 @@ import {
 } from '@/lib/admin';
 import { useAuth } from '@/lib/auth';
 import { useEntitlement } from '@/lib/entitlement';
+import { isRequestCancelled, requestErrorMessage } from '@/lib/network';
 import { subscribeToPushEvents } from '@/lib/push';
 import { colors, shadow, type Grade } from '@/theme';
 
@@ -46,6 +47,7 @@ export default function RequestsScreen() {
   const [error, setError] = useState<string | null>(null);
   const [message, setMessage] = useState<string | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
+  const loadController = useRef<AbortController | null>(null);
 
   const pullRefresh = useCallback(async () => {
     setRefreshing(true);
@@ -70,26 +72,61 @@ export default function RequestsScreen() {
   useEffect(() => {
     if (!owner) return;
     let alive = true;
+    const controller = new AbortController();
+    loadController.current = controller;
 
     void (async () => {
       try {
-        const pending = (await listUsers()).filter(isPending);
-        if (!alive) return;
+        const pending = (await listUsers(controller.signal)).filter(isPending);
+        if (!alive || controller.signal.aborted) return;
         setRequests(pending);
         setError(null);
       } catch (loadError) {
-        if (alive) {
-          setError(loadError instanceof Error ? loadError.message : 'Could not load requests.');
+        if (alive && !isRequestCancelled(loadError) && !controller.signal.aborted) {
+          setError(requestErrorMessage(loadError, 'Could not load requests.'));
         }
       } finally {
-        if (alive) setLoading(false);
+        if (alive && loadController.current === controller) {
+          loadController.current = null;
+          setLoading(false);
+        }
       }
     })();
 
     return () => {
       alive = false;
+      controller.abort();
     };
   }, [owner]);
+
+  const cancelLoad = () => {
+    loadController.current?.abort();
+    loadController.current = null;
+    setLoading(false);
+    setError('Loading cancelled. Tap Retry to try again.');
+  };
+
+  const retryLoad = () => {
+    setLoading(true);
+    setError(null);
+    void (async () => {
+      const controller = new AbortController();
+      loadController.current = controller;
+      try {
+        setRequests((await listUsers(controller.signal)).filter(isPending));
+        setError(null);
+      } catch (loadError) {
+        if (!isRequestCancelled(loadError) && !controller.signal.aborted) {
+          setError(requestErrorMessage(loadError, 'Could not load requests.'));
+        }
+      } finally {
+        if (loadController.current === controller) {
+          loadController.current = null;
+          setLoading(false);
+        }
+      }
+    })();
+  };
 
   useEffect(() => {
     if (!owner || !adminConfigured) return;
@@ -141,7 +178,19 @@ export default function RequestsScreen() {
       </View>
 
       {message ? <Text style={styles.ok}>{message}</Text> : null}
-      {error ? <Text style={styles.error}>{error}</Text> : null}
+      {error ? (
+        <View style={styles.errorBox}>
+          <Text style={styles.error}>{error}</Text>
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel="Try loading the requests again"
+            onPress={retryLoad}
+            style={({ pressed }) => [styles.retry, pressed && styles.pressed]}
+          >
+            <Text style={styles.retryText}>Retry</Text>
+          </Pressable>
+        </View>
+      ) : null}
     </PageWrap>
   );
 
@@ -182,6 +231,14 @@ export default function RequestsScreen() {
               <View style={styles.card}>
                 <ActivityIndicator color={colors.ink} />
                 <Text style={[styles.cardSub, styles.center]}>Loading requests…</Text>
+                <Pressable
+                  accessibilityRole="button"
+                  accessibilityLabel="Cancel loading requests"
+                  onPress={cancelLoad}
+                  style={({ pressed }) => [styles.secondary, pressed && styles.pressed]}
+                >
+                  <Text style={styles.secondaryText}>Cancel</Text>
+                </Pressable>
               </View>
             ) : requests.length > 0 || message || error ? (
               header
@@ -413,10 +470,25 @@ const styles = StyleSheet.create({
     color: colors.good,
     marginTop: 10,
   },
+  errorBox: {
+    marginTop: 10,
+  },
   error: {
     fontSize: 13,
     fontWeight: '700',
     color: colors.bad,
-    marginTop: 10,
+  },
+  retry: {
+    alignSelf: 'flex-start',
+    marginTop: 8,
+    paddingVertical: 8,
+    paddingHorizontal: 16,
+    borderRadius: 12,
+    backgroundColor: colors.ink,
+  },
+  retryText: {
+    color: '#FFFFFF',
+    fontSize: 12,
+    fontWeight: '900',
   },
 });

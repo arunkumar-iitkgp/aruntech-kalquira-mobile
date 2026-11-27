@@ -1,5 +1,5 @@
 import { useFocusEffect, useLocalSearchParams, useRouter } from 'expo-router';
-import { useCallback, useState } from 'react';
+import { useCallback, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   Alert,
@@ -14,6 +14,7 @@ import { freeActivitiesPerDay } from '@/config/firebase';
 import { useAuth } from '@/lib/auth';
 import { useBilling } from '@/lib/billing';
 import { useEntitlement } from '@/lib/entitlement';
+import { isRequestCancelled, requestErrorMessage } from '@/lib/network';
 import { parseGrade } from '@/lib/params';
 import {
   downloadOfflinePack,
@@ -22,7 +23,6 @@ import {
   revalidateOfflinePack,
   removeOfflinePack,
   subjectStyle,
-  TestSeriesError,
   type CachedPack,
   type TestPaperSummary,
 } from '@/lib/testSeries';
@@ -45,24 +45,35 @@ export default function TestPapersScreen() {
   const [downloading, setDownloading] = useState(false);
   const [offlineOnly, setOfflineOnly] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const loadController = useRef<AbortController | null>(null);
+  const downloadController = useRef<AbortController | null>(null);
 
   const load = useCallback(async () => {
     if (!unlocked) {
       setLoading(false);
       return;
     }
+    loadController.current?.abort();
+    const controller = new AbortController();
+    loadController.current = controller;
     setError(null);
-    const uid = user?.uid ?? '';
-    const offline = await revalidateOfflinePack(grade, uid);
-    setCached(offline);
     setLoading(true);
+    const uid = user?.uid ?? '';
+    let offline: CachedPack | null = null;
 
     try {
-      const cloudPapers = await fetchPapers(grade);
+      offline = await revalidateOfflinePack(grade, uid, controller.signal);
+      if (controller.signal.aborted) return;
+      setCached(offline);
+
+      const cloudPapers = await fetchPapers(grade, controller.signal);
+      if (controller.signal.aborted) return;
       setPapers(cloudPapers);
       setOfflineOnly(false);
     } catch (loadError) {
+      if (isRequestCancelled(loadError) || controller.signal.aborted) return;
       if (offline) {
+        setCached(offline);
         setPapers(
           offline.pack.papers.map((paper) => ({
             ...paper,
@@ -71,29 +82,50 @@ export default function TestPapersScreen() {
         );
         setOfflineOnly(true);
       } else {
-        setError(
-          loadError instanceof TestSeriesError
-            ? loadError.message
-            : 'Could not load the test papers.',
-        );
+        setError(requestErrorMessage(loadError, 'Could not load the test papers.'));
         setPapers([]);
       }
     } finally {
-      setLoading(false);
+      if (loadController.current === controller) {
+        loadController.current = null;
+        setLoading(false);
+      }
     }
   }, [grade, unlocked, user?.uid]);
 
   useFocusEffect(
     useCallback(() => {
       void load();
+      return () => {
+        loadController.current?.abort();
+        loadController.current = null;
+      };
     }, [load]),
   );
 
+  const cancelLoad = () => {
+    loadController.current?.abort();
+    loadController.current = null;
+    setLoading(false);
+    setError('Loading cancelled. Tap Retry to try again.');
+  };
+
+  const cancelDownload = () => {
+    downloadController.current?.abort();
+    downloadController.current = null;
+    setDownloading(false);
+    setError('Download cancelled.');
+  };
+
   const download = async () => {
+    downloadController.current?.abort();
+    const controller = new AbortController();
+    downloadController.current = controller;
     setError(null);
     setDownloading(true);
     try {
-      const pack = await downloadOfflinePack(grade);
+      const pack = await downloadOfflinePack(grade, controller.signal);
+      if (controller.signal.aborted) return;
       setCached(pack);
       Alert.alert(
         'Saved for offline 🎉',
@@ -103,13 +135,13 @@ export default function TestPapersScreen() {
       );
       await load();
     } catch (downloadError) {
-      setError(
-        downloadError instanceof TestSeriesError
-          ? downloadError.message
-          : 'Could not download the papers.',
-      );
+      if (isRequestCancelled(downloadError) || controller.signal.aborted) return;
+      setError(requestErrorMessage(downloadError, 'Could not download the papers.'));
     } finally {
-      setDownloading(false);
+      if (downloadController.current === controller) {
+        downloadController.current = null;
+        setDownloading(false);
+      }
     }
   };
 
@@ -205,6 +237,16 @@ export default function TestPapersScreen() {
                     <Text style={styles.downloadText}>{cached ? 'Refresh' : 'Download'}</Text>
                   )}
                 </Pressable>
+                {downloading ? (
+                  <Pressable
+                    accessibilityRole="button"
+                    accessibilityLabel="Cancel the offline download"
+                    onPress={cancelDownload}
+                    style={({ pressed }) => [styles.cancelLink, pressed && styles.pressed]}
+                  >
+                    <Text style={styles.cancelText}>Cancel</Text>
+                  </Pressable>
+                ) : null}
               </View>
 
               {cached ? (
@@ -226,12 +268,32 @@ export default function TestPapersScreen() {
                 </View>
               ) : null}
 
-              {error ? <Text style={styles.error}>{error}</Text> : null}
+              {error ? (
+                <View style={styles.errorBox}>
+                  <Text style={styles.error}>{error}</Text>
+                  <Pressable
+                    accessibilityRole="button"
+                    accessibilityLabel="Try loading the papers again"
+                    onPress={() => void load()}
+                    style={({ pressed }) => [styles.retry, pressed && styles.pressed]}
+                  >
+                    <Text style={styles.retryText}>Retry</Text>
+                  </Pressable>
+                </View>
+              ) : null}
 
               {loading ? (
                 <View style={styles.loading}>
                   <ActivityIndicator color={colors.ink} />
                   <Text style={styles.loadingText}>Loading papers…</Text>
+                  <Pressable
+                    accessibilityRole="button"
+                    accessibilityLabel="Cancel loading papers"
+                    onPress={cancelLoad}
+                    style={({ pressed }) => [styles.cancelLink, pressed && styles.pressed]}
+                  >
+                    <Text style={styles.cancelText}>Cancel</Text>
+                  </Pressable>
                 </View>
               ) : papers.length === 0 && !error ? (
                 <View style={styles.card}>
@@ -417,12 +479,40 @@ const styles = StyleSheet.create({
     fontWeight: '700',
     color: colors.ink,
   },
+  errorBox: {
+    alignItems: 'center',
+    marginBottom: 10,
+  },
   error: {
     fontSize: 13,
     lineHeight: 19,
     fontWeight: '700',
     color: colors.bad,
-    marginBottom: 10,
+    textAlign: 'center',
+  },
+  retry: {
+    marginTop: 8,
+    paddingVertical: 8,
+    paddingHorizontal: 18,
+    borderRadius: 14,
+    backgroundColor: colors.ink,
+  },
+  retryText: {
+    color: '#FFFFFF',
+    fontSize: 12,
+    fontWeight: '900',
+  },
+  cancelLink: {
+    marginTop: 6,
+    paddingVertical: 6,
+    paddingHorizontal: 10,
+    alignSelf: 'center',
+  },
+  cancelText: {
+    fontSize: 12,
+    fontWeight: '900',
+    color: colors.bad,
+    textDecorationLine: 'underline',
   },
   loading: {
     alignItems: 'center',

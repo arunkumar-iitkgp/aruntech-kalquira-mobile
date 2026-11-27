@@ -1,7 +1,7 @@
 # kalquira server
 
-Tiny Express service that verifies a Google Play purchase and writes one-year
-class access
+Tiny Express service that verifies Google Play and Razorpay payments and writes
+one-year class access
 (`classAccess`), preserves full-access claims for owner grants and existing
 accounts, serves the cloud test series, and signs time-bound offline packs. It
 is the **only** place the service-account key is used. The app itself signs in
@@ -70,7 +70,7 @@ or the preview APK instead of Expo Go.
   Cloud Messaging, so a new request pops up as a notification even when the app
   is closed. Tapping it opens **Manage users**. See *Owner setup → Push alerts*
   below for the one-time build and Firebase steps.
-- **Per-block access — ₹499 each for one year:** the app's paywall lists Trace
+- **Per-block access — ₹500 each for one year:** the app's paywall lists Trace
   & Write and Classes 1–5 as separate blocks; no class picker is shown. Paying
   for a class writes its `classAccess` entry, paying for Trace & Write writes
   `traceAccess`, and both unlock immediately with no owner approval. The claims
@@ -273,6 +273,64 @@ that includes it). Add it to the Worker as the `GOOGLE_PLAY_SERVICE_ACCOUNT_JSON
 secret (see §4.2). Then point the app at this server with
 `EXPO_PUBLIC_PAYMENT_SERVER_URL` (set in `eas.json` and both Android workflows).
 
+### 6. UPI / cards (Razorpay)
+
+Play Billing is unchanged. When the app build has a public Razorpay Key ID and
+`EXPO_PUBLIC_PAYMENT_SERVER_URL`, the paywall also shows **Pay with UPI or card**.
+The phone never decides a price: it asks the Worker for the catalogue, the Worker
+creates the Razorpay order with the amount in paise and the signed-in uid in the
+order notes, and the app opens Razorpay checkout. The plan is granted only after
+the Worker verifies `HMAC-SHA256(order_id|payment_id)` **and** fetches the payment
+from the Razorpay API (the amount, order and owning account must all match). Every
+grant goes through `grantPurchase()`, keyed by the Razorpay payment id, so a
+retried verification or a duplicate webhook cannot duplicate or extend a plan.
+
+Razorpay purchases are one-time: one year for a class or the Family Pass, no
+expiry for Lifetime. They do not auto-renew, so there is no subscription to
+cancel. A full refund revokes the plan; a partial refund is recorded but leaves it
+in place.
+
+Prices are the only place to edit: `RAZORPAY_PLANS` in `server/src/razorpay.js`,
+in paise (`50_000` = ₹500). The app shows them from
+`GET /api/payments/razorpay/catalog`, so a price change needs a Worker deploy but
+no new app build.
+
+```bash
+cd server
+npx wrangler secret put RAZORPAY_KEY_ID
+npx wrangler secret put RAZORPAY_KEY_SECRET
+npx wrangler secret put RAZORPAY_WEBHOOK_SECRET
+```
+
+In Razorpay Dashboard → Account & Settings → API Keys, generate a key pair. Paste
+the **Key ID** into the app build as `EXPO_PUBLIC_RAZORPAY_KEY_ID` and set the same
+pair on the Worker; keep the Key Secret and the webhook secret on the Worker only.
+Test keys (`rzp_test_…`) and live keys (`rzp_live_…`) must not be mixed.
+
+Then add a webhook in Razorpay Dashboard → Account & Settings → Webhooks:
+
+- **URL:** `https://<worker-url>/api/webhooks/razorpay`
+- **Secret:** the same value as `RAZORPAY_WEBHOOK_SECRET`
+- **Events:** `payment.captured`, `order.paid`, `payment.failed`, `refund.created`,
+  `refund.processed`
+
+The raw body is verified before it is parsed. Unrecognised events are acknowledged
+and ignored; an invalid signature is a `401`. The webhook and the app's `/verify`
+call the same idempotent grant, so a parent is unlocked even if they close the app
+the moment checkout succeeds.
+
+`react-native-razorpay` contains native code, so Razorpay needs a development
+build (`npx expo run:android`) or a release APK/AAB; it does not work in Expo Go.
+The `plugins/withRazorpayProguard` config plugin appends the SDK's keep rules to
+`android/app/proguard-rules.pro`, so a minified release build still delivers the
+payment callback.
+
+**Play policy:** Google Play requires Play Billing for in-app digital goods. Offer
+the Razorpay button on Play only if the developer account is enrolled in an
+applicable alternative-billing programme; otherwise leave
+`EXPO_PUBLIC_RAZORPAY_KEY_ID` empty for Play builds and use Razorpay only for
+builds distributed outside Play.
+
 ## Secrets — read this once
 
 | File | Where it belongs |
@@ -311,6 +369,8 @@ src/config/owner.ts      Owner emails that always get full access
 src/lib/billing/catalog.ts  Product IDs, plan copy and the billing context
 src/lib/billing/index.tsx  Google Play purchase, verify, acknowledge, restore
 src/lib/billing/index.web.tsx  Web stub; purchases are Android-only
+src/lib/billing/razorpay.ts  Razorpay UPI/card checkout (native)
+src/lib/billing/razorpay.web.ts  Web stub; Razorpay is Android-only
 src/lib/access.ts        User's "ask the owner" request for full access
 src/lib/push.ts          Owner push registration and unregistration
 src/config/firebase.ts   Public Firebase config and price/label settings
@@ -319,8 +379,9 @@ src/app/login.tsx        Sign-in screen
 src/app/paywall.tsx      Unlock screen (price and payment only)
 src/app/access.tsx       Separate page to ask the owner for full access
 src/app/requests.tsx     Owner-only queue of pending access requests
-server/                  Cloudflare Worker: Play verification + entitlements
+server/                  Cloudflare Worker: Play + Razorpay payments and entitlements
 server/src/index.js      itty-router routes on the Fetch API
+server/src/razorpay.js   Razorpay orders, signature checks, webhook handling
 server/src/lib/          Firestore REST, Firebase Auth REST, FCM, Google OAuth
 server/wrangler.jsonc    Worker name, entry point and non-secret vars
 server/scripts/admin.mjs Owner CLI: grant / revoke / show / list
@@ -398,7 +459,7 @@ sign-in.
   **Requested** pill with **Approve** / **Deny** buttons. Approve gives that
   class one year; Deny leaves the account on the free preview and records the
   decision. The user may ask again after ten minutes.
-- **Grant:** pick an email and **All classes** (the ₹499 plan) or one class in
+- **Grant:** pick an email and **All classes** (the ₹500 plan) or one class in
   the top box, or tap a **Class N** chip on a row. Leave *Days* blank for 365.
 - **Revoke:** tap a class marked ✓ on a row to remove just that class, tap
   **Free only (2)** to remove every class, or use `POST /api/admin/revoke` with
@@ -418,6 +479,10 @@ The same operations remain available from the CLI in section 2.
 | Route | Who | Purpose |
 | --- | --- | --- |
 | `POST /api/play/verify` | signed-in user | verify a Google Play purchase token, then grant what it bought |
+| `GET /api/payments/razorpay/catalog` | signed-in user | Razorpay price list in paise and whether Razorpay is configured |
+| `POST /api/payments/razorpay/order` | signed-in user | create a Razorpay order for a plan (rate-limited) |
+| `POST /api/payments/razorpay/verify` | signed-in user | verify the checkout signature, then grant the plan |
+| `POST /api/webhooks/razorpay` | Razorpay | signed webhook: capture, failure and refund events |
 | `GET /api/content/papers?grade=N` | signed-in user | cloud test-paper list for one class |
 | `GET /api/content/papers/:id` | paid user | one paper with its questions |
 | `POST /api/content/offline` | paid user | signed, expiring offline pack |
@@ -484,13 +549,13 @@ unsigned pack.
 
    | Product ID | Type | Suggested price | Unlocks |
    | --- | --- | --- | --- |
-   | `kalquira_nursery_sub` | subscription | ₹499/yr | Nursery Trace & Write |
-   | `kalquira_tier_1` | subscription | ₹499/yr | Class 1 |
-   | `kalquira_tier_2` | subscription | ₹499/yr | Class 2 |
-   | `kalquira_tier_3` | subscription | ₹499/yr | Class 3 |
-   | `kalquira_tier_4` | subscription | ₹499/yr | Class 4 |
-   | `kalquira_tier_5` | subscription | ₹499/yr | Class 5 |
-   | `kalquira_tier_6` | subscription | ₹799/yr | all 5 classes + Nursery |
+   | `kalquira_nursery_sub` | subscription | ₹500/yr | Nursery Trace & Write |
+   | `kalquira_tier_1` | subscription | ₹500/yr | Class 1 |
+   | `kalquira_tier_2` | subscription | ₹500/yr | Class 2 |
+   | `kalquira_tier_3` | subscription | ₹500/yr | Class 3 |
+   | `kalquira_tier_4` | subscription | ₹500/yr | Class 4 |
+   | `kalquira_tier_5` | subscription | ₹500/yr | Class 5 |
+   | `kalquira_tier_6` | subscription | ₹800/yr | all 5 classes + Nursery |
    | `kalquira_tier_7` | one-time | ₹1,499 | all 5 classes + Nursery, no expiry |
 
    Product IDs cannot be renamed later, and Play keeps a deleted ID reserved
@@ -564,6 +629,10 @@ npx wrangler secret put GOOGLE_PLAY_SERVICE_ACCOUNT_JSON < /path/to/play-service
 npx wrangler secret put RTDN_WEBHOOK_SECRET
 npx wrangler secret put CONTENT_SIGNING_SECRET
 npx wrangler secret put RESEND_API_KEY
+npx wrangler secret put RAZORPAY_KEY_ID
+npx wrangler secret put RAZORPAY_KEY_SECRET
+npx wrangler secret put RAZORPAY_WEBHOOK_SECRET
+npx wrangler secret put SENTRY_DSN      # optional; empty disables Sentry
 npx wrangler secret list      # shows the names, never the values
 ```
 
@@ -574,9 +643,13 @@ npx wrangler secret list      # shows the names, never the values
 | `RTDN_WEBHOOK_SECRET` | the `?token=` in the Pub/Sub push URL; without it `/api/rtdn` answers 503 |
 | `CONTENT_SIGNING_SECRET` | signs offline test-paper licences |
 | `RESEND_API_KEY` | emails parent PIN reset codes; without it resets answer 503 |
+| `RAZORPAY_KEY_ID`, `RAZORPAY_KEY_SECRET` | create Razorpay orders and read payments; the secret also verifies the app's checkout signature |
+| `RAZORPAY_WEBHOOK_SECRET` | verifies `x-razorpay-signature` on `/api/webhooks/razorpay`; without it every webhook is refused |
+| `SENTRY_DSN` | optional Sentry ingest URL for Worker 5xx events; empty means structured logs only |
 
 Everything else — `GOOGLE_PLAY_PACKAGE_NAME`, `ACCESS_DAYS`, `OFFLINE_DAYS`,
-`OWNER_EMAILS`, `PARENT_EMAIL_FROM`, the public Firebase web config — lives in
+`OWNER_EMAILS`, `PARENT_EMAIL_FROM`, `ENVIRONMENT`, `APP_RELEASE` and the public
+Firebase web config — lives in
 `vars` in `wrangler.jsonc`. For local development copy `.dev.vars.example` to
 `.dev.vars` (gitignored); `wrangler dev` reads it.
 
@@ -611,12 +684,13 @@ The live URL is
 `eas.json` (two profiles), both Android workflows and your local, gitignored
 `.env`. No reference to the old Vercel host should remain.
 
-There is no purchase webhook to configure beyond RTDN: Google Play holds the
-purchase until the server acknowledges it, and the app re-checks
-`getAvailablePurchases()` on every launch, so a purchase completed while the app
-was closed is verified and acknowledged the next time it opens. If verification
-cannot reach this server, the purchase is left unacknowledged (and therefore
-refundable by Google) rather than granting access that was never checked.
+For Google Play there is no purchase webhook beyond RTDN: Play holds the purchase
+until the server acknowledges it, and the app re-checks `getAvailablePurchases()`
+on every launch, so a purchase completed while the app was closed is verified and
+acknowledged the next time it opens. If verification cannot reach this server, the
+purchase is left unacknowledged (and therefore refundable by Google) rather than
+granting access that was never checked. If you also offer Razorpay, add its
+webhook as described in §6.
 
 ### 4.4 Retiring the old Vercel project
 
@@ -640,6 +714,9 @@ Delete). Nothing in this repository deploys to Vercel any more.
    second device signed into the same Google account.
 5. **Refunds.** Refund a test purchase in Play Console → Order management and
    confirm the class locks again after the next entitlement refresh.
+6. **Razorpay (if offered).** Switch both the Worker and the app build to live
+   keys, add the live webhook, then make one real UPI payment and one full
+   refund. Confirm the plan unlocks and the refund locks it again.
 
 ## Security notes
 
@@ -705,9 +782,17 @@ composite index in `firestore.indexes.json` before deploying.
 
 ### Errors and metrics
 
-Set `SENTRY_DSN` (and optionally `APP_RELEASE`, `ENVIRONMENT`) with
-`wrangler secret put` to send unhandled Worker exceptions to Sentry. `GET
-/api/health/details` (owner token required) reports cache counters and whether
-Sentry is active; the public `GET /health` only confirms the Worker is up. Every
-request logs one structured line with its status and duration. On the app side, set
-`EXPO_PUBLIC_SENTRY_DSN` to capture unhandled JS errors and promise rejections.
+Set `SENTRY_DSN` with `wrangler secret put` to send unhandled Worker exceptions
+to Sentry. `APP_RELEASE` and `ENVIRONMENT` are non-secret `vars` in
+`wrangler.jsonc`; bump `APP_RELEASE` with `package.json` on each deploy so an
+event points at the build that produced it. Set the DSN empty to disable sending
+while keeping the structured log lines.
+
+Both reporters scrub emails, bearer tokens, Razorpay keys, Firebase web keys and
+signed URL parameters before anything is sent. `GET /api/health/details` (owner
+token required) reports cache counters and whether Sentry is active; the public
+`GET /health` only confirms the Worker is up. Every request logs one structured
+line with its status and duration. On the app side, set
+`EXPO_PUBLIC_SENTRY_DSN` to capture unhandled JS errors and promise rejections
+after sign-in (the DPDP consent gate), and the root error boundary reports
+render-time crashes.
