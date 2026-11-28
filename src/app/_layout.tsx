@@ -6,6 +6,7 @@ import { AppState, Platform } from 'react-native';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 import { AppErrorBoundary } from '@/components/AppErrorBoundary';
 import { SplashAnimation } from '@/components/SplashAnimation';
+import { WidgetSync } from '@/components/WidgetSync';
 import { AuthProvider, useAuth } from '@/lib/auth';
 import { BillingProvider } from '@/lib/billing';
 import { ChildrenProvider } from '@/lib/children';
@@ -159,6 +160,7 @@ export default function RootLayout() {
               <ProgressProvider>
                 <MonitoringGate />
                 <PushRegistrar />
+                <WidgetSync />
                 <RootNavigator />
               </ProgressProvider>
             </ChildrenProvider>
