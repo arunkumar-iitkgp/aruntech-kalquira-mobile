@@ -59,7 +59,9 @@
       "./plugins/withFlexibleOrientation",
       "./plugins/withInstantLaunch",
       "expo-iap",
-      "./plugins/withRazorpayProguard"
+      "./plugins/withRazorpayProguard",
+      "./plugins/withKalquiraWidget",
+      "expo-video"
     ],
     "scheme": "kalquira",
     "extra": {

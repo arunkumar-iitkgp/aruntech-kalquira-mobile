@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="kalquira_widget_name">Kalquira practice</string>
+    <string name="kalquira_widget_description">Today\'s practice, streak and stars</string>
+    <string name="kalquira_widget_preview_prompt">Ready to learn? Tap to start today\'s Math &amp; English practice!</string>
+    <string name="kalquira_widget_preview_cta">Start practice</string>
+</resources>

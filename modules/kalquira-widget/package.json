@@ -1,0 +1,7 @@
+{
+  "name": "kalquira-widget",
+  "version": "1.0.0",
+  "description": "Android home screen practice widget for Kalquira",
+  "main": "index.ts",
+  "private": true
+}
