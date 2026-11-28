@@ -55,17 +55,8 @@ export type EntitlementStatus =
 
 export type AccessRequestStatus = 'none' | 'pending' | 'denied';
 
-export type ChildClass = Grade | 'nursery';
-
-export type EntitlementProfile = {
-  id: string;
-  name: string;
-  class: ChildClass;
-};
-
 export type EntitlementRecord = {
   uid: string;
-  profiles: EntitlementProfile[];
   plan: PlanId;
   status: EntitlementStatus;
   classes: number[];
@@ -150,8 +141,6 @@ type EntitlementContextValue = EntitlementState & {
   trialExhausted: (grade: Grade) => boolean;
   /** Remembers a free activity; replays in the same day are free. */
   markTrialPlayed: (grade: Grade, activity: ActivityId) => void;
-  /** Mirrors the device's child profiles into the server record. */
-  syncProfiles: (profiles: EntitlementProfile[]) => void;
 };
 
 const EMPTY_ALLOWANCE = (): Allowance => ({
@@ -248,28 +237,6 @@ const isStatus = (value: unknown): value is EntitlementStatus =>
 const isGrade = (value: unknown): value is Grade =>
   value === 1 || value === 2 || value === 3 || value === 4 || value === 5;
 
-const readClass = (value: unknown): ChildClass =>
-  value === 'nursery' ? 'nursery' : isGrade(value) ? value : 1;
-
-const normaliseProfiles = (raw: unknown): EntitlementProfile[] => {
-  if (!Array.isArray(raw)) return [];
-  const profiles: EntitlementProfile[] = [];
-  // Collect valid profiles until the cap: a malformed entry must not consume
-  // one of the child slots.
-  for (const entry of raw.slice(0, MAX_PROFILES * 4)) {
-    if (!entry || typeof entry !== 'object') continue;
-    const profile = entry as Partial<EntitlementProfile> & { grade?: unknown };
-    if (typeof profile.id !== 'string' || !profile.id) continue;
-    profiles.push({
-      id: profile.id,
-      name: typeof profile.name === 'string' ? profile.name.slice(0, 24) : 'Child',
-      class: readClass(profile.class ?? profile.grade),
-    });
-    if (profiles.length >= MAX_PROFILES) break;
-  }
-  return profiles;
-};
-
 const normaliseRecord = (raw: unknown): EntitlementRecord | null => {
   if (!raw || typeof raw !== 'object') return null;
   const value = raw as Partial<EntitlementRecord>;
@@ -295,7 +262,6 @@ const normaliseRecord = (raw: unknown): EntitlementRecord | null => {
 
   return {
     uid: value.uid,
-    profiles: normaliseProfiles(value.profiles),
     plan: isPlan(value.plan) ? value.plan : 'free',
     status: isStatus(value.status) ? value.status : 'active',
     classes: Array.isArray(value.classes)
@@ -490,7 +456,6 @@ function resolveMirror(
 
 const localTrialRecord = (uid: string, at: number): EntitlementRecord => ({
   uid,
-  profiles: [],
   plan: 'trial',
   status: 'trial',
   classes: [...CLASS_GRADES],
@@ -941,30 +906,6 @@ export function EntitlementProvider({ children }: { children: ReactNode }) {
     [applyRecord, owner],
   );
 
-  const syncProfiles = useCallback((profiles: EntitlementProfile[]) => {
-    const current = userRef.current;
-    if (!current || !paymentServerUrl) return;
-    void (async () => {
-      try {
-        const idToken = await current.getIdToken();
-        await fetchWithTimeout(
-          `${paymentServerUrl}/api/entitlement/profiles`,
-          {
-            method: 'PUT',
-            headers: {
-              'Content-Type': 'application/json',
-              Authorization: `Bearer ${idToken}`,
-            },
-            body: JSON.stringify({ profiles }),
-          },
-          { endpoint: '/api/entitlement/profiles', method: 'PUT', screen: 'children' },
-        );
-      } catch {
-        // Profiles stay local if the sync fails; the next change retries.
-      }
-    })();
-  }, []);
-
   // A signed-out device, or one whose state belongs to a different account,
   // never shows the previous account's plan.
   const visible =
@@ -987,7 +928,6 @@ export function EntitlementProvider({ children }: { children: ReactNode }) {
       freeActivities,
       trialExhausted,
       markTrialPlayed,
-      syncProfiles,
     }),
     [
       owner,
@@ -999,7 +939,6 @@ export function EntitlementProvider({ children }: { children: ReactNode }) {
       freeActivities,
       trialExhausted,
       markTrialPlayed,
-      syncProfiles,
     ],
   );
 

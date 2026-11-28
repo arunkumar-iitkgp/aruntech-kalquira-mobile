@@ -1,6 +1,7 @@
 import crypto from 'node:crypto';
 import { Router } from 'itty-router';
 import { adminPage } from './adminPage.js';
+import { deleteConsent, getConsent, recordConsent } from './consent.js';
 import { buildOfflinePack, getPaper, listPapers, offlineDays, publishPaper, verifyOfflinePack } from './content.js';
 import {
   adminView,
@@ -15,7 +16,6 @@ import {
   PLAN,
   revokeAccess,
   setAccessRequest,
-  syncProfiles,
 } from './entitlement.js';
 import { parseAdminClass, parseGrade } from './grades.js';
 import { attachWaitUntil, background } from './lib/background.js';
@@ -26,6 +26,7 @@ import { HttpError } from './lib/errors.js';
 import { bearerToken, errorResponse, html, json, noStore, queryParam, readJson } from './lib/http.js';
 import { captureException, logRequest, monitoringStats } from './lib/monitoring.js';
 import { allow } from './lib/rateLimit.js';
+import { logSecurityEvent, securityEventFor } from './lib/security.js';
 import {
   changeParentPin,
   confirmParentPinReset,
@@ -114,9 +115,11 @@ function handled(fallback, handler) {
       return await handler(request);
     } catch (error) {
       if (error instanceof ParentPinError) {
+        logRejectedRequest(request, error.status, error.code);
         return json({ error: error.message, code: error.code }, error.status);
       }
       if (error instanceof PlayError) {
+        logRejectedRequest(request, error.status, null);
         return json({ error: error.message }, error.status);
       }
       if (error instanceof HttpError) {
@@ -128,6 +131,8 @@ function handled(fallback, handler) {
             method: request.method,
             status: error.status,
           });
+        } else {
+          logRejectedRequest(request, error.status, error.code);
         }
         return errorResponse(error);
       }
@@ -141,6 +146,22 @@ function handled(fallback, handler) {
       return json({ error: fallback, eventId }, 500);
     }
   };
+}
+
+/**
+ * Writes one redacted security line for a refused request. Only the route,
+ * method, status and the public error code are kept: no headers, body, token,
+ * PIN or payment payload is ever read into the log.
+ */
+function logRejectedRequest(request, status, code) {
+  const event = securityEventFor(status, code);
+  if (!event) return;
+  logSecurityEvent(event, {
+    route: new URL(request.url).pathname,
+    method: request.method,
+    status,
+    detail: { code: typeof code === 'string' ? code.slice(0, 48) : null },
+  });
 }
 
 /* ------------------------------------------------------------------ *
@@ -351,6 +372,10 @@ router.post(
     await deleteEntitlement(uid).catch((error) => {
       console.warn('entitlement delete failed', uid, error.message);
     });
+    // The consent receipt is account data too, so erasure removes it as well.
+    await deleteConsent(uid).catch((error) => {
+      console.warn('consent delete failed', uid, error.message);
+    });
     await deleteParentPin(uid);
     // No device should keep receiving request alerts for a deleted account.
     await removePushTokensForUser(uid).catch((error) => {
@@ -363,7 +388,13 @@ router.post(
       throw error;
     }
     await forgetAdminUsers();
-    console.log('account deleted', uid);
+    logSecurityEvent('account_deleted', {
+      level: 'info',
+      route: '/api/account/delete',
+      method: 'POST',
+      status: 200,
+      uid,
+    });
     return json({ deleted: true });
   }),
 );
@@ -846,17 +877,37 @@ router.post(
   }),
 );
 
-/** Mirrors the device's child profiles into the entitlement record. */
-router.put(
-  '/api/entitlement/profiles',
-  handled('Could not save the child profiles.', async (request) => {
+/* ------------------------------------------------------------------ *
+ * Consent receipts (DPDP Section 6)
+ * ------------------------------------------------------------------ *
+ *
+ * The parent confirms the privacy notice on the device before signing in; the
+ * app then posts the receipt here. Only the notice version, scope and time are
+ * stored — never a child's name, class or progress.
+ */
+
+/** Records the parent's consent for the current privacy notice. */
+router.post(
+  '/api/consent',
+  handled('Could not record consent.', async (request) => {
     const user = await requireUser(request);
-    const body = await readJson(request);
-    const entitlement = await syncProfiles(user.uid, body.profiles);
-    if (!entitlement) throw new HttpError('No entitlement record yet.', 404);
-    return json({ ok: true, entitlement });
+    const consent = await recordConsent(user.uid, await readJson(request));
+    return noStore(json({ ok: true, consent }));
   }),
 );
+
+/** Data-access request: the stored consent receipt for this account. */
+router.get(
+  '/api/consent',
+  handled('Could not read the consent record.', async (request) => {
+    const user = await requireUser(request);
+    return noStore(json({ ok: true, consent: await getConsent(user.uid) }));
+  }),
+);
+
+/* Child profiles are intentionally absent from this API. Names, classes, stars
+ * and progress live only in the app's local storage (DPDP Section 9); no route
+ * accepts or returns a child's profile. */
 
 /* ------------------------------------------------------------------ *
  * Google Play
@@ -881,6 +932,12 @@ router.post(
     const given = Buffer.from(provided);
     const expected = Buffer.from(secret);
     if (given.length !== expected.length || !crypto.timingSafeEqual(given, expected)) {
+      logSecurityEvent('webhook_rejected', {
+        route: '/api/rtdn',
+        method: 'POST',
+        status: 401,
+        detail: { webhook: 'google-play-rtdn' },
+      });
       return json({ error: 'Unauthorized.' }, 401);
     }
     const body = await readJson(request);

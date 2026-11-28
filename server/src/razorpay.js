@@ -2,6 +2,7 @@ import crypto from 'node:crypto';
 import { optionalBinding, requireBinding } from './lib/config.js';
 import { HttpError } from './lib/errors.js';
 import { firestore } from './lib/firestore.js';
+import { logSecurityEvent } from './lib/security.js';
 import { getEntitlement, grantPurchase, PLAN, setPurchaseStatus } from './entitlement.js';
 
 /**
@@ -487,7 +488,17 @@ export async function handleRazorpayWebhook({ rawBody, signature, eventId = null
     'RAZORPAY_WEBHOOK_SECRET',
     'RAZORPAY_WEBHOOK_SECRET is not configured, so Razorpay webhooks are refused.',
   );
-  if (!signature) throw new HttpError('Missing x-razorpay-signature header.', 400);
+  if (!signature) {
+    // No code of its own, so log it here; the invalid-signature branch below is
+    // logged by the shared route wrapper in src/index.js.
+    logSecurityEvent('webhook_rejected', {
+      route: '/api/webhooks/razorpay',
+      method: 'POST',
+      status: 400,
+      detail: { webhook: 'razorpay', reason: 'missing_signature' },
+    });
+    throw new HttpError('Missing x-razorpay-signature header.', 400);
+  }
   if (!validWebhookSignature({ rawBody, signature, secret: webhookSecret })) {
     throw new HttpError('Invalid Razorpay webhook signature.', 401, 'invalid_signature');
   }

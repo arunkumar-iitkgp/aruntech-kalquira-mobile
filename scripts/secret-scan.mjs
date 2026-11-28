@@ -25,6 +25,27 @@ const SKIP_PATHS = [
   /\.(png|jpe?g|gif|webp|wav|mp3|ttf|otf|pdf|zip|jar|apk|aab|keystore|jks|p12|p8|der)$/i,
 ];
 
+/**
+ * Files that must never be tracked, whatever they contain. Content rules miss
+ * an empty `.env`, a keystore (binary), or a key file whose value is on one
+ * long line below a scanner's threshold; the path alone is the finding.
+ *
+ * Examples (`.env.example`, `.dev.vars.example`) and Firebase client config
+ * (`google-services.json`) are intentionally tracked.
+ */
+function forbiddenPath(file) {
+  const base = file.split('/').pop() ?? file;
+  if (base === '.env.example' || base === '.dev.vars.example' || base === 'google-services.json') {
+    return null;
+  }
+  if (base === '.env' || base.startsWith('.env.')) return 'environment file';
+  if (base === '.dev.vars' || base.startsWith('.dev.vars.')) return 'Wrangler secret file';
+  if (/\.(jks|keystore|p8|p12|pem|key)$/i.test(base)) return 'signing or private-key material';
+  if (/adminsdk/i.test(base) && base.endsWith('.json')) return 'Firebase service-account key';
+  if (/^service[-_]?account.*\.json$/i.test(base)) return 'service-account key';
+  return null;
+}
+
 const RULES = [
   {
     name: 'private key',
@@ -124,7 +145,11 @@ function scanFile(file) {
 }
 
 const files = listFiles();
-const findings = files.flatMap(scanFile);
+const findings = files.flatMap((file) => {
+  const pathRule = forbiddenPath(file);
+  if (pathRule) return [{ file, line: 0, rule: pathRule }];
+  return scanFile(file);
+});
 
 if (findings.length === 0) {
   console.log(`secret scan: clean (${files.length} ${STAGED ? 'staged' : 'tracked'} files)`);
@@ -133,7 +158,8 @@ if (findings.length === 0) {
 
 console.error('secret scan: potential secrets found');
 for (const finding of findings) {
-  console.error(`  ${finding.file}:${finding.line}  ${finding.rule}`);
+  const where = finding.line > 0 ? `${finding.file}:${finding.line}` : finding.file;
+  console.error(`  ${where}  ${finding.rule}`);
 }
 console.error(
   '\nRemove the value, rotate the credential, and re-commit. Do not just amend ' +

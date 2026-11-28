@@ -1,3 +1,4 @@
+import { useRouter } from 'expo-router';
 import { useEffect, useState, useSyncExternalStore } from 'react';
 import {
   ActivityIndicator,
@@ -12,7 +13,7 @@ import {
 import { ChildSwitcher } from '@/components/ChildSwitcher';
 import { ParentGate } from '@/components/ParentGate';
 import { PageWrap, ProgressBar, Screen } from '@/components/ui';
-import { privacyPolicyUrl, supportEmail, termsUrl } from '@/config/legal';
+import { grievanceOfficerName, supportEmail } from '@/config/legal';
 import { CLASS_GRADES, formatDuration, summarizeChild } from '@/lib/analytics';
 import { classLabel, useChildren } from '@/lib/children';
 import {
@@ -27,6 +28,7 @@ import { readTracingProgress, tracedCount } from '@/lib/tracingProgress';
 import { classInfo, colors, shadow } from '@/theme';
 
 export default function ParentScreen() {
+  const router = useRouter();
   const { children, activeChild, activeId, switchChild } = useChildren();
   const { stateFor } = useProgress();
   const tabBarSpace = useTabBarClearance();
@@ -220,30 +222,33 @@ export default function ParentScreen() {
           <Text style={styles.sectionTitle}>Privacy &amp; support</Text>
           <View style={styles.areaCard}>
             <Text style={styles.supportText}>
-              Each child’s progress is stored on this device. Your email, child names and classes,
-              purchase status and this device’s notification token are linked to your account so
-              access and alerts work across devices.
+              Child names, classes and all progress stay on this device only — never on a server,
+              in notifications, or in crash reports. Your sign-in email, plan and purchase status,
+              the consent receipt (notice version and time) and this device’s notification token
+              are linked to your account so access and alerts work. There is no advertising, no
+              behavioural tracking and no profile of your child.
             </Text>
-            {privacyPolicyUrl ? (
-              <Pressable
-                accessibilityRole="link"
-                accessibilityLabel="Open the privacy policy"
-                onPress={() => void Linking.openURL(privacyPolicyUrl)}
-                style={({ pressed }) => [styles.supportLink, pressed && styles.pressed]}
-              >
-                <Text style={styles.supportLinkText}>Privacy Policy ›</Text>
-              </Pressable>
+            {grievanceOfficerName ? (
+              <Text style={styles.supportText}>
+                Grievance / data protection officer: {grievanceOfficerName}
+              </Text>
             ) : null}
-            {termsUrl ? (
-              <Pressable
-                accessibilityRole="link"
-                accessibilityLabel="Open the terms of service"
-                onPress={() => void Linking.openURL(termsUrl)}
-                style={({ pressed }) => [styles.supportLink, pressed && styles.pressed]}
-              >
-                <Text style={styles.supportLinkText}>Terms of Service ›</Text>
-              </Pressable>
-            ) : null}
+            <Pressable
+              accessibilityRole="link"
+              accessibilityLabel="Open the privacy policy"
+              onPress={() => router.push('/privacy')}
+              style={({ pressed }) => [styles.supportLink, pressed && styles.pressed]}
+            >
+              <Text style={styles.supportLinkText}>Privacy Policy ›</Text>
+            </Pressable>
+            <Pressable
+              accessibilityRole="link"
+              accessibilityLabel="Open the terms of service"
+              onPress={() => router.push('/terms')}
+              style={({ pressed }) => [styles.supportLink, pressed && styles.pressed]}
+            >
+              <Text style={styles.supportLinkText}>Terms of Service ›</Text>
+            </Pressable>
             {supportEmail ? (
               <Pressable
                 accessibilityRole="link"

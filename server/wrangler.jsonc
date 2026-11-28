@@ -4,8 +4,15 @@
   "main": "src/index.js",
   "compatibility_date": "2026-11-01",
   "compatibility_flags": ["nodejs_compat"],
+  // Structured request + security lines (see src/lib/security.js). Cloudflare
+  // keeps Worker logs for a short window only; INCIDENT_RESPONSE.md describes
+  // shipping them to a durable 30-day destination before an incident.
   "observability": {
-    "enabled": true
+    "enabled": true,
+    "logs": {
+      "invocation_logs": true,
+      "head_sampling_rate": 1
+    }
   },
   "vars": {
     "ENVIRONMENT": "production",

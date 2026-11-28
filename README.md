@@ -48,6 +48,8 @@ The app has four bottom tabs: **Play**, **Progress**, **Rewards** and **Parent**
 - The **Parent** tab, the **Children** profile screen and the Google Play purchase/restore actions are behind a four-digit parent PIN. The PIN is created on first use and checked by the server; only a salted scrypt hash is stored in Firestore (`parentControls/{uid}`), never on the device. A forgotten PIN is reset with a 6-digit code emailed to the account's verified address. It unlocks for the app session and the dashboard has a **Lock** button and a **Change PIN** form.
 - The dashboard shows every child side by side (stars, average best score, games) and, for the selected child: games played, average best score, time spent, stars, Nursery traced count, completion/accuracy/time per class, and strong (≥80%) and weak (<50%) areas.
 - Existing progress saved by an older build is migrated into the first profile on first launch, so nothing already earned is lost.
+- **Child data never leaves the device.** Names, classes, stars, scores and time are stored only in local storage, keyed per profile. No API route accepts or returns a child profile, and nothing about a child goes into Firestore, push payloads or crash reports.
+- **A neutral age screen and parental gate come first.** Someone under 18 cannot create an account: the app asks who is setting it up and tells a child to fetch a parent, who passes an arithmetic adult check. The Privacy Policy and Terms open as native screens before or after sign-in; the support email still needs that adult check because it leaves the app. Purchases, profile editing, sign-out and account deletion sit behind the parent PIN. The adult confirmation is stored locally with the privacy-notice version and sent to the server as a consent receipt (version, scope, time only).
 
 ## Run it
 
@@ -486,10 +488,96 @@ verification flow. Then set `EXPO_PUBLIC_PAYMENT_SERVER_URL` (in `.env`,
 | `RAZORPAY_KEY_SECRET`, `RAZORPAY_WEBHOOK_SECRET` | Cloudflare Worker secrets only. They create Razorpay orders and verify webhooks; they never reach the app. |
 | `EXPO_PUBLIC_RAZORPAY_KEY_ID` | Public build config, like the Firebase web config. It can open checkout but cannot charge or verify anything. |
 
-`*adminsdk*.json`, `service-account*.json`, `.env` and `.dev.vars` are gitignored.
-The Worker reads both keys from its secret bindings; the owner CLI reads the
-Firebase key from `GOOGLE_APPLICATION_CREDENTIALS` on your machine. Neither key is
-imported by app code — the exported bundle contains no service-account material.
+`*adminsdk*.json`, `service-account*.json`, `.env`, `.env.*`, `.dev.vars` and
+`.dev.vars.*` are gitignored at any depth; only the two examples are tracked.
+`npm run secret:scan` rejects a tracked env/keystore/service-account file even
+when its content is empty, and CI runs gitleaks over the full history.
+
+**Local secret stores (never in Git)**
+
+| Store | Used by | Contents |
+| --- | --- | --- |
+| `.env` | Expo app, EAS local builds | Public `EXPO_PUBLIC_*` values only. No key, token or secret. |
+| `server/.env` | Owner CLI (`server/scripts/`) | Local copies of the Worker bindings. Ignored; use `*_FILE` paths for key files. |
+| `server/.dev.vars` | `wrangler dev` | Local Worker secrets. Copy `server/.dev.vars.example` and fill it. |
+| outside the repo | Owner CLI, local builds | Service-account JSON files, pointed to by `FIREBASE_SERVICE_ACCOUNT_JSON_FILE` / `GOOGLE_PLAY_SERVICE_ACCOUNT_JSON_FILE` (or `GOOGLE_APPLICATION_CREDENTIALS`). Keep them out of synced folders such as Downloads. |
+
+**Production (Cloudflare Worker secrets)**
+
+`FIREBASE_SERVICE_ACCOUNT_JSON`, `GOOGLE_PLAY_SERVICE_ACCOUNT_JSON`,
+`RTDN_WEBHOOK_SECRET`, `CONTENT_SIGNING_SECRET`, `RAZORPAY_KEY_ID`,
+`RAZORPAY_KEY_SECRET`, `RAZORPAY_WEBHOOK_SECRET`, `RESEND_API_KEY`; optional
+`SENTRY_DSN`, `UPSTASH_REDIS_REST_URL`, `UPSTASH_REDIS_REST_TOKEN`,
+`ALLOWED_ORIGINS`. Set them with `npx wrangler secret put <NAME>` from
+`server/`; `wrangler.jsonc` holds only non-secret vars (project id, package
+name, owner emails, public Firebase web config). Rotation steps are in
+[`INCIDENT_RESPONSE.md`](INCIDENT_RESPONSE.md).
+
+**CI (GitHub Actions repository secrets)**
+
+`ANDROID_KEYSTORE_BASE64`, `ANDROID_KEYSTORE_PASSWORD`, `ANDROID_KEY_ALIAS`,
+`ANDROID_KEY_PASSWORD`, `PLAY_SERVICE_ACCOUNT_JSON`; optional `GITLEAKS_LICENSE`.
+The APK workflow also accepts the old `KEYSTORE_BASE64`, `KEYSTORE_PASSWORD`,
+`KEY_ALIAS` and `KEY_PASSWORD` names. They are only consumed as
+`${{ secrets.* }}` in `.github/workflows/` and are never echoed; `GITHUB_TOKEN`
+is provided by Actions.
+
+## Privacy, DPDP and security
+
+India's DPDP Act 2023 / DPDP Rules 2025 and Google Play's Families and Security
+policies shape how this app handles data. The rules in code:
+
+- **Child data is device-only.** `src/lib/children.tsx` and `src/lib/progress.tsx`
+  write to AsyncStorage per child id. There is no profile sync: the Worker has no
+  route that accepts a child's name or class, and `resolve()` never returns one.
+  A legacy `profiles` field on an old Firestore record is dropped on its next
+  write.
+- **Consent before collection.** `src/lib/ageGate.ts` holds the neutral age
+  screen and the adult confirmation; `src/components/AdultChallenge.tsx` is the
+  arithmetic parental gate used for under-18 sign-up and for every external link
+  before sign-in. The receipt (notice version, scope, time — no email, no child
+  data) is posted once to `POST /api/consent` and stored in `consents/{uid}`.
+- **Legal screens.** `/privacy` and `/terms` render structured content from
+  `src/content/privacyPolicy.ts` and `src/content/termsOfService.ts`, linked from
+  the sign-in screen and the Parent tab. Publisher and grievance details are
+  marked placeholders in `src/content/legalDocument.ts`; fill them before
+  release. The Markdown files are the publishable web copies.
+- **Notice version.** `privacyNoticeVersion` in `src/config/legal.ts` is shown on
+  the sign-in screen and in the Parent tab. Bump it whenever the notice,
+  `src/content/privacyPolicy.ts` or `PRIVACY_POLICY.md` changes: the age gate
+  asks again and a new receipt is recorded.
+- **Security logging.** `server/src/lib/security.js` writes one redacted JSON line
+  per refused request (`authentication_failed`, `authorization_failed`,
+  `rate_limited`, `invalid_signature`, `webhook_rejected`) and for
+  `account_deleted`. Tokens, PINs, emails and payment payloads are never logged.
+  `wrangler.jsonc` enables Worker logs with full sampling.
+- **No trackers.** There is no advertising, session-replay, fingerprinting or
+  behavioural-analytics SDK in `package.json` or the Gradle config. Crash
+  reporting (Sentry Envelope API, no native SDK) only transmits after sign-in and
+  scrubs emails, bearer tokens, `rzp_*` keys and signed URL parameters.
+- **Transport and storage.** `usesCleartextTraffic` is `false` in `app.json` and
+  the generated manifest; `src/config/firebase.ts` refuses a non-HTTPS server URL
+  outside development. Firebase ID tokens are managed by the Firebase SDK; the
+  app stores no long-lived token of its own, and the parent PIN is only a salted
+  hash on the server (never on the device). `expo-secure-store` was assessed and
+  not adopted: its Android value-size limit can truncate Firebase's persisted
+  auth blob and break sign-in, and there is no other app-held secret to protect.
+
+Documents to keep in step with the code:
+
+- [`PRIVACY_POLICY.md`](PRIVACY_POLICY.md) — publish at `EXPO_PUBLIC_PRIVACY_URL`,
+  fill in the publisher/grievance officer, and link it in Play Console. Keep it
+  in step with the in-app `/privacy` screen.
+- [`TERMS_OF_SERVICE.md`](TERMS_OF_SERVICE.md) — publish at `EXPO_PUBLIC_TERMS_URL`,
+  fill in the same details, and keep it in step with the in-app `/terms` screen.
+- [`INCIDENT_RESPONSE.md`](INCIDENT_RESPONSE.md) — 72-hour breach workflow,
+  credential rotation commands, impact assessment queries and notification
+  templates. Fill in the contact table and set up log shipping before launch.
+- [`server/README.md`](server/README.md) — Worker secrets and deploy flow.
+
+Run `npm run secret:scan` (and CI's gitleaks job) before pushing. Keystores,
+service-account JSON, `.env` and `.dev.vars` are gitignored; `google-services.json`
+is intentional public client config.
 
 ## Project layout
 

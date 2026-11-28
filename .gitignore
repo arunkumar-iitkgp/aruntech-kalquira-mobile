@@ -40,15 +40,24 @@ KidsPlay/
 .DS_Store
 *.pem
 
-# local env files — keep .env.example tracked, ignore every real one
+# local env files — keep .env.example tracked, ignore every real one at any depth
 .env*
 !.env.example
 .envrc
 
-# Cloudflare local secrets and server env files
+# Cloudflare Wrangler local secrets (server/.dev.vars, nested variants)
+.dev.vars
+.dev.vars.*
+!.dev.vars.example
+
+# direnv exports and other local shell secret stores
+.direnv/
+.env.local.*
+
+# Cloudflare local secrets and server env files (defence in depth; the
+# patterns above already match at any depth)
 server/.env*
-server/.dev.vars
-server/.dev.vars.*
+server/.dev.vars*
 !server/.env.example
 !server/.dev.vars.example
 server/data/

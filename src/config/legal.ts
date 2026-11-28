@@ -13,13 +13,35 @@
  */
 const read = (value: string | undefined) => (value ?? '').trim();
 
-/** Public HTTPS address of the published privacy policy. */
+/**
+ * Public HTTPS address of the published privacy policy. The app itself shows
+ * the native `/privacy` screen; this URL is the copy Google Play requires and
+ * the one you give to anyone who asks for the web version. Keep both in step
+ * with `PRIVACY_POLICY.md`.
+ */
 export const privacyPolicyUrl = read(process.env.EXPO_PUBLIC_PRIVACY_URL);
 
-/** Public HTTPS address of the terms of service, when you publish one. */
+/**
+ * Public HTTPS address of the published terms of service. The app shows the
+ * native `/terms` screen; this URL is for the store listing and the web copy.
+ */
 export const termsUrl = read(process.env.EXPO_PUBLIC_TERMS_URL);
 
 /** Support address shown to parents, e.g. support@example.com. */
 export const supportEmail = read(process.env.EXPO_PUBLIC_SUPPORT_EMAIL);
 
-export const hasLegalLinks = Boolean(privacyPolicyUrl || termsUrl);
+/**
+ * Version of the privacy notice the parent agrees to at sign-up. Bump this
+ * date whenever PRIVACY_POLICY.md or the in-app notice changes materially: the
+ * age gate re-prompts for an adult confirmation, and the consent receipt sent
+ * to the server records the new version (DPDP Section 6).
+ */
+export const privacyNoticeVersion = '2026-11-29';
+
+/**
+ * Who handles DPDP data-principal requests (access, correction, erasure,
+ * grievance). Fill these in before submitting to Google Play; the privacy
+ * policy published at `privacyPolicyUrl` must name the same person.
+ */
+export const grievanceOfficerName = read(process.env.EXPO_PUBLIC_GRIEVANCE_OFFICER);
+export const grievanceOfficerEmail = supportEmail;

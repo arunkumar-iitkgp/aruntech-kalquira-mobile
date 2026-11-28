@@ -9,7 +9,7 @@ import {
   type ReactNode,
 } from 'react';
 import { useAuth } from '@/lib/auth';
-import { useEntitlement, type EntitlementProfile } from '@/lib/entitlement';
+import { useEntitlement } from '@/lib/entitlement';
 import type { Grade } from '@/theme';
 
 /**
@@ -113,7 +113,7 @@ function normalise(raw: unknown, uid: string): ChildrenState | null {
 
 export function ChildrenProvider({ children }: { children: ReactNode }) {
   const { user } = useAuth();
-  const { maxProfiles, syncProfiles } = useEntitlement();
+  const { maxProfiles } = useEntitlement();
   const [state, setState] = useState<ChildrenState>({
     uid: null,
     children: [],
@@ -221,19 +221,10 @@ export function ChildrenProvider({ children }: { children: ReactNode }) {
     });
   }, []);
 
-  // Mirror the profiles into the entitlement record. The device remains the
-  // owner of names and classes; the server keeps a copy for support and the
-  // plan's profile limit.
-  useEffect(() => {
-    if (!user || state.uid !== user.uid || loadedUid !== user.uid) return;
-    const profiles: EntitlementProfile[] = state.children.map((child) => ({
-      id: child.id,
-      name: child.name,
-      class: child.grade,
-    }));
-    const timer = setTimeout(() => syncProfiles(profiles), 700);
-    return () => clearTimeout(timer);
-  }, [loadedUid, state.children, state.uid, syncProfiles, user]);
+  // Child names, classes and progress never leave this device. There is no
+  // sync to the server here: the plan's profile limit comes from the
+  // entitlement record, while the profiles themselves live only in
+  // AsyncStorage (DPDP Section 9 / Google Play Families Policy).
 
   const value = useMemo<ChildrenContextValue>(() => {
     const visible =

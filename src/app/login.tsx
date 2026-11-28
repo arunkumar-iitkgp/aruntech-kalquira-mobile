@@ -1,4 +1,5 @@
-import { useState } from 'react';
+import { useRouter } from 'expo-router';
+import { useEffect, useState } from 'react';
 import {
   ActivityIndicator,
   KeyboardAvoidingView,
@@ -11,16 +12,31 @@ import {
   useWindowDimensions,
   View,
 } from 'react-native';
+import { AdultChallenge } from '@/components/AdultChallenge';
 import { APP_PREVIEW_ASPECT, AppPreview } from '@/components/AppPreview';
 import { PageWrap, Screen } from '@/components/ui';
-import { hasLegalLinks, privacyPolicyUrl, supportEmail, termsUrl } from '@/config/legal';
+import { privacyNoticeVersion, supportEmail } from '@/config/legal';
+import { readAgeGate, recordAdultConfirmation } from '@/lib/ageGate';
 import { describeAuthError, useAuth } from '@/lib/auth';
 import { colors, shadow } from '@/theme';
 
+/**
+ * `loading`  — reading the local age-gate record.
+ * `ask`      — the neutral age screen; nothing has been collected yet.
+ * `blocked`  — the person said they are under 18, so sign-up is refused.
+ * `adult`    — a parent/guardian confirmed; the sign-in card is shown.
+ */
+type AgeStep = 'loading' | 'ask' | 'blocked' | 'adult';
+
+type ChallengeIntent = { kind: 'adult-confirm' } | { kind: 'link'; url: string };
+
 export default function LoginScreen() {
+  const router = useRouter();
   const { signInWithGoogle, googleAvailable, accountDeleted } = useAuth();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [ageStep, setAgeStep] = useState<AgeStep>('loading');
+  const [challengeFor, setChallengeFor] = useState<ChallengeIntent | null>(null);
   const { width, height } = useWindowDimensions();
   // The mockup is a phone-shaped object, not a banner: derive its width from a
   // height budget so the sign-in card still fits above the fold on a compact
@@ -32,6 +48,27 @@ export default function LoginScreen() {
   // On the web the Google picker is a popup and always available; on a phone it
   // needs the native client ID, so say so instead of showing a dead button.
   const unavailable = Platform.OS !== 'web' && !googleAvailable;
+
+  // The gate is read before the sign-in card is painted: an unreadable store
+  // falls back to asking, never to letting someone through.
+  useEffect(() => {
+    let alive = true;
+    readAgeGate()
+      .then((record) => {
+        if (alive) setAgeStep(record ? 'adult' : 'ask');
+      })
+      .catch(() => {
+        if (alive) setAgeStep('ask');
+      });
+    return () => {
+      alive = false;
+    };
+  }, []);
+
+  const confirmAdult = async () => {
+    await recordAdultConfirmation();
+    setAgeStep('adult');
+  };
 
   const withGoogle = async () => {
     setError(null);
@@ -46,11 +83,103 @@ export default function LoginScreen() {
     }
   };
 
-  return (
-    <Screen>
-      {/* Lift the page above the on-screen keyboard so the sign-in card and the
-          Google button stay visible while typing. Android apps are edge-to-edge
-          in this SDK, so it needs `padding` there too, not just on iOS. */}
+  /**
+   * Support opens the device's mail app, which leaves kalquira, so it sits
+   * behind the adult challenge. The Privacy Policy and Terms now open as
+   * native screens and need no gate.
+   */
+  const openSupportEmail = (email?: string) => {
+    if (!email) return;
+    setError(null);
+    setChallengeFor({ kind: 'link', url: `mailto:${email}` });
+  };
+
+  const onChallengePassed = async () => {
+    const intent = challengeFor;
+    setChallengeFor(null);
+    if (!intent) return;
+    if (intent.kind === 'adult-confirm') {
+      await confirmAdult();
+      return;
+    }
+    try {
+      await Linking.openURL(intent.url);
+    } catch {
+      setError('That link could not be opened on this device.');
+    }
+  };
+
+  const ageContent =
+    ageStep === 'loading' ? (
+      <View style={styles.ageCenter}>
+        <ActivityIndicator color={colors.ink} />
+      </View>
+    ) : ageStep === 'ask' ? (
+      <View style={styles.agePage}>
+        <View style={styles.card}>
+          <Text style={styles.ageEmoji}>🦉</Text>
+          <Text style={styles.cardTitle}>Before we begin</Text>
+          <Text style={styles.cardSub}>
+            kalquira is for children in Nursery to Class 5. An account and any purchase must be set
+            up by a parent or guardian aged 18 or over.
+          </Text>
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel="I am the parent or guardian, 18 or older"
+            // Account creation is the point of no return for consent, so the
+            // adult check runs before the sign-in card appears — a child who
+            // taps through the age screen still cannot create the account.
+            onPress={() => setChallengeFor({ kind: 'adult-confirm' })}
+            style={({ pressed }) => [styles.googleButton, pressed && styles.pressed]}
+          >
+            <Text style={styles.googleText}>I am the parent or guardian (18+)</Text>
+          </Pressable>
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel="I am under 18"
+            onPress={() => setAgeStep('blocked')}
+            style={({ pressed }) => [styles.secondaryButton, pressed && styles.pressed]}
+          >
+            <Text style={styles.secondaryText}>I am under 18</Text>
+          </Pressable>
+          <Text style={styles.ageNotice}>
+            Next, a short adult check confirms a grown-up is present. No child data is collected:
+            your child’s name, class and progress stay on this device, and signing in stores only
+            the parent’s email and plan. There is no advertising or behavioural tracking.
+          </Text>
+        </View>
+      </View>
+    ) : ageStep === 'blocked' ? (
+      <View style={styles.agePage}>
+        <View style={styles.card}>
+          <Text style={styles.ageEmoji}>🙋</Text>
+          <Text style={styles.cardTitle}>Ask a grown-up</Text>
+          <Text style={styles.cardSub}>
+            An account cannot be created by someone under 18. Please hand this phone to your parent
+            or guardian — they can set it up for you in a minute.
+          </Text>
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel="Parent or guardian: continue"
+            onPress={() => setChallengeFor({ kind: 'adult-confirm' })}
+            style={({ pressed }) => [styles.googleButton, pressed && styles.pressed]}
+          >
+            <Text style={styles.googleText}>I’m the parent or guardian</Text>
+          </Pressable>
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel="Go back"
+            onPress={() => setAgeStep('ask')}
+            style={({ pressed }) => [styles.secondaryButton, pressed && styles.pressed]}
+          >
+            <Text style={styles.secondaryText}>Back</Text>
+          </Pressable>
+          <Text style={styles.ageNotice}>
+            The parent check asks an arithmetic question a young child is unlikely to answer.
+          </Text>
+        </View>
+      </View>
+    ) : (
       <KeyboardAvoidingView style={styles.keyboard} behavior="padding">
         <ScrollView
           contentContainerStyle={styles.scroll}
@@ -78,7 +207,7 @@ export default function LoginScreen() {
             <View style={styles.card}>
               <Text style={styles.cardTitle}>Sign in</Text>
               <Text style={styles.cardSub}>
-                Use your Google account. It keeps the stars and unlocked classes in one place, on
+                Use your Google account. It keeps the unlocked classes and plan in one place, on
                 every device.
               </Text>
 
@@ -121,40 +250,43 @@ export default function LoginScreen() {
             {/* Parental notice: shown before any account data is collected. */}
             <View style={styles.legalBox}>
               <Text style={styles.legalText}>
-                For parents and guardians. By continuing you confirm you are the parent or guardian
-                of the child using this app.
+                For parents and guardians. By continuing you confirm you are 18 or older and the
+                parent or guardian of the child using this app. We collect your Google sign-in
+                email, your plan and purchase status, a consent receipt, and this device’s
+                notification token — nothing about your child.
               </Text>
-              {hasLegalLinks ? (
-                <Text style={styles.legalText}>
-                  Read the{' '}
-                  {termsUrl ? (
-                    <Text style={styles.legalLink} onPress={() => void Linking.openURL(termsUrl)}>
-                      Terms of Service
-                    </Text>
-                  ) : null}
-                  {termsUrl && privacyPolicyUrl ? ' and ' : null}
-                  {privacyPolicyUrl ? (
-                    <Text
-                      style={styles.legalLink}
-                      onPress={() => void Linking.openURL(privacyPolicyUrl)}
-                    >
-                      Privacy Policy
-                    </Text>
-                  ) : null}
-                  .
+              <Text style={styles.legalText}>
+                Read the{' '}
+                <Text
+                  style={styles.legalLink}
+                  onPress={() => router.push('/terms')}
+                  accessibilityRole="link"
+                >
+                  Terms of Service
+                </Text>{' '}
+                and{' '}
+                <Text
+                  style={styles.legalLink}
+                  onPress={() => router.push('/privacy')}
+                  accessibilityRole="link"
+                >
+                  Privacy Policy
                 </Text>
-              ) : null}
+                .
+              </Text>
               {supportEmail ? (
                 <Text style={styles.legalText}>
-                  Questions?{' '}
+                  Questions or data requests?{' '}
                   <Text
                     style={styles.legalLink}
-                    onPress={() => void Linking.openURL(`mailto:${supportEmail}`)}
+                    onPress={() => openSupportEmail(supportEmail)}
+                    accessibilityRole="link"
                   >
                     {supportEmail}
                   </Text>
                 </Text>
               ) : null}
+              <Text style={styles.noticeVersion}>Privacy notice {privacyNoticeVersion}</Text>
             </View>
 
             <View style={styles.freeNote}>
@@ -166,6 +298,23 @@ export default function LoginScreen() {
           </PageWrap>
         </ScrollView>
       </KeyboardAvoidingView>
+    );
+
+  return (
+    <Screen>
+      {ageContent}
+      {challengeFor ? (
+        <AdultChallenge
+          visible
+          onPass={() => void onChallengePassed()}
+          onCancel={() => setChallengeFor(null)}
+          reason={
+            challengeFor.kind === 'adult-confirm'
+              ? 'Only a parent or guardian aged 18 or over can set up an account.'
+              : 'External links are for parents. Confirm you are an adult to continue.'
+          }
+        />
+      ) : null}
     </Screen>
   );
 }
@@ -189,6 +338,28 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
   },
+  agePage: {
+    flexGrow: 1,
+    justifyContent: 'center',
+    padding: 20,
+  },
+  ageCenter: {
+    flex: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  ageEmoji: {
+    fontSize: 44,
+    textAlign: 'center',
+  },
+  ageNotice: {
+    marginTop: 14,
+    fontSize: 11,
+    lineHeight: 16,
+    fontWeight: '600',
+    color: colors.muted,
+    textAlign: 'center',
+  },
   card: {
     backgroundColor: colors.card,
     borderRadius: 26,
@@ -201,6 +372,7 @@ const styles = StyleSheet.create({
     fontSize: 21,
     fontWeight: '900',
     color: colors.ink,
+    marginTop: 6,
   },
   cardSub: {
     fontSize: 13,
@@ -220,6 +392,17 @@ const styles = StyleSheet.create({
     borderColor: colors.line,
     backgroundColor: colors.bg,
   },
+  secondaryButton: {
+    marginTop: 10,
+    borderRadius: 18,
+    paddingVertical: 14,
+    alignItems: 'center',
+  },
+  secondaryText: {
+    fontSize: 14,
+    fontWeight: '800',
+    color: colors.muted,
+  },
   googleG: {
     fontSize: 18,
     fontWeight: '900',
@@ -229,6 +412,7 @@ const styles = StyleSheet.create({
     fontSize: 15,
     fontWeight: '800',
     color: colors.ink,
+    textAlign: 'center',
   },
   pressed: {
     opacity: 0.75,
@@ -303,5 +487,13 @@ const styles = StyleSheet.create({
     color: colors.primary,
     fontWeight: '800',
     textDecorationLine: 'underline',
+  },
+  noticeVersion: {
+    fontSize: 10,
+    lineHeight: 14,
+    fontWeight: '700',
+    color: colors.muted,
+    textAlign: 'center',
+    opacity: 0.8,
   },
 });

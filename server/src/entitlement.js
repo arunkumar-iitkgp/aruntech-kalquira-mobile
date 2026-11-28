@@ -70,43 +70,11 @@ const clampNumber = (value, min, max, fallback) => {
   return Math.min(max, Math.max(min, Math.round(number)));
 };
 
-const normaliseClass = (value) => {
-  if (value === 'nursery') return 'nursery';
-  const grade = Number(value);
-  return Number.isInteger(grade) && grade >= 1 && grade <= 5 ? grade : 1;
-};
-
 /** A single-class purchase opens one numbered class, or Nursery. */
 const normaliseSingleGrade = (value) => {
   if (value === 'nursery') return 'nursery';
   const grade = Number(value);
   return CLASS_GRADES.includes(grade) ? grade : null;
-};
-
-const normaliseProfile = (raw, index) => {
-  if (!raw || typeof raw !== 'object') return null;
-  const id = typeof raw.id === 'string' ? raw.id.trim().slice(0, 80) : '';
-  if (!id) return null;
-  const name = typeof raw.name === 'string' ? raw.name.trim().slice(0, 24) : '';
-  return {
-    id,
-    name: name || `Child ${index + 1}`,
-    class: normaliseClass(raw.class ?? raw.grade),
-  };
-};
-
-export const normaliseProfiles = (raw) => {
-  if (!Array.isArray(raw)) return [];
-  const clean = [];
-  // Walk the whole list until MAX_PROFILES valid profiles are collected: a
-  // malformed entry must not eat one of the child slots. The bound stops a
-  // pathological array from costing more than a few iterations.
-  for (const entry of raw.slice(0, MAX_PROFILES * 4)) {
-    const profile = normaliseProfile(entry, clean.length);
-    if (profile) clean.push(profile);
-    if (clean.length >= MAX_PROFILES) break;
-  }
-  return clean;
 };
 
 const emptyAllowance = (at = Date.now()) => ({
@@ -131,7 +99,6 @@ const allowanceFor = (record, at) => {
 
 const newRecord = (uid, at, overrides = {}) => ({
   uid,
-  profiles: [],
   plan: PLAN.FREE,
   status: 'active',
   classes: [...CLASS_GRADES],
@@ -301,7 +268,6 @@ export function resolve(record, at = Date.now()) {
 
   return {
     uid: record.uid,
-    profiles: normaliseProfiles(record.profiles),
     plan,
     planLabel: PLAN_LABEL[plan] ?? plan,
     status,
@@ -341,9 +307,13 @@ export function resolve(record, at = Date.now()) {
 }
 
 const mergeResolved = (record, at = Date.now()) => {
+  // Child names and classes are device-only. A record written by an older
+  // build may still carry the legacy `profiles` field; dropping it here means
+  // the next write erases it from Firestore instead of carrying it forward.
+  const { profiles: _legacyProfiles, ...stored } = record;
   const next = resolve(record, at);
   return {
-    ...record,
+    ...stored,
     ...next,
     updatedAt: iso(at),
   };
@@ -476,7 +446,6 @@ export async function ensureEntitlement({ uid, email = null, owner = false, clai
             ],
           })
         : recordFromLegacyClaims(uid, claims, at);
-    if (owner) record.profiles = normaliseProfiles(record.profiles);
     // Persist the address the account signs in with. It used to be attached
     // only to the returned object, so support could never see it.
     if (email && record.email !== email) record.email = email;
@@ -778,22 +747,6 @@ export async function consumeAllowance(uid, key) {
   });
   if (consumed) await forgetEntitlement(uid);
   return result;
-}
-
-export async function syncProfiles(uid, profiles) {
-  const at = Date.now();
-  const clean = normaliseProfiles(profiles);
-  const ref = refFor(uid);
-  const synced = await db().runTransaction(async (tx) => {
-    const snapshot = await tx.get(ref);
-    if (!snapshot.exists) return null;
-    const record = snapshot.data();
-    record.profiles = clean;
-    record.lastVerifiedAt = iso(at);
-    return writeResolved(tx, ref, record, at);
-  });
-  await forgetEntitlement(uid);
-  return synced;
 }
 
 /** Owner grant: family or lifetime by default, or a single class. */

@@ -4,8 +4,14 @@
  * machine (Node) rather than on Cloudflare.
  *
  * Values come from, in order: the real environment, `server/.env`, then
- * `server/.dev.vars`. A service-account *file* is inlined into
- * FIREBASE_SERVICE_ACCOUNT_JSON, which is what the Worker bindings use.
+ * `server/.dev.vars`. A service-account *file* is inlined into the matching
+ * JSON binding, which is what the Worker modules read.
+ *
+ * The recommended local pattern is to keep key material in JSON files OUTSIDE
+ * the repository and point to them with `*_FILE` variables, instead of pasting
+ * a multiline JSON private key into `.env` (which the line-based parser above
+ * cannot read). The Worker itself cannot read files; production secrets live in
+ * Cloudflare, never here.
  */
 import fs from 'node:fs';
 import path from 'node:path';
@@ -45,9 +51,27 @@ for (const [key, value] of Object.entries(local)) {
   if (process.env[key] === undefined) process.env[key] = value;
 }
 
-const credentialFile = process.env.GOOGLE_APPLICATION_CREDENTIALS;
-if (!process.env.FIREBASE_SERVICE_ACCOUNT_JSON && credentialFile) {
-  process.env.FIREBASE_SERVICE_ACCOUNT_JSON = fs.readFileSync(credentialFile, 'utf8');
+/**
+ * Inline a service-account JSON file into the binding the code expects. The
+ * established `GOOGLE_APPLICATION_CREDENTIALS` name still works; the `*_FILE`
+ * aliases make it explicit that the value is a path, not JSON.
+ */
+const JSON_FILE_BINDINGS = [
+  ['FIREBASE_SERVICE_ACCOUNT_JSON', 'FIREBASE_SERVICE_ACCOUNT_JSON_FILE'],
+  ['FIREBASE_SERVICE_ACCOUNT_JSON', 'GOOGLE_APPLICATION_CREDENTIALS'],
+  ['GOOGLE_PLAY_SERVICE_ACCOUNT_JSON', 'GOOGLE_PLAY_SERVICE_ACCOUNT_JSON_FILE'],
+];
+
+for (const [binding, fileVariable] of JSON_FILE_BINDINGS) {
+  const file = process.env[fileVariable];
+  if (process.env[binding] || !file) continue;
+  try {
+    process.env[binding] = fs.readFileSync(file, 'utf8');
+  } catch {
+    // Do not print the path or file contents: a missing key should fail when
+    // the binding is used, with the same message as a Worker misconfiguration.
+    console.error(`[secrets] ${fileVariable} is set but its file could not be read.`);
+  }
 }
 
 if (!process.env.FIREBASE_PROJECT_ID) {

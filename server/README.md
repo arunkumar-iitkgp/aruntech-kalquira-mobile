@@ -224,7 +224,7 @@ POST /api/parent/pin/reset/request   -> { sent, email, expiresAt }
 POST /api/parent/pin/reset/confirm   { code, pin }
 ```
 
-Set these on the host (or in `server/.env`):
+Set these as Worker secrets in production (and in `server/.dev.vars` locally):
 
 ```
 RESEND_API_KEY=re_...
@@ -419,14 +419,17 @@ access or individual classes without a purchase.
 ```bash
 cd server
 npm install
-cp .env.example .env      # then fill it in
-npm start                 # http://localhost:4000/health
+cp .dev.vars.example .dev.vars   # then fill in the local secrets
+npm run dev                       # wrangler dev, http://localhost:8787/health
 ```
 
-Set `GOOGLE_APPLICATION_CREDENTIALS` to the downloaded
-`kidsplay-a7433-firebase-adminsdk-*.json` path. Do **not** copy that file into
-the repo or the app. `server/.env` is gitignored; add the service-account path
-to it (or your shell) before granting anything.
+Set `GOOGLE_APPLICATION_CREDENTIALS` (or `FIREBASE_SERVICE_ACCOUNT_JSON_FILE`)
+to the downloaded `kidsplay-a7433-firebase-adminsdk-*.json` path. Do **not**
+copy that file into the repo or the app — keep it in a non-synced folder
+outside the checkout. `server/.env` and `server/.dev.vars` are gitignored; add
+the path to `server/.env` (or your shell) before running the owner CLI. The
+optional `GOOGLE_PLAY_SERVICE_ACCOUNT_JSON_FILE` works the same way for the
+Play key, and is safer than pasting multiline JSON into `.env`.
 
 ## 2. Grant access without any payment (works today)
 
@@ -494,8 +497,8 @@ The same operations remain available from the CLI in section 2.
 | `GET /api/admin/users` | owner only | every account with its classes and request state |
 | `POST /api/admin/grant` | owner only | grant full access, or one class when `grade` is passed |
 | `POST /api/admin/revoke` | owner only | remove one class, or all when no class is passed |
-| `POST /api/push/register` | owner only | register the owner's device for request alerts |
-| `POST /api/push/unregister` | owner only | stop alerts on that device (sign-out) |
+| `POST /api/push/register` | signed-in user | register this device for service/owner alerts |
+| `POST /api/push/unregister` | signed-in user | stop alerts on that device (sign-out); only the token it registered |
 | `GET /api/push/devices` | owner only | number of registered owner devices |
 | `POST /api/push/test` | owner only | send a real test alert to every registered owner device |
 | `GET /api/parent/pin/status` | signed-in user | whether a parent PIN exists and whether the gate is locked |
@@ -504,6 +507,8 @@ The same operations remain available from the CLI in section 2.
 | `POST /api/parent/pin/change` | signed-in user | replace a known PIN (old PIN required) |
 | `POST /api/parent/pin/reset/request` | signed-in user | email a 6-digit reset code to the verified address |
 | `POST /api/parent/pin/reset/confirm` | signed-in user | validate the code and set the new PIN |
+| `POST /api/consent` | signed-in user | store the consent receipt (notice version, scope, time) |
+| `GET /api/consent` | signed-in user | read back this account's consent receipt (access request) |
 
 ## 2b. Cloud test series
 
@@ -566,7 +571,10 @@ unsigned pack.
    Service accounts → create one, add a JSON key. Then Play Console → Users and
    permissions → invite that service-account email and allow it to view
    financial data (or grant *Admin* for the one app).
-3. **Set the server variables** (host environment or `server/.env`):
+3. **Set the server variables.** In production the JSON is a Cloudflare Worker
+   secret (`npx wrangler secret put GOOGLE_PLAY_SERVICE_ACCOUNT_JSON`, one
+   line); locally it goes in `server/.dev.vars`, or point the owner CLI at the
+   key file with `GOOGLE_PLAY_SERVICE_ACCOUNT_JSON_FILE`:
 
    ```
    GOOGLE_PLAY_SERVICE_ACCOUNT_JSON={"type":"service_account",...}
@@ -574,8 +582,9 @@ unsigned pack.
    ACCESS_DAYS=365
    ```
 
-   The JSON goes on **one line**. Nothing Play-related is compiled into the app:
-   the device never holds a Play API key.
+   `GOOGLE_PLAY_PACKAGE_NAME` and `ACCESS_DAYS` are non-secret `vars` in
+   `wrangler.jsonc`. Nothing Play-related is compiled into the app: the device
+   never holds a Play API key.
 4. **Deploy and check** `GET /health` answers `{"ok":true,"store":"google-play"}`.
 5. **Test.** Upload a signed `.aab` to Closed Testing, add your Google account
    as a tester, install from the Play link and buy with a test card (or a
@@ -723,8 +732,10 @@ Delete). Nothing in this repository deploys to Vercel any more.
 - The service-account key grants full control of the Firebase project. It lives
   in `server/` environment variables only — never in `app.json`, `extra`, or a
   committed file. `*adminsdk*.json` is in `.gitignore`.
-- The Play Developer API service account belongs in `server/.env` only. It can
-  read purchases; it must never be added to `EXPO_PUBLIC_*` or the app bundle.
+- The Play Developer API service account belongs in a Cloudflare Worker secret
+  in production (and in `server/.dev.vars` / a `*_FILE` path locally) only. It
+  can read purchases; it must never be added to `EXPO_PUBLIC_*` or the app
+  bundle.
 - Every grant path asks Google Play about the purchase token before touching the
   claim, and a receipt is bound to the signed-in account through
   `obfuscatedAccountId`.
@@ -755,7 +766,7 @@ Cached data and TTLs:
 
 | Key | TTL | Invalidated by |
 | --- | --- | --- |
-| `entitlement:<uid>` | 5 s | every entitlement write (grant, revoke, consume, profiles, PIN-free routes) |
+| `entitlement:<uid>` | 5 s | every entitlement write (grant, revoke, consume, PIN-free routes) |
 | `papers:list:<grade>` | 60 s | `POST /api/admin/content/publish` |
 | `papers:paper:<id>` | 5 min | `POST /api/admin/content/publish` |
 

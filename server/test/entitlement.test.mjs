@@ -8,8 +8,6 @@ import {
   CLASS_GRADES,
   entitledToClass,
   istDateKey,
-  MAX_PROFILES,
-  normaliseProfiles,
   PLAN,
   resolve,
   TRIAL_DAYS,
@@ -185,22 +183,18 @@ test('a blocked account is locked even with a lifetime purchase', () => {
   assert.equal(entitledToClass(resolved, 1), false);
 });
 
-test('child profiles are capped and malformed entries dropped', () => {
-  const profiles = normaliseProfiles([
-    { id: 'a', name: 'Aarav', class: 2 },
-    { id: '', name: 'broken' },
-    null,
-    { id: 'b', name: 'B', class: 'nursery' },
-    { id: 'c', name: 'C', class: 9 },
-    { id: 'd', name: 'D', class: 4 },
-  ]);
-  assert.equal(profiles.length, MAX_PROFILES);
-  assert.deepEqual(
-    profiles.map((profile) => profile.id),
-    ['a', 'b', 'c'],
+test('a resolved entitlement never carries child profile data', () => {
+  // Child names/classes are device-only. A record written by an older build
+  // may still have a `profiles` field; resolving it must not pass it on.
+  const resolved = resolve(
+    baseRecord({
+      profiles: [{ id: 'c_1', name: 'Aarav', class: 2 }],
+      plan: PLAN.FAMILY,
+      expiresAt: iso(NOW + DAY),
+    }),
+    NOW,
   );
-  // An unknown class falls back to Class 1 rather than leaking a bad value.
-  assert.equal(profiles[2].class, 1);
+  assert.equal('profiles' in resolved, false);
 });
 
 test('an offline pack signature is bound to its payload', () => {
@@ -212,7 +206,9 @@ test('an offline pack signature is bound to its payload', () => {
     contentHash: 'hash',
     issuedAt: NOW,
     serverTime: NOW,
-    expiresAt: NOW + 7 * DAY,
+    // Relative to real time: a fixed NOW would make this "not expired"
+    // assertion fail once the calendar moved past NOW + 7 days.
+    expiresAt: Date.now() + 7 * DAY,
   };
   const signature = crypto
     .createHmac('sha256', 'test-signing-secret')

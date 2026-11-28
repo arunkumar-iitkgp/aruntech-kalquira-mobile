@@ -10,6 +10,7 @@ import { WidgetSync } from '@/components/WidgetSync';
 import { AuthProvider, useAuth } from '@/lib/auth';
 import { BillingProvider } from '@/lib/billing';
 import { ChildrenProvider } from '@/lib/children';
+import { syncConsent } from '@/lib/consent';
 import { EntitlementProvider } from '@/lib/entitlement';
 import { initMonitoring, setReportingEnabled } from '@/lib/monitoring';
 import { ProgressProvider } from '@/lib/progress';
@@ -43,6 +44,22 @@ function MonitoringGate() {
     initMonitoring();
     setReportingEnabled(Boolean(user));
   }, [user]);
+
+  return null;
+}
+
+/**
+ * Sends the parent's local consent receipt once per notice version (DPDP
+ * Section 6). The gate itself already ran on the sign-in screen; this only
+ * makes the acceptance verifiable on the server. It carries no child data.
+ */
+function ConsentRegistrar() {
+  const { user } = useAuth();
+  const uid = user?.uid ?? null;
+
+  useEffect(() => {
+    if (uid) void syncConsent(uid);
+  }, [uid]);
 
   return null;
 }
@@ -145,6 +162,11 @@ function RootNavigator() {
         <Stack.Protected guard={!showApp}>
           <Stack.Screen name="login" />
         </Stack.Protected>
+
+        {/* Legal pages are readable signed in or out: parents must be able to
+            read them before creating an account, and no child data is involved. */}
+        <Stack.Screen name="privacy" />
+        <Stack.Screen name="terms" />
       </Stack>
     </>
   );
@@ -159,6 +181,7 @@ export default function RootLayout() {
             <ChildrenProvider>
               <ProgressProvider>
                 <MonitoringGate />
+                <ConsentRegistrar />
                 <PushRegistrar />
                 <WidgetSync />
                 <RootNavigator />
