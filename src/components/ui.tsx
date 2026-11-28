@@ -162,8 +162,14 @@ export function Chip({ children, background }: { children: ReactNode; background
 
 export const Page = Screen;
 
-export function PageWrap({ children }: { children: ReactNode }) {
-  return <View style={pageStyles.wrap}>{children}</View>;
+export function PageWrap({
+  children,
+  style,
+}: {
+  children: ReactNode;
+  style?: StyleProp<ViewStyle>;
+}) {
+  return <View style={[pageStyles.wrap, style]}>{children}</View>;
 }
 
 export const pageStyles = StyleSheet.create({
