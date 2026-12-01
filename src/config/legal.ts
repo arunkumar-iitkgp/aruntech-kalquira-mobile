@@ -30,6 +30,11 @@ export const termsUrl = read(process.env.EXPO_PUBLIC_TERMS_URL);
 /** Support address shown to parents, e.g. support@example.com. */
 export const supportEmail = read(process.env.EXPO_PUBLIC_SUPPORT_EMAIL);
 
+/** Publisher identity shown in the app and published legal copies. */
+export const publisherName = read(process.env.EXPO_PUBLIC_PUBLISHER_NAME);
+export const publisherAddress = read(process.env.EXPO_PUBLIC_PUBLISHER_ADDRESS);
+export const publisherCity = read(process.env.EXPO_PUBLIC_PUBLISHER_CITY);
+
 /**
  * Version of the privacy notice the parent agrees to at sign-up. Bump this
  * date whenever PRIVACY_POLICY.md or the in-app notice changes materially: the
@@ -45,3 +50,4 @@ export const privacyNoticeVersion = '2026-11-29';
  */
 export const grievanceOfficerName = read(process.env.EXPO_PUBLIC_GRIEVANCE_OFFICER);
 export const grievanceOfficerEmail = supportEmail;
+export const grievanceOfficerPhone = read(process.env.EXPO_PUBLIC_GRIEVANCE_PHONE);

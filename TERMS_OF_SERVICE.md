@@ -11,13 +11,14 @@ build.
 > built into the app at **Parent tab → Terms of Service** and on the sign-in
 > screen; update `src/content/termsOfService.ts` whenever this file changes.
 
-These terms are between you (the parent or guardian) and **[Publisher legal
-name]**, the publisher of kalquira. By creating an account or using the app, you
+These terms are between you (the parent or guardian) and **ARUN KUMAR**, the
+publisher of kalquira. By creating an account or using the app, you
 accept them. If you do not agree, please do not create an account or use the app.
 
 ## 1. Who these terms are between
 
-**[Publisher legal name]**, **[registered address]**, publishes kalquira ("we",
+**ARUN KUMAR**, **FLAT NO 105, VARDHMAN HOMES, MORIVALI PADA, AMBARNATH EAST,
+NEAR GREEN CITY, AMBARNATH, Thane, Maharashtra 421501**, publishes kalquira ("we",
 "us"). You are the parent or guardian who sets up and controls the account.
 
 ## 2. Who may use kalquira
@@ -116,13 +117,14 @@ after a change means you accept the updated terms.
 ## 11. Governing law and disputes
 
 These terms are governed by the laws of India. Please contact us first at
-**[grievance email]** so we can try to resolve the issue. Courts at **[City,
-State]** have jurisdiction, without taking away any right you have to approach a
+**info.kalquira@gmail.com** so we can try to resolve the issue. Courts at
+**Thane, Maharashtra** have jurisdiction, without taking away any right you have to approach a
 consumer forum or another authority.
 
 ## 12. Contact
 
-**[Publisher legal name]**, **[registered address]**  
-Grievance / Data Protection Officer: **[name]**, **[grievance email]**,
-**[grievance phone]**  
-Support: **[support email]**
+**ARUN KUMAR**, **FLAT NO 105, VARDHMAN HOMES, MORIVALI PADA, AMBARNATH EAST,
+NEAR GREEN CITY, AMBARNATH, Thane, Maharashtra 421501**<br>
+Grievance / Data Protection Officer: **ARUN KUMAR**, **info.kalquira@gmail.com**,
+**9967779507**<br>
+Support: **info.kalquira@gmail.com**

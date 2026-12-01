@@ -1,4 +1,12 @@
-import { grievanceOfficerEmail, grievanceOfficerName, supportEmail } from '@/config/legal';
+import {
+  grievanceOfficerEmail,
+  grievanceOfficerName,
+  grievanceOfficerPhone,
+  publisherAddress,
+  publisherCity,
+  publisherName,
+  supportEmail,
+} from '@/config/legal';
 
 /**
  * Shared shape for the in-app legal screens.
@@ -30,11 +38,13 @@ export type LegalDocument = {
 };
 
 export const publisher = {
-  name: '[Publisher legal name]',
-  address: '[Registered address]',
-  city: '[City, State]',
-  grievanceOfficer: grievanceOfficerName || '[Grievance officer name]',
-  grievanceEmail: grievanceOfficerEmail || '[grievance email]',
-  grievancePhone: '[grievance phone]',
-  supportEmail: supportEmail || '[support email]',
+  name: publisherName || 'ARUN KUMAR',
+  address:
+    publisherAddress ||
+    'FLAT NO 105, VARDHMAN HOMES, MORIVALI PADA, AMBARNATH EAST, NEAR GREEN CITY, AMBARNATH, Thane, Maharashtra 421501',
+  city: publisherCity || 'Thane, Maharashtra',
+  grievanceOfficer: grievanceOfficerName || 'ARUN KUMAR',
+  grievanceEmail: grievanceOfficerEmail || 'info.kalquira@gmail.com',
+  grievancePhone: grievanceOfficerPhone || '9967779507',
+  supportEmail: supportEmail || 'info.kalquira@gmail.com',
 } as const;

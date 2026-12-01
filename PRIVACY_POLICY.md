@@ -20,14 +20,15 @@ controlled by a parent or guardian.
 
 ## 1. Who we are
 
-**[Publisher legal name]**, **[registered address]**, publishes kalquira ("we",
+**ARUN KUMAR**, **FLAT NO 105, VARDHMAN HOMES, MORIVALI PADA, AMBARNATH EAST,
+NEAR GREEN CITY, AMBARNATH, Thane, Maharashtra 421501**, publishes kalquira ("we",
 "us"). For India's Digital Personal Data Protection Act, 2023 (DPDP Act), we are
 the **Data Fiduciary** for the parent's account data.
 
-- **Grievance / Data Protection Officer:** **[name]**
-- **Email:** **[grievance email]**
-- **Phone:** **[grievance phone]**
-- **Support:** **[support email]**
+- **Grievance / Data Protection Officer:** **ARUN KUMAR**
+- **Email:** **info.kalquira@gmail.com**
+- **Phone:** **9967779507**
+- **Support:** **info.kalquira@gmail.com**
 
 We aim to acknowledge a request within 7 days and respond within 30 days.
 
@@ -177,7 +178,8 @@ confirm the new notice and records a fresh consent receipt.
 
 ## 13. Contact us
 
-**[Publisher legal name]**, **[registered address]**  
-Grievance / Data Protection Officer: **[name]**, **[grievance email]**,
-**[grievance phone]**  
-Support: **[support email]**
+**ARUN KUMAR**, **FLAT NO 105, VARDHMAN HOMES, MORIVALI PADA, AMBARNATH EAST,
+NEAR GREEN CITY, AMBARNATH, Thane, Maharashtra 421501**<br>
+Grievance / Data Protection Officer: **ARUN KUMAR**, **info.kalquira@gmail.com**,
+**9967779507**<br>
+Support: **info.kalquira@gmail.com**

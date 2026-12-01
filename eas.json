@@ -15,7 +15,13 @@
       },
       "env": {
         "EXPO_PUBLIC_PAYMENT_SERVER_URL": "https://kalquira-payments.arunkumar-m20-iitkgp.workers.dev",
-        "EXPO_PUBLIC_GOOGLE_WEB_CLIENT_ID": "630725657065-0mvkrgvvrddjg683f691q30bia8gamkg.apps.googleusercontent.com"
+        "EXPO_PUBLIC_GOOGLE_WEB_CLIENT_ID": "630725657065-0mvkrgvvrddjg683f691q30bia8gamkg.apps.googleusercontent.com",
+        "EXPO_PUBLIC_PUBLISHER_NAME": "ARUN KUMAR",
+        "EXPO_PUBLIC_PUBLISHER_ADDRESS": "FLAT NO 105, VARDHMAN HOMES, MORIVALI PADA, AMBARNATH EAST, NEAR GREEN CITY, AMBARNATH, Thane, Maharashtra 421501",
+        "EXPO_PUBLIC_PUBLISHER_CITY": "Thane, Maharashtra",
+        "EXPO_PUBLIC_GRIEVANCE_OFFICER": "ARUN KUMAR",
+        "EXPO_PUBLIC_GRIEVANCE_PHONE": "9967779507",
+        "EXPO_PUBLIC_SUPPORT_EMAIL": "info.kalquira@gmail.com"
       }
     },
     "production": {
@@ -25,7 +31,13 @@
       },
       "env": {
         "EXPO_PUBLIC_PAYMENT_SERVER_URL": "https://kalquira-payments.arunkumar-m20-iitkgp.workers.dev",
-        "EXPO_PUBLIC_GOOGLE_WEB_CLIENT_ID": "630725657065-0mvkrgvvrddjg683f691q30bia8gamkg.apps.googleusercontent.com"
+        "EXPO_PUBLIC_GOOGLE_WEB_CLIENT_ID": "630725657065-0mvkrgvvrddjg683f691q30bia8gamkg.apps.googleusercontent.com",
+        "EXPO_PUBLIC_PUBLISHER_NAME": "ARUN KUMAR",
+        "EXPO_PUBLIC_PUBLISHER_ADDRESS": "FLAT NO 105, VARDHMAN HOMES, MORIVALI PADA, AMBARNATH EAST, NEAR GREEN CITY, AMBARNATH, Thane, Maharashtra 421501",
+        "EXPO_PUBLIC_PUBLISHER_CITY": "Thane, Maharashtra",
+        "EXPO_PUBLIC_GRIEVANCE_OFFICER": "ARUN KUMAR",
+        "EXPO_PUBLIC_GRIEVANCE_PHONE": "9967779507",
+        "EXPO_PUBLIC_SUPPORT_EMAIL": "info.kalquira@gmail.com"
       }
     }
   },
