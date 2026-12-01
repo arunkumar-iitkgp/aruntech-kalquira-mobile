@@ -14,9 +14,23 @@
       "head_sampling_rate": 1
     }
   },
+  // ADMIN_KV stores the Maintenance Mode switch (key `maintenance-mode`) and the
+  // sanitized security/error log the System Health screen reads. Without it the
+  // switch is read-only (use MAINTENANCE_MODE here) and the log covers only the
+  // current Worker instance.
+  "kv_namespaces": [
+    {
+      "binding": "ADMIN_KV",
+      "id": "d616d079c7404aaa91cc0206b2f88510"
+    }
+  ],
   "vars": {
     "ENVIRONMENT": "production",
     "APP_RELEASE": "2.0.0",
+    // Emergency switch. "true" closes normal API traffic with HTTP 503 while
+    // /health, /config, verified admin routes and payment webhooks keep working.
+    // Prefer the Admin toggle (ADMIN_KV) when it is bound; KV wins over this.
+    "MAINTENANCE_MODE": "false",
     "GOOGLE_PLAY_PACKAGE_NAME": "com.yourname.kidsplay",
     "ACCESS_DAYS": "365",
     "OFFLINE_DAYS": "7",

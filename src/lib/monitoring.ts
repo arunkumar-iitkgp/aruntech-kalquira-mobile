@@ -261,6 +261,19 @@ type HermesLike = {
   enablePromiseRejectionTracker?: (options: HermesRejectionOptions) => void;
 };
 
+/** Windows outside the app, such as a browser extension's content script. */
+const EXTENSION_ORIGIN = /(?:chrome|moz|safari-web|ms-browser)-extension:\/\//i;
+
+/**
+ * A page's global handlers also see failures thrown by browser extensions that
+ * inject scripts into it. Those are not app bugs, so they stay out of the
+ * console and the error dashboard instead of drowning the real events.
+ */
+const fromExtension = (value: unknown) => {
+  const text = value instanceof Error ? `${value.stack ?? ''}\n${value.message}` : String(value ?? '');
+  return EXTENSION_ORIGIN.test(text);
+};
+
 /**
  * Installs the app-wide handlers. Exceptions still reach the previous handler,
  * so the red box in development and the native crash path are unchanged.
@@ -288,6 +301,7 @@ export function initMonitoring() {
   if (target.addEventListener) {
     target.addEventListener('unhandledrejection', (event) => {
       const reason = (event as { reason?: unknown })?.reason;
+      if (fromExtension(reason)) return;
       reportError(reason ?? 'Unhandled promise rejection', {
         severity: 'error',
         source: 'unhandled-rejection',

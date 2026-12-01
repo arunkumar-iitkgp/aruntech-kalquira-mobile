@@ -1,3 +1,4 @@
+import { detectMaintenanceResponse } from '@/lib/maintenance';
 import { reportError } from '@/lib/monitoring';
 
 /**
@@ -164,6 +165,10 @@ export async function fetchWithTimeout(
 
   try {
     const response = await fetch(input, { ...init, signal: controller.signal });
+
+    // A 503 that says `maintenance: true` is the Worker's maintenance window:
+    // the gate needs to know even on a screen that never checks `/config`.
+    detectMaintenanceResponse(response);
 
     // 5xx and throttling/upstream timeouts are unexpected; 4xx is a normal
     // answer the caller already handles (sign-in needed, validation, missing).

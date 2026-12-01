@@ -6,6 +6,7 @@ import { configure } from '../src/lib/config.js';
 import { cached, invalidate } from '../src/lib/cache.js';
 import {
   CLASS_GRADES,
+  assertPurchaseTokenOwner,
   entitledToClass,
   istDateKey,
   PLAN,
@@ -15,6 +16,21 @@ import {
 
 const DAY = 24 * 60 * 60 * 1000;
 const NOW = Date.parse('2026-11-21T12:00:00Z');
+
+test('a purchase token cannot be claimed by a second account', () => {
+  // A receipt with no link yet, or the same account re-verifying, is fine.
+  assert.doesNotThrow(() => assertPurchaseTokenOwner('user-1', null));
+  assert.doesNotThrow(() => assertPurchaseTokenOwner('user-1', { uid: 'user-1' }));
+
+  // Any other account is refused with a clear, non-retryable conflict.
+  assert.throws(
+    () => assertPurchaseTokenOwner('user-2', { uid: 'user-1' }),
+    (error) =>
+      error?.status === 409 &&
+      error?.code === 'purchase_linked' &&
+      /another kalquira account/.test(error.message),
+  );
+});
 const iso = (at) => new Date(at).toISOString();
 
 /** A stored entitlement document with everything switched off. */
@@ -238,24 +254,29 @@ test('an offline pack with a malformed expiry is expired', () => {
   assert.equal(verifyOfflinePack({ ...claim, signature }).expired, true);
 });
 
-test('the cache loads once for concurrent callers and invalidates', async () => {
+test('the cache never shares a loader between concurrent requests and invalidates', async () => {
+  // Workers ties I/O and promises to the request that created them, so two
+  // concurrent requests must not await one in-flight loader: a cancelled
+  // creator made the follower throw and `/api/admin/users` returned 500.
   configure({});
+  await invalidate('test:key');
   let loads = 0;
   const load = async () => {
     loads += 1;
+    const value = loads;
     await new Promise((done) => setTimeout(done, 10));
-    return { value: loads };
+    return { value };
   };
 
-  const [first, second] = await Promise.all([
-    cached('test:key', 60_000, load),
-    cached('test:key', 60_000, load),
-  ]);
-  assert.equal(loads, 1);
-  assert.equal(first.value, second.value);
+  await Promise.all([cached('test:key', 60_000, load), cached('test:key', 60_000, load)]);
+  assert.equal(loads, 2);
 
-  await invalidate('test:key');
   const third = await cached('test:key', 60_000, load);
   assert.equal(loads, 2);
-  assert.equal(third.value, 2);
+  assert.ok([1, 2].includes(third.value));
+
+  await invalidate('test:key');
+  const fourth = await cached('test:key', 60_000, load);
+  assert.equal(loads, 3);
+  assert.equal(fourth.value, 3);
 });

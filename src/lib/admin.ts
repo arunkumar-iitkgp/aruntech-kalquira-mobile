@@ -48,6 +48,17 @@ export type AdminUser = {
 
 export const adminConfigured = paymentServerUrl.length > 0;
 
+/** A failed admin call that kept the HTTP status, so screens can explain it. */
+export class AdminRequestError extends Error {
+  readonly status: number;
+
+  constructor(message: string, status: number) {
+    super(message);
+    this.name = 'AdminRequestError';
+    this.status = status;
+  }
+}
+
 async function adminRequest<T>(
   path: string,
   options: RequestInit = {},
@@ -91,9 +102,36 @@ async function adminRequest<T>(
     | null;
 
   if (!response.ok) {
-    throw new Error(data?.error ?? `Server error (${response.status}).`);
+    throw new AdminRequestError(
+      data?.error ?? `Server error (${response.status}).`,
+      response.status,
+    );
   }
   return data as T;
+}
+
+/**
+ * Tries the canonical `/api/admin/...` path first, then the shorter alias that
+ * older Worker builds exposed. A deployment that only routes `/api/*` to the
+ * Worker answered the alias with a 404, which is what made the health and
+ * maintenance blocks fail while Manage Users kept working.
+ */
+async function adminRequestAliased<T>(
+  paths: string[],
+  options: RequestInit = {},
+  signal?: AbortSignal,
+): Promise<T> {
+  let lastError: unknown;
+  for (const path of paths) {
+    try {
+      return await adminRequest<T>(path, options, signal);
+    } catch (error) {
+      lastError = error;
+      const missingRoute = error instanceof AdminRequestError && error.status === 404;
+      if (!missingRoute || signal?.aborted) throw error;
+    }
+  }
+  throw lastError;
 }
 
 export async function listUsers(signal?: AbortSignal): Promise<AdminUser[]> {
@@ -209,6 +247,140 @@ export async function sendPushNotification(
       method: 'POST',
       body: JSON.stringify(payload),
     },
+    signal,
+  );
+}
+
+/* ------------------------------------------------------------------ *
+ * System health + maintenance
+ * ------------------------------------------------------------------ */
+
+/** One unresolved Sentry crash group. */
+export type MonitoringIssue = {
+  id: string;
+  shortId: string | null;
+  title: string;
+  level: string;
+  count: number;
+  userCount: number;
+  lastSeen: string | null;
+  firstSeen: string | null;
+  /** App release that last produced this issue. */
+  release: string | null;
+  url: string | null;
+};
+
+export type MonitoringCounts = {
+  serverErrors: number;
+  authFailures: number;
+  webhookFailures: number;
+  total: number;
+};
+
+/** A sanitized Worker log line; never a request body or an email. */
+export type MonitoringLogEvent = {
+  at: string;
+  level: string;
+  event: string;
+  route: string | null;
+  method: string | null;
+  status: number | null;
+  summary: string | null;
+};
+
+/** Everything the System Health screen shows, from one owner-only request. */
+export type MonitoringSummary = {
+  ok: boolean;
+  generatedAt: string;
+  app: {
+    version: string | null;
+    versionCode: string | null;
+    packageName: string | null;
+    track: string;
+    buildLabel: string | null;
+    /** Android vitals deep link, or the console root when not configured. */
+    vitalsUrl: string;
+    vitalsLinkConfigured: boolean;
+    consoleUrl: string;
+    /** Android vitals numbers from the Play Developer Reporting API. */
+    reportingApi: {
+      status: 'ok' | 'not_configured' | 'unavailable';
+      configured: boolean;
+      /** Percentages as Google reports them: 0.08 means 0.08%. */
+      crashRate: number | null;
+      userPerceivedCrashRate: number | null;
+      anrRate: number | null;
+      userPerceivedAnrRate: number | null;
+      distinctUsers: number | null;
+      periodStart: string | null;
+      periodEnd: string | null;
+      /** One metric set answered and the other did not. */
+      partial?: boolean;
+      account?: 'dedicated' | 'shared';
+      error?: string;
+      hint?: string;
+    };
+  };
+  sentry: {
+    status: 'ok' | 'not_configured' | 'unavailable';
+    unresolvedCount: number | null;
+    issues: MonitoringIssue[];
+    dashboardUrl: string | null;
+    projectUrl?: string | null;
+    missingSecrets?: string[];
+    hint?: string;
+    error?: string;
+    checkedAt: string;
+  };
+  logs: {
+    configured: boolean;
+    degraded: boolean;
+    source: string;
+    windowHours: number;
+    counts: { last24h: MonitoringCounts; last7d: MonitoringCounts };
+    events: MonitoringLogEvent[];
+  };
+  maintenance: { enabled: boolean; source: string; canToggle: boolean };
+};
+
+/**
+ * Sentry counts, the Play vitals link and the Worker error log in one read.
+ * Owner-only on the server; no secret or child data travels to the device.
+ */
+export async function getMonitoringSummary(signal?: AbortSignal): Promise<MonitoringSummary> {
+  return adminRequestAliased<MonitoringSummary>(
+    ['/api/admin/monitoring-summary', '/admin/monitoring-summary'],
+    {},
+    signal,
+  );
+}
+
+/** Whether traffic is currently halted, and whether this Worker can toggle it. */
+export type MaintenanceState = {
+  maintenance: boolean;
+  source: string;
+  canToggle: boolean;
+  storeAvailable: boolean;
+  message: string;
+  retryAfterSeconds: number;
+};
+
+export async function getMaintenanceState(signal?: AbortSignal): Promise<MaintenanceState> {
+  return adminRequestAliased<MaintenanceState>(
+    ['/api/admin/maintenance', '/admin/maintenance'],
+    {},
+    signal,
+  );
+}
+
+/** Emergency switch: ON refuses every non-admin API call with a 503. */
+export async function setMaintenanceMode(
+  enabled: boolean,
+  signal?: AbortSignal,
+): Promise<MaintenanceState> {
+  return adminRequestAliased<MaintenanceState>(
+    ['/api/admin/maintenance', '/admin/maintenance'],
+    { method: 'POST', body: JSON.stringify({ enabled }) },
     signal,
   );
 }

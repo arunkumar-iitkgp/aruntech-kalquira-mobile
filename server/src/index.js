@@ -23,7 +23,16 @@ import { cached, cacheStats, invalidate } from './lib/cache.js';
 import { AuthError, deleteUser, findUser, getUser, listUsers, verifyIdToken } from './lib/firebaseAuth.js';
 import { configure, isOwnerEmail, optionalBinding } from './lib/config.js';
 import { HttpError } from './lib/errors.js';
+import { attachEventScheduler, recordServerEvent } from './lib/eventStore.js';
+import { appReleaseInfo, fallbackMonitoringSummary, getMonitoringSummary } from './lib/health.js';
 import { bearerToken, errorResponse, html, json, noStore, queryParam, readJson } from './lib/http.js';
+import {
+  maintenanceResponse,
+  MAINTENANCE_MESSAGE,
+  RETRY_AFTER_SECONDS,
+  readMaintenance,
+  setMaintenance,
+} from './lib/maintenance.js';
 import { captureException, logRequest, monitoringStats } from './lib/monitoring.js';
 import { allow } from './lib/rateLimit.js';
 import { logSecurityEvent, securityEventFor } from './lib/security.js';
@@ -126,26 +135,52 @@ function handled(fallback, handler) {
         // A 5xx is still a server fault (Firestore, Google, configuration) and
         // belongs in the error dashboard; 4xx is the caller's problem.
         if (error.status >= 500) {
-          captureException(error, {
-            route: new URL(request.url).pathname,
-            method: request.method,
-            status: error.status,
-          });
+          reportServerFault(request, error, error.status);
         } else {
           logRejectedRequest(request, error.status, error.code);
         }
         return errorResponse(error);
       }
       // An unexpected failure: capture the stack with the route that hit it.
-      const eventId = captureException(error, {
-        route: new URL(request.url).pathname,
-        method: request.method,
-        status: 500,
-        message: fallback,
-      });
+      const eventId = reportServerFault(request, error, 500);
       return json({ error: fallback, eventId }, 500);
     }
   };
+}
+
+/**
+ * Reports one 5xx: the Sentry/log capture, plus the sanitized entry the Admin
+ * dashboard reads. The event store already redacts, and the caller's error
+ * message never includes a request body.
+ */
+function reportServerFault(request, error, status) {
+  const route = new URL(request.url).pathname;
+  const eventId = captureException(error, { route, method: request.method, status });
+  recordServerEvent({
+    level: 'error',
+    event: 'server_error',
+    route,
+    method: request.method,
+    status,
+    message: error?.message ?? 'request failed',
+  });
+  return eventId;
+}
+
+/**
+ * Structured, privacy-safe audit line for one owner action. The target account
+ * is identified by its opaque uid only; no email, child profile or payment
+ * payload is written.
+ */
+function auditOwnerAction(request, owner, event, detail = {}) {
+  logSecurityEvent(event, {
+    level: 'info',
+    route: new URL(request.url).pathname,
+    method: request.method,
+    status: 200,
+    uid: detail.uid ?? null,
+    detail: { by: owner?.uid ?? null, ...detail },
+  });
 }
 
 /**
@@ -200,6 +235,27 @@ router.get('/health', () =>
     runtime: 'cloudflare-workers',
   }),
 );
+
+/**
+ * Public maintenance status. The app checks this at launch, and it stays
+ * reachable while the rest of the API is closed for a patch.
+ */
+router.get('/config', async () => {
+  // This route stays up during an incident, so a config read failure must not
+  // turn it into a 503 that hides the app's maintenance screen.
+  const maintenance = await readMaintenance().catch(() => ({ enabled: false }));
+  const app = appReleaseInfo();
+  return noStore(
+    json({
+      ok: true,
+      maintenance: maintenance.enabled,
+      message: maintenance.enabled ? MAINTENANCE_MESSAGE : null,
+      retryAfterSeconds: RETRY_AFTER_SECONDS,
+      version: app.version,
+      build: app.buildLabel,
+    }),
+  );
+});
 
 /** Operational counters are for the owner, not the public internet. */
 router.get(
@@ -266,6 +322,87 @@ router.get(
     return json({ users });
   }),
 );
+
+/* ------------------------------------------------------------------ *
+ * System health + maintenance (owner only)
+ * ------------------------------------------------------------------ */
+
+/**
+ * One read for the Admin's System Health screen: Sentry issues, the Play
+ * vitals link and the Worker's sanitized error log. Same owner check as the
+ * account listing, so a parent token gets 403 here too. No secret ever leaves
+ * the Worker — only counts, titles, timestamps and links.
+ */
+const monitoringSummary = handled(
+  'Could not load the monitoring summary.',
+  async (request) => {
+    await requireOwner(request);
+    let summary;
+    try {
+      summary = await getMonitoringSummary();
+    } catch (error) {
+      // A bug here must not blank the owner's dashboard: answer 200 with a
+      // payload that explains each source instead of a generic 500.
+      console.error('[health] summary failed', error?.message ?? error);
+      summary = fallbackMonitoringSummary();
+    }
+    return noStore(json(summary));
+  },
+);
+router.get('/admin/monitoring-summary', monitoringSummary);
+router.get('/api/admin/monitoring-summary', monitoringSummary);
+
+/** Current maintenance flag, and whether this Worker can toggle it. */
+const maintenanceStatus = handled(
+  'Could not read the maintenance mode.',
+  async (request) => {
+    await requireOwner(request);
+    const status = await readMaintenance();
+    return noStore(
+      json({
+        ok: true,
+        maintenance: status.enabled,
+        source: status.source,
+        canToggle: status.canToggle,
+        storeAvailable: status.storeAvailable,
+        message: MAINTENANCE_MESSAGE,
+        retryAfterSeconds: RETRY_AFTER_SECONDS,
+      }),
+    );
+  },
+);
+router.get('/admin/maintenance', maintenanceStatus);
+router.get('/api/admin/maintenance', maintenanceStatus);
+
+/** Emergency switch: halts every non-admin API route with a 503. */
+const maintenanceToggle = handled(
+  'Could not change the maintenance mode.',
+  async (request) => {
+    const owner = await requireOwner(request);
+    const body = await readJson(request);
+    if (typeof body.enabled !== 'boolean') {
+      throw new HttpError('Pass `enabled` as true or false.', 400);
+    }
+    const status = await setMaintenance(body.enabled);
+    auditOwnerAction(request, owner, 'maintenance_toggled', {
+      enabled: Boolean(status.enabled),
+      source: status.source,
+    });
+    return noStore(
+      json({
+        ok: true,
+        maintenance: status.enabled,
+        source: status.source,
+        canToggle: status.canToggle,
+        storeAvailable: status.storeAvailable,
+        message: MAINTENANCE_MESSAGE,
+        retryAfterSeconds: RETRY_AFTER_SECONDS,
+      }),
+    );
+  },
+);
+router.post('/admin/maintenance', maintenanceToggle);
+router.post('/api/admin/maintenance', maintenanceToggle);
 
 /* ------------------------------------------------------------------ *
  * Access requests + account deletion
@@ -508,7 +645,7 @@ router.post(
       throw new HttpError('A valid device push token is required.', 400);
     }
     const owner = isOwnerEmail(user.email);
-    const devices = await addPushToken(token, {
+    await addPushToken(token, {
       platform: typeof platform === 'string' ? platform.slice(0, 32) : 'unknown',
       uid: user.uid,
       email: user.email ?? null,
@@ -516,7 +653,7 @@ router.post(
       appVersion: typeof appVersion === 'string' ? appVersion.slice(0, 40) : null,
       lastOpenedAt: Date.now(),
     });
-    return json({ ok: true, devices, isOwner: owner });
+    return json({ ok: true, isOwner: owner });
   }),
 );
 
@@ -634,7 +771,7 @@ router.post(
 router.post(
   '/api/admin/approve',
   handled('Could not approve that account.', async (request) => {
-    await requireOwner(request);
+    const owner = await requireOwner(request);
     const { email, uid, grade, plan } = await readJson(request);
     if (!email && !uid) throw new HttpError('Pass the account to approve.', 400);
 
@@ -653,6 +790,11 @@ router.post(
       : await grantOwnerPlan(user.uid, { plan: PLAN.SINGLE, grade: chosen });
     await setAccessRequest(user.uid, null);
     await forgetAdminUsers();
+    auditOwnerAction(request, owner, 'admin_access_approved', {
+      uid: user.uid,
+      plan: result.plan,
+      grade: wantsFull ? null : chosen,
+    });
     return json({ ok: true, plan: result.plan, status: result.status });
   }),
 );
@@ -672,6 +814,7 @@ router.post(
       by: owner.email ?? null,
     });
     await forgetAdminUsers();
+    auditOwnerAction(request, owner, 'admin_access_denied', { uid: user.uid });
     return json({ ok: true, ...result });
   }),
 );
@@ -680,7 +823,7 @@ router.post(
 router.post(
   '/api/admin/grant',
   handled('Could not find that account.', async (request) => {
-    await requireOwner(request);
+    const owner = await requireOwner(request);
     const { email, grade, days, plan } = await readJson(request);
     if (!email) throw new HttpError('Enter the email to unlock.', 400);
 
@@ -707,6 +850,12 @@ router.post(
       days: Number(days) || 365,
     });
     await forgetAdminUsers();
+    auditOwnerAction(request, owner, 'admin_access_granted', {
+      uid: user.uid,
+      plan: result.plan,
+      grade: gradeNumber,
+      days: Number(days) || 365,
+    });
     return json({ ok: true, plan: result.plan, status: result.status, ...adminView(result) });
   }),
 );
@@ -715,7 +864,7 @@ router.post(
 router.post(
   '/api/admin/revoke',
   handled('Could not find that account.', async (request) => {
-    await requireOwner(request);
+    const owner = await requireOwner(request);
     const { email, grade } = await readJson(request);
     if (!email) throw new HttpError('Enter the email to revoke.', 400);
 
@@ -731,6 +880,10 @@ router.post(
     const user = await findUser(email);
     const result = await revokeAccess(user.uid, { grade: gradeNumber });
     await forgetAdminUsers();
+    auditOwnerAction(request, owner, 'admin_access_revoked', {
+      uid: user.uid,
+      grade: gradeNumber ?? null,
+    });
     return json({ ok: true, plan: result?.plan ?? PLAN.FREE, ...adminView(result) });
   }),
 );
@@ -1076,9 +1229,30 @@ const allowedOrigins = () =>
       .filter(Boolean),
   );
 
+/**
+ * `npx expo start --web` and local dashboards run on a loopback origin. Without
+ * this, the browser blocks every response as a CORS failure even though the
+ * Worker answered, which surfaced as “No internet connection” in the app.
+ * Loopback origins only exist on the viewer's own machine and still need a
+ * Firebase token, so allowing them does not widen access.
+ */
+const LOOPBACK_HOSTS = new Set(['localhost', '127.0.0.1', '::1', '[::1]']);
+const isLoopbackOrigin = (origin) => {
+  try {
+    const url = new URL(origin);
+    return (
+      (url.protocol === 'http:' || url.protocol === 'https:') &&
+      LOOPBACK_HOSTS.has(url.hostname)
+    );
+  } catch {
+    return false;
+  }
+};
+
 const corsFor = (request) => {
   const origin = request.headers.get('origin');
-  if (!origin || !allowedOrigins().has(origin)) return {};
+  if (!origin) return {};
+  if (!allowedOrigins().has(origin) && !isLoopbackOrigin(origin)) return {};
   return {
     'Access-Control-Allow-Origin': origin,
     'Access-Control-Allow-Headers': 'Content-Type, Authorization',
@@ -1093,6 +1267,32 @@ const withCors = (request, response) => {
   return new Response(response.body, { status: response.status, headers });
 };
 
+/** Routes that stay up while maintenance mode is on. */
+const MAINTENANCE_BYPASS = new Set(['/health', '/config']);
+
+/** The Admin page shell and every admin API route. Data still needs an owner token. */
+const isAdminRoute = (path) =>
+  path === '/admin' || path.startsWith('/admin/') || path.startsWith('/api/admin/');
+
+/**
+ * Payment webhooks keep working during maintenance on purpose: a parent who
+ * has already paid must not lose the purchase, and Razorpay/Play retries are
+ * not guaranteed to survive a patch. Each route verifies its own signature
+ * before it writes anything.
+ */
+const isWebhookRoute = (path) =>
+  path === '/api/webhooks/razorpay' || path === '/api/rtdn';
+
+/** True only for a valid Firebase ID token belonging to an owner email. */
+async function isVerifiedOwner(request) {
+  try {
+    await requireOwner(request);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 export default {
   /**
    * Worker entry point. Every request is configured from `env` first, so a
@@ -1101,6 +1301,8 @@ export default {
   async fetch(request, env, ctx) {
     configure(env);
     attachWaitUntil(request, ctx);
+    // Lets the sanitized security/error log reach KV after the response.
+    attachEventScheduler(ctx);
     const startedAt = Date.now();
 
     if (request.method === 'OPTIONS') {
@@ -1108,6 +1310,26 @@ export default {
         status: 204,
         headers: { ...corsFor(request), 'Access-Control-Max-Age': '86400' },
       });
+    }
+
+    // Maintenance gate: first thing after CORS, so a patch can close normal
+    // traffic instantly. A KV read failure falls back to the environment flag.
+    const path = new URL(request.url).pathname;
+    if (!MAINTENANCE_BYPASS.has(path) && !isWebhookRoute(path)) {
+      const maintenance = await readMaintenance().catch(() => ({ enabled: false }));
+      if (maintenance.enabled) {
+        const allowed = isAdminRoute(path) && (await isVerifiedOwner(request));
+        if (!allowed) {
+          logRequest({
+            method: request.method,
+            path,
+            status: 503,
+            durationMs: Date.now() - startedAt,
+            cache: cacheStats(),
+          });
+          return withCors(request, maintenanceResponse());
+        }
+      }
     }
 
     try {
@@ -1122,12 +1344,7 @@ export default {
       });
       return final;
     } catch (error) {
-      captureException(error, {
-        route: new URL(request.url).pathname,
-        method: request.method,
-        status: 500,
-        durationMs: Date.now() - startedAt,
-      });
+      reportServerFault(request, error, 500);
       return withCors(request, errorResponse(error));
     }
   },

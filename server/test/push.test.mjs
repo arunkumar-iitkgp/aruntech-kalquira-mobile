@@ -18,12 +18,15 @@ const NOW = Date.parse('2026-11-22T12:00:00Z');
 /** A Firestore-shaped collection that records writes and deletions. */
 function fakeStore(initial = []) {
   const docs = new Map(initial.map((device) => [device.id ?? deviceId(device.token), device]));
-  const state = { deleted: [], writes: [] };
+  const state = { deleted: [], writes: [], reads: 0 };
 
   const collection = {
-    get: async () => ({
-      docs: [...docs.entries()].map(([id, device]) => ({ id, data: () => device })),
-    }),
+    get: async () => {
+      state.reads += 1;
+      return {
+        docs: [...docs.entries()].map(([id, device]) => ({ id, data: () => device })),
+      };
+    },
     doc: (id) => ({
       set: async (data, options) => {
         state.writes.push({ id, data, options });
@@ -225,14 +228,16 @@ test('FCM error classification prunes dead tokens but not bad payloads', () => {
 test('a token is stored with the account and platform that registered it', async () => {
   const store = fakeStore();
 
-  const count = await addPushToken('tok-a', {
+  const saved = await addPushToken('tok-a', {
     platform: 'android',
     uid: 'owner-1',
     email: 'Owner@Example.com',
     collection: store.collection,
   });
 
-  assert.equal(count, 1);
+  assert.equal(saved, true);
+  // Registration must not scan the whole device collection.
+  assert.equal(store.state.reads, 0);
   const [write] = store.state.writes;
   assert.equal(write.id, deviceId('tok-a'));
   assert.deepEqual(write.options, { merge: true });

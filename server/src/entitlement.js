@@ -1,5 +1,6 @@
 import crypto from 'node:crypto';
 import { cached, invalidate } from './lib/cache.js';
+import { HttpError } from './lib/errors.js';
 import { firestore } from './lib/firestore.js';
 
 /**
@@ -487,6 +488,25 @@ export async function listEntitlements() {
 }
 
 /**
+ * A verified purchase token belongs to exactly one account. Google verifies the
+ * money, but nothing in the token names a kalquira uid except the optional
+ * `obfuscatedExternalAccountId`, so without this check the same receipt could
+ * be replayed on a second account (and a later refund would only reach the
+ * last one that claimed it). The link is written inside the same transaction as
+ * the entitlement, so two concurrent claims cannot both pass.
+ */
+export function assertPurchaseTokenOwner(uid, link) {
+  const owner = link?.uid ? String(link.uid) : null;
+  if (owner && owner !== String(uid)) {
+    throw new HttpError(
+      'This purchase is already linked to another kalquira account.',
+      409,
+      'purchase_linked',
+    );
+  }
+}
+
+/**
  * Applies one verified Google Play purchase. The token is the idempotency key:
  * a retry, restore or second device updates the same record instead of adding
  * another year. `expiresAt` is always Play's date, never "now + 365" on the
@@ -513,6 +533,8 @@ export async function grantPurchase({
   const ref = refFor(uid);
   const result = await db().runTransaction(async (tx) => {
     const snapshot = await tx.get(ref);
+    const linkSnapshot = await tx.get(linkRefFor(purchaseToken));
+    assertPurchaseTokenOwner(uid, linkSnapshot.exists ? linkSnapshot.data() : null);
     const record = snapshot.exists
       ? snapshot.data()
       : newRecord(uid, at, { trial: null });
@@ -577,6 +599,10 @@ export async function applyNurseryAccess({ uid, until, source = 'play', token = 
   const ref = refFor(uid);
   const applied = await db().runTransaction(async (tx) => {
     const snapshot = await tx.get(ref);
+    if (token) {
+      const linkSnapshot = await tx.get(linkRefFor(token));
+      assertPurchaseTokenOwner(uid, linkSnapshot.exists ? linkSnapshot.data() : null);
+    }
     const record = snapshot.exists ? snapshot.data() : newRecord(uid, at);
     const untilMs = toMs(until);
     const current = toMs(record.nurseryUntil) ?? 0;

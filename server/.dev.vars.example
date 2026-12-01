@@ -47,6 +47,42 @@ RAZORPAY_WEBHOOK_SECRET=
 # to log structured errors only (local development and CI).
 SENTRY_DSN=
 
+# Sentry API credentials for Admin → System Health → "Real-time app crashes".
+# Create a user auth token with issue read access (Sentry → Settings → Auth
+# Tokens), then the org slug and the project slug. The token is used only by the
+# Worker; the app receives counts, titles and links. When any one is missing the
+# summary answers `not_configured` and the rest of the page keeps working.
+SENTRY_AUTH_TOKEN=
+SENTRY_ORG=
+SENTRY_PROJECT=
+# Optional: self-hosted Sentry base URL. Defaults to https://sentry.io.
+SENTRY_URL=
+
+# Emergency Maintenance Mode. "true" refuses every non-admin API request with
+# HTTP 503 + Retry-After while /health, /config, verified admin routes and the
+# payment webhooks stay up. Leave "false" for normal traffic. The Admin screen
+# can flip the same flag when a KV namespace is bound as ADMIN_KV (see
+# wrangler.jsonc); KV wins over this value.
+MAINTENANCE_MODE=false
+
+# Optional: make the Admin's Play Console button open Android vitals directly.
+# Copy the URL from your browser once, or provide the numeric ids Play Console
+# uses. Without these the button opens the Play Console root.
+PLAY_CONSOLE_VITALS_URL=
+PLAY_CONSOLE_DEVELOPER_ID=
+PLAY_CONSOLE_APP_ID=
+# Shown as the current build in the Admin health card (APP_RELEASE is the version).
+APP_VERSION_CODE=
+APP_RELEASE_TRACK=production
+
+# Optional dedicated read-only Play service account for the Play Developer
+# Reporting API (crash/ANR rates in the Admin's Play vitals card). Enable the
+# "Google Play Developer Reporting API" in its Google Cloud project and give the
+# account "View app information (read-only)" in Play Console. Empty falls back
+# to GOOGLE_PLAY_SERVICE_ACCOUNT_JSON; without either, the card explains that
+# the numbers are not connected and the rest of the page keeps working.
+PLAY_REPORTING_SERVICE_ACCOUNT_JSON=
+
 # Release label attached to Worker error events. Bump with package.json when
 # deploying. `ENVIRONMENT` is set in wrangler.jsonc for production.
 APP_RELEASE=

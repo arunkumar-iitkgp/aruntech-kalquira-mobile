@@ -1,7 +1,9 @@
-import { useRouter } from 'expo-router';
-import { useEffect, useState } from 'react';
+import { useFocusEffect, useRouter } from 'expo-router';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
+  Animated,
   AppState,
+  Easing,
   Image,
   ScrollView,
   Pressable,
@@ -10,6 +12,7 @@ import {
   useWindowDimensions,
   View,
 } from 'react-native';
+import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 import { freeActivitiesPerDay } from '@/config/firebase';
 import { adminConfigured, listUsers } from '@/lib/admin';
 import { ACTIVITIES, CLASS_ACTIVITIES, type ActivityId } from '@/data/activities';
@@ -23,10 +26,29 @@ import { getActivityRecord, useProgress } from '@/lib/progress';
 import { subscribeToPushEvents } from '@/lib/push';
 import { useTabBarClearance } from '@/lib/tabBar';
 import { ChildSwitcher } from '@/components/ChildSwitcher';
-import { Chip, Page, PageWrap, StarRow } from '@/components/ui';
-import { classInfo, colors, shadow, type Grade } from '@/theme';
+import { HeroFloatGlyphs } from '@/components/HeroFloatGlyphs';
+import { Chip, PageWrap, StarRow } from '@/components/ui';
+import {
+  classInfo,
+  colors,
+  defaultHeaderTheme,
+  headerThemeFor,
+  headerThemes,
+  layout,
+  shadow,
+  type Grade,
+  type HeaderTheme,
+} from '@/theme';
 
 const GRADES: Grade[] = [1, 2, 3, 4, 5];
+
+/** Palettes the header steps through, starting with the neutral teal pair. */
+const HEADER_THEME_SEQUENCE: HeaderTheme[] = [
+  defaultHeaderTheme,
+  ...GRADES.map((grade) => headerThemes[grade]),
+];
+const HEADER_THEME_INTERVAL_MS = 9000;
+const HEADER_THEME_FADE_MS = 4000;
 
 /** The same route the class screen uses for each game. */
 const activityRoute = (grade: Grade, activity: ActivityId) => {
@@ -40,11 +62,110 @@ const activityRoute = (grade: Grade, activity: ActivityId) => {
 export default function HomeScreen() {
   const router = useRouter();
   const { width } = useWindowDimensions();
+  const insets = useSafeAreaInsets();
   // Scale the logo with the screen, capped so the hero text keeps its room.
   const logoSize = Math.min(84, Math.max(56, Math.round(width * 0.18)));
+  // The header is a solid block with rounded bottom corners, so the colour ends
+  // on a crisp edge and the white canvas starts immediately below it.
+  const headerRadius = Math.round(Math.min(width, layout.maxWidth) * 0.18);
   const tabBarSpace = useTabBarClearance();
   const { progress, totalStars, lastActivity } = useProgress();
   const { activeChild } = useChildren();
+  // The header opens on the palette of the class the parent selected, then the
+  // timer below steps it through the rest. The pair lives in state so both the
+  // base band and the accent disc repaint together.
+  const selectedGrade = activeChild?.grade;
+  const startPaletteIndex = Math.max(
+    0,
+    HEADER_THEME_SEQUENCE.indexOf(headerThemeFor(selectedGrade)),
+  );
+  // The pair on screen and the pair it is fading towards; `mix` runs 0 -> 1 over
+  // HEADER_THEME_FADE_MS and the colours interpolate between the two.
+  const [paletteStep, setPaletteStep] = useState({
+    from: startPaletteIndex,
+    to: startPaletteIndex,
+  });
+  const paletteIndexRef = useRef(startPaletteIndex);
+  const [float] = useState(() => new Animated.Value(0));
+  const [mix] = useState(() => new Animated.Value(1));
+
+  const fadeToPalette = useCallback(
+    (next: number) => {
+      const current = paletteIndexRef.current;
+      if (current === next) return;
+      paletteIndexRef.current = next;
+      setPaletteStep({ from: current, to: next });
+      mix.setValue(0);
+      Animated.timing(mix, {
+        toValue: 1,
+        duration: HEADER_THEME_FADE_MS,
+        useNativeDriver: false,
+      }).start();
+    },
+    [mix],
+  );
+
+  // Sequence trigger: while the Play tab is on screen the header eases from one
+  // two-tone pair to the next. Blur stops the timer so a hidden tab is inert, and
+  // returning to the tab restarts from the selected child's own palette.
+  useFocusEffect(
+    useCallback(() => {
+      fadeToPalette(
+        Math.max(0, HEADER_THEME_SEQUENCE.indexOf(headerThemeFor(selectedGrade))),
+      );
+      const timer = setInterval(() => {
+        fadeToPalette((paletteIndexRef.current + 1) % HEADER_THEME_SEQUENCE.length);
+      }, HEADER_THEME_INTERVAL_MS);
+      return () => clearInterval(timer);
+    }, [fadeToPalette, selectedGrade]),
+  );
+
+  const baseColor = useMemo(
+    () =>
+      mix.interpolate({
+        inputRange: [0, 1],
+        outputRange: [
+          HEADER_THEME_SEQUENCE[paletteStep.from].base,
+          HEADER_THEME_SEQUENCE[paletteStep.to].base,
+        ],
+      }),
+    [mix, paletteStep.from, paletteStep.to],
+  );
+  // Gentle float: the owl drifts up a few pixels and sways a couple of degrees,
+  // riding the same value so both parts stay in phase.
+  const floatStyle = useMemo(
+    () => ({
+      transform: [
+        { translateY: float.interpolate({ inputRange: [0, 1], outputRange: [0, -7] }) },
+        { rotate: float.interpolate({ inputRange: [0, 1], outputRange: ['-3deg', '3deg'] }) },
+      ],
+    }),
+    [float],
+  );
+
+  useFocusEffect(
+    useCallback(() => {
+      const sway = Animated.loop(
+        Animated.sequence([
+          Animated.timing(float, {
+            toValue: 1,
+            duration: 2200,
+            easing: Easing.inOut(Easing.sin),
+            useNativeDriver: true,
+          }),
+          Animated.timing(float, {
+            toValue: 0,
+            duration: 2200,
+            easing: Easing.inOut(Easing.sin),
+            useNativeDriver: true,
+          }),
+        ]),
+      );
+      sway.start();
+      return () => sway.stop();
+    }, [float]),
+  );
+
   const { user } = useAuth();
   const { priceFor } = useBilling();
   const familyPrice = priceFor('family_annual');
@@ -163,13 +284,36 @@ export default function HomeScreen() {
   }
 
   return (
-    <Page>
+    <SafeAreaView edges={['bottom']} style={styles.screen}>
+      {/* The header is the first child of the page, so it scrolls away with the
+          sections beneath the arch instead of staying pinned. */}
       <ScrollView
         contentContainerStyle={[styles.scroll, { paddingBottom: tabBarSpace }]}
         showsVerticalScrollIndicator={false}
       >
-        <PageWrap>
-          <View style={styles.hero}>
+        {/* Solid fill, crisply clipped by the bottom corners, ending exactly on
+            the profile section below. */}
+        <Animated.View
+          style={[
+            styles.header,
+            {
+              backgroundColor: baseColor,
+              borderBottomLeftRadius: headerRadius,
+              borderBottomRightRadius: headerRadius,
+            },
+          ]}
+        >
+          {/* Drifting operators and letters for depth, behind the owl and text. */}
+          <HeroFloatGlyphs />
+          <View
+            style={[
+              styles.headerInner,
+              {
+                paddingTop: insets.top + 18,
+                paddingBottom: 24,
+              },
+            ]}
+          >
             <View style={styles.heroText}>
               <Text style={styles.kicker}>FUN LEARNING FOR KIDS</Text>
               <Text style={styles.title}>kalquira</Text>
@@ -180,18 +324,24 @@ export default function HomeScreen() {
                 Maths, shapes, money, spelling and alphabet games for Class 1 to 5.
               </Text>
               <View style={styles.chips}>
-                <Chip background={colors.goldSoft}>⭐ {totalStars} stars</Chip>
-                <Chip background={colors.goodSoft}>🎮 {gamesPlayed} games played</Chip>
+                <Chip background="#FFFFFF">⭐ {totalStars} stars</Chip>
+                <Chip background="#FFFFFF">🎮 {gamesPlayed} games played</Chip>
               </View>
             </View>
-            <Image
-              source={require('../../../assets/icon.png')}
-              style={[styles.heroLogo, { width: logoSize, height: logoSize }]}
-              resizeMode="contain"
-              accessibilityLabel="kalquira app logo"
-            />
+            <Animated.View
+              style={[styles.logoFloat, { width: logoSize, height: logoSize }, floatStyle]}
+            >
+              <Image
+                source={require('../../../assets/owl.png')}
+                style={{ width: logoSize, height: logoSize }}
+                resizeMode="contain"
+                accessibilityLabel="kalquira app logo"
+              />
+            </Animated.View>
           </View>
+        </Animated.View>
 
+        <PageWrap>
           <ChildSwitcher />
 
           <Pressable
@@ -463,50 +613,60 @@ export default function HomeScreen() {
           </Pressable>
         </PageWrap>
       </ScrollView>
-    </Page>
+    </SafeAreaView>
   );
 }
 
 const styles = StyleSheet.create({
-  scroll: {
-    paddingTop: 10,
+  screen: {
+    flex: 1,
+    backgroundColor: '#FFFFFF',
   },
-  hero: {
+  scroll: {
+    paddingTop: 0,
+  },
+  /* Solid header block that scrolls with the page, clipped by its rounded bottom
+     corners. The palette cross-fades on the timer; the owl is a transparent PNG
+     sitting straight on the colour, with no badge, border or background of its
+     own. */
+  header: {
+    overflow: 'hidden',
+  },
+  headerInner: {
+    width: '100%',
+    maxWidth: layout.maxWidth,
+    alignSelf: 'center',
+    paddingHorizontal: 22,
     flexDirection: 'row',
     alignItems: 'center',
-    backgroundColor: colors.card,
-    borderRadius: 26,
-    borderWidth: 1,
-    borderColor: colors.line,
-    padding: 20,
-    marginBottom: 26,
-    ...shadow,
   },
   heroText: {
     flex: 1,
+    paddingRight: 8,
   },
   kicker: {
     fontSize: 11,
     fontWeight: '800',
     letterSpacing: 1.4,
-    color: colors.muted,
+    color: 'rgba(255,255,255,0.72)',
   },
   title: {
-    fontSize: 38,
+    fontSize: 39,
     fontWeight: '900',
-    color: colors.ink,
+    color: '#FFFFFF',
     marginTop: 2,
+    letterSpacing: 0.4,
   },
   greeting: {
-    fontSize: 14,
+    fontSize: 15,
     fontWeight: '900',
-    color: colors.primary,
-    marginTop: 6,
+    color: '#FFE28A',
+    marginTop: 8,
   },
   tagline: {
     fontSize: 14,
     lineHeight: 21,
-    color: colors.muted,
+    color: 'rgba(255,255,255,0.88)',
     marginTop: 6,
     maxWidth: 420,
   },
@@ -567,11 +727,10 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     flexWrap: 'wrap',
     gap: 8,
-    marginTop: 14,
+    marginTop: 16,
   },
-  heroLogo: {
+  logoFloat: {
     marginLeft: 8,
-    borderRadius: 18,
   },
   sectionTitle: {
     fontSize: 20,

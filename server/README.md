@@ -799,6 +799,47 @@ to Sentry. `APP_RELEASE` and `ENVIRONMENT` are non-secret `vars` in
 event points at the build that produced it. Set the DSN empty to disable sending
 while keeping the structured log lines.
 
+### Admin system health + maintenance mode
+
+The app's **Admin → System Health** tab calls `GET /admin/monitoring-summary`
+(owner token required). The Worker does all external reads there:
+
+| Secret | Purpose |
+| --- | --- |
+| `SENTRY_AUTH_TOKEN`, `SENTRY_ORG`, `SENTRY_PROJECT` | unresolved issue count and recent crash groups; all three are needed, otherwise the card reports `not_configured` |
+| `SENTRY_URL` | optional self-hosted Sentry base URL |
+| `PLAY_CONSOLE_VITALS_URL` (or `PLAY_CONSOLE_DEVELOPER_ID` + `PLAY_CONSOLE_APP_ID`) | direct Android vitals deep link |
+| `PLAY_REPORTING_SERVICE_ACCOUNT_JSON` | optional read-only Play key for crash/ANR rates; falls back to `GOOGLE_PLAY_SERVICE_ACCOUNT_JSON` |
+| `ADMIN_KV` (a KV namespace binding, not a secret) | the maintenance flag and the sanitized Worker log the tab reads |
+
+For the vitals numbers, enable the **Google Play Developer Reporting API** in
+the service account's Google Cloud project and give that account *View app
+information (read-only)* in Play Console. The Worker queries
+`crashRateMetricSet` and `anrRateMetricSet` for the newest day in the last eight,
+with the same 30-second deadline; a refused or unconfigured call becomes a
+notice in the card, never a failed page.
+
+Every outbound call has a 30-second deadline and each source fails on its own,
+so one unavailable API does not break the screen. The response never includes a
+token, a request body, an email or child data.
+
+**Maintenance mode.** Bind `ADMIN_KV` and flip the switch from Admin →
+Maintenance, or set the flag directly:
+
+```bash
+cd server
+npx wrangler kv namespace create ADMIN_KV   # paste the id into wrangler.jsonc
+npx wrangler deploy
+```
+
+With the flag ON, every non-admin request answers **503**
+`{"maintenance":true,"message":"Please try again in some time."}` with
+`Retry-After: 300`. `/health`, `/config`, verified admin routes (`/admin/*`,
+`/api/admin/*` with an owner token) and the signature-checked Razorpay/RTDN
+webhooks keep working, so a patch can be verified and a paid purchase is never
+lost. Without KV, set `MAINTENANCE_MODE=true` in the Cloudflare dashboard or
+`wrangler.jsonc` (KV wins when both exist).
+
 Both reporters scrub emails, bearer tokens, Razorpay keys, Firebase web keys and
 signed URL parameters before anything is sent. `GET /api/health/details` (owner
 token required) reports cache counters and whether Sentry is active; the public

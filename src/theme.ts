@@ -16,6 +16,10 @@ export const colors = {
   goodSoft: '#E7F2E3',
   bad: '#C9473D',
   badSoft: '#FBE4DF',
+  /** Near-card tints for the Admin health cards, one per data source. */
+  badTint: '#FFF8F6',
+  goodTint: '#F8FCF6',
+  primaryTint: '#FBF8FE',
   gold: '#E39A2B',
   goldSoft: '#FCEDCF',
   goldInk: '#9A6414',
@@ -43,6 +47,29 @@ export const classInfo: Record<
   4: { name: 'Class 4', emoji: '🐬', color: '#B0623C', soft: '#F7E5D7' },
   5: { name: 'Class 5', emoji: '🦉', color: '#6E4C9E', soft: '#EFE5F8' },
 };
+
+/**
+ * Two-tone palettes for the dashboard's half-moon header: a deep `base` that
+ * fills the arch (white text reads on it) plus a bright `accent` companion for
+ * small accents. One pair per class so the header follows the profile the
+ * parent picked, with a teal pair for Nursery and no child selected.
+ */
+export type HeaderTheme = { base: string; accent: string };
+
+export const headerThemes: Record<Grade, HeaderTheme> = {
+  1: { base: '#B03A2E', accent: '#FFC93C' },
+  2: { base: '#7A4E00', accent: '#FFD43B' },
+  3: { base: '#1F6B45', accent: '#C3F584' },
+  4: { base: '#8A4B2A', accent: '#74D6C8' },
+  5: { base: '#4B2A8A', accent: '#FFC93C' },
+};
+
+export const defaultHeaderTheme: HeaderTheme = { base: '#0B7268', accent: '#FFC93C' };
+
+export const headerThemeFor = (
+  grade: Grade | 'nursery' | null | undefined,
+): HeaderTheme =>
+  grade && grade !== 'nursery' ? headerThemes[grade] : defaultHeaderTheme;
 
 export const shadow = {
   shadowColor: '#4A3728',

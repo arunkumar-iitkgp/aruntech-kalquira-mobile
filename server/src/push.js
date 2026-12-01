@@ -34,6 +34,9 @@ async function allDevices(collection = devices()) {
 /**
  * Remembers this device for the signed-in account. Registering the same token
  * twice (every launch) only refreshes its metadata, including `lastOpenedAt`.
+ * Returns true when the write was accepted; it deliberately does not count the
+ * collection, because a client can register on every launch and that scan is
+ * the most expensive part of this route.
  */
 export async function addPushToken(
   token,
@@ -66,7 +69,7 @@ export async function addPushToken(
 
   await collection.doc(deviceId(value)).set(record, { merge: true });
 
-  return (await allDevices(collection)).length;
+  return true;
 }
 
 export async function removePushToken(token, { collection = devices() } = {}) {

@@ -19,9 +19,8 @@ import { optionalBinding } from './config.js';
 
 const NAMESPACE = 'kalquira';
 const MEMORY_LIMIT = 500;
-const INFLIGHT = new Map();
 const MEMORY = new Map();
-const STATS = { hits: 0, misses: 0, inflight: 0, errors: 0 };
+const STATS = { hits: 0, misses: 0, errors: 0 };
 
 const stats = () => ({ ...STATS, memoryEntries: MEMORY.size });
 
@@ -127,8 +126,15 @@ async function writeTier(key, value, ttlMs) {
 }
 
 /**
- * Returns `key` from the cache, or runs `loader` once (concurrent callers share
- * the same promise) and stores its result for `ttlMs`.
+ * Returns `key` from the cache, or runs `loader` and stores its result for
+ * `ttlMs`.
+ *
+ * Loaders are never shared between requests. Workers ties every I/O object and
+ * promise to the request that created it: when two requests joined one global
+ * in-flight promise, a cancelled creator made the follower fail with “This
+ * promise was created by a request that has already been completed or
+ * canceled”, which surfaced as a 500 from `/api/admin/users`. A rare duplicate
+ * load is far cheaper than that, and the shared tiers below still absorb it.
  */
 export async function cached(key, ttlMs, loader) {
   const name = keyName(key);
@@ -138,26 +144,12 @@ export async function cached(key, ttlMs, loader) {
     return found;
   }
 
-  const existing = INFLIGHT.get(name);
-  if (existing) {
-    STATS.inflight += 1;
-    return existing;
-  }
-
   STATS.misses += 1;
-  const promise = (async () => {
-    try {
-      const value = await loader();
-      if (value !== undefined && value !== null && ttlMs > 0) {
-        await writeTier(name, value, ttlMs);
-      }
-      return value;
-    } finally {
-      INFLIGHT.delete(name);
-    }
-  })();
-  INFLIGHT.set(name, promise);
-  return promise;
+  const value = await loader();
+  if (value !== undefined && value !== null && ttlMs > 0) {
+    await writeTier(name, value, ttlMs);
+  }
+  return value;
 }
 
 /** Drops one key from every tier. */

@@ -207,6 +207,7 @@ jobs:
       # reject is worse than no artifact, and silence here is what produced
       # "This App Bundle is signed with the wrong key".
       - name: Verify artifacts are signed with the Play upload key
+        if: ${{ env.ANDROID_KEYSTORE_BASE64 != '' }}
         run: |-
           set -u -o pipefail
           normalize() { tr -d ':[:space:]' | tr '[:lower:]' '[:upper:]'; }

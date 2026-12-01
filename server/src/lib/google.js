@@ -15,7 +15,7 @@ const cache = new Map();
 
 const base64url = (value) => Buffer.from(value).toString('base64url');
 
-async function mintAccessToken(account, scopes) {
+async function mintAccessToken(account, scopes, signal) {
   const issuedAt = Math.floor(Date.now() / 1000);
   const header = base64url(JSON.stringify({ alg: 'RS256', typ: 'JWT' }));
   const claims = base64url(
@@ -49,6 +49,7 @@ async function mintAccessToken(account, scopes) {
         grant_type: 'urn:ietf:params:oauth:grant-type:jwt-bearer',
         assertion: `${header}.${claims}.${signature}`,
       }),
+      ...(signal ? { signal } : {}),
     });
   } catch (error) {
     throw new HttpError(`Could not reach Google's token endpoint: ${error.message}`, 502);
@@ -74,20 +75,24 @@ async function mintAccessToken(account, scopes) {
  *
  * @param {string} accountName binding name, e.g. FIREBASE_SERVICE_ACCOUNT_JSON
  * @param {string[]} scopes OAuth scopes to request
+ * @param {{ signal?: AbortSignal }} [options] optional deadline for a cold mint
  */
-export async function googleAccessToken(accountName, scopes) {
+export async function googleAccessToken(accountName, scopes, { signal } = {}) {
   const key = `${accountName}|${scopes.join(' ')}`;
   const cached = cache.get(key);
   if (cached && cached.expiresAt > Date.now() + 60_000) return cached.value;
 
   const account = serviceAccount(accountName);
-  const token = await mintAccessToken(account, scopes);
+  const token = await mintAccessToken(account, scopes, signal);
   cache.set(key, token);
   return token.value;
 }
 
 /** Authenticated JSON request against a Google API. */
-export async function googleFetch(url, { method = 'GET', body = null, token, headers = {} } = {}) {
+export async function googleFetch(
+  url,
+  { method = 'GET', body = null, token, headers = {}, signal } = {},
+) {
   let response;
   try {
     response = await fetch(url, {
@@ -98,6 +103,7 @@ export async function googleFetch(url, { method = 'GET', body = null, token, hea
         ...headers,
       },
       ...(body === null ? {} : { body: JSON.stringify(body) }),
+      ...(signal ? { signal } : {}),
     });
   } catch (error) {
     throw new HttpError(`Could not reach Google: ${error.message}`, 502);

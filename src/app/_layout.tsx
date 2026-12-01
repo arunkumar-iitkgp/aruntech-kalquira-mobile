@@ -5,6 +5,7 @@ import { useEffect } from 'react';
 import { AppState, Platform } from 'react-native';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 import { AppErrorBoundary } from '@/components/AppErrorBoundary';
+import { MaintenanceGate } from '@/components/MaintenanceGate';
 import { SplashAnimation } from '@/components/SplashAnimation';
 import { WidgetSync } from '@/components/WidgetSync';
 import { AuthProvider, useAuth } from '@/lib/auth';
@@ -176,19 +177,25 @@ export default function RootLayout() {
   return (
     <SafeAreaProvider>
       <AuthProvider>
-        <EntitlementProvider>
-          <BillingProvider>
-            <ChildrenProvider>
-              <ProgressProvider>
-                <MonitoringGate />
-                <ConsentRegistrar />
-                <PushRegistrar />
-                <WidgetSync />
-                <RootNavigator />
-              </ProgressProvider>
-            </ChildrenProvider>
-          </BillingProvider>
-        </EntitlementProvider>
+        {/* Above every data provider: a maintenance window unmounts them, so
+            no background polling or retry keeps hitting a closed Worker. The
+            signed-in owner is let through by email and verifies patches via
+            the allowlisted admin routes. */}
+        <MaintenanceGate>
+          <EntitlementProvider>
+            <BillingProvider>
+              <ChildrenProvider>
+                <ProgressProvider>
+                  <MonitoringGate />
+                  <ConsentRegistrar />
+                  <PushRegistrar />
+                  <WidgetSync />
+                  <RootNavigator />
+                </ProgressProvider>
+              </ChildrenProvider>
+            </BillingProvider>
+          </EntitlementProvider>
+        </MaintenanceGate>
       </AuthProvider>
       {/* Cold-launch branding: flies the owl in beside the wordmark, then fades
           away to reveal this tree. Decorative only, so it ignores touches. */}

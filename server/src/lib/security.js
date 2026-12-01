@@ -1,3 +1,4 @@
+import { recordServerEvent } from './eventStore.js';
 import { scrubValue } from './monitoring.js';
 
 /**
@@ -41,6 +42,17 @@ export function logSecurityEvent(event, context = {}) {
   if (line.level === 'error') console.error(text);
   else if (line.level === 'warn' || line.level === 'warning') console.warn(text);
   else console.log(text);
+
+  // Mirror the same (already redacted) entry into the Admin dashboard's log
+  // store. Only the event name, route and status are kept — never the body.
+  recordServerEvent({
+    level: line.level,
+    event: line.event,
+    route: line.route,
+    method: line.method,
+    status: line.status,
+    message: line.detail?.code ?? null,
+  });
   return line;
 }
 

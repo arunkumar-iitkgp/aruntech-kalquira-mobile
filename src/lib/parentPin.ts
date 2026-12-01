@@ -1,3 +1,4 @@
+import { Platform } from 'react-native';
 import { paymentServerUrl } from '@/config/firebase';
 import { firebaseAuth } from '@/lib/firebase';
 import {
@@ -95,7 +96,9 @@ async function callServer<T>(
     }
     if (error instanceof RequestNetworkError) {
       throw new ParentPinRequestError(
-        'No internet connection. Connect and try again.',
+        Platform.OS === 'web'
+          ? 'Could not reach the server from this browser. Check the connection, and add this page’s origin to ALLOWED_ORIGINS on the Worker.'
+          : 'Could not reach the server. Check your internet connection and try again.',
         0,
         'network',
       );
