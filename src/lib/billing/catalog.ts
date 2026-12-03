@@ -217,28 +217,6 @@ export type PurchaseOutcome = 'purchased' | 'cancelled' | 'pending';
 
 export type RestoreOutcome = 'restored' | 'none' | 'unavailable';
 
-/**
- * Razorpay Standard Checkout, offered beside Google Play for UPI/cards. Kept
- * separate from `BillingContextValue` so the Play purchase flow is unchanged.
- */
-export type RazorpayBilling = {
-  /** True when this build has a public Razorpay key and a payment server. */
-  available: boolean;
-  /** An order is being created, checkout is open, or the payment is confirming. */
-  busy: boolean;
-  /** The checkout succeeded and the server is confirming the signature. */
-  verifying: boolean;
-  /** Server price for a plan (paise on the wire, formatted here), or null. */
-  priceFor: (tierId: TierId, grade?: SingleClassId) => string | null;
-  /** Opens Razorpay checkout, then verifies and refreshes the entitlement. */
-  buy: (
-    tierId: TierId,
-    options?: { grade?: SingleClassId },
-  ) => Promise<PurchaseOutcome>;
-  /** Aborts order creation/verification and releases the busy state. */
-  cancel: () => void;
-};
-
 export type BillingContextValue = {
   /** True when this build can talk to a store (false in the web build). */
   available: boolean;

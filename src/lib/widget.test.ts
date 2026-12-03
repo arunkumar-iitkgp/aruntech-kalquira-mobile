@@ -36,6 +36,8 @@ describe('formatWidgetState', () => {
       progress: '2 activities today · 4 stars',
       cta: 'Continue practice',
       deepLink: 'kalquira:///quiz/3/addition',
+      streakDays: 3,
+      signedIn: true,
       updatedAt: NOW,
     });
   });
@@ -76,6 +78,10 @@ describe('formatWidgetState', () => {
     expect(state.progress).toBe('Sign in to save progress');
     expect(state.cta).toBe('Open Kalquira');
     expect(state.deepLink).toBe('kalquira:///');
+    // The native widget uses these for its colour scheme, so a signed-out card
+    // must never carry the previous child's streak or look signed in.
+    expect(state.streakDays).toBe(0);
+    expect(state.signedIn).toBe(false);
     expect(JSON.stringify(state)).not.toContain('Aarav');
   });
 
@@ -155,6 +161,24 @@ describe('parseWidgetState fallbacks', () => {
       JSON.stringify({ deepLink: 'evil://hack/quiz' }),
     );
     expect(unsafeScheme.deepLink).toBe('kalquira:///');
+  });
+
+  it('clamps a hostile streak value instead of trusting it', () => {
+    const high = parseWidgetState(
+      JSON.stringify({ prompt: 'Addition · Class 1', streakDays: 1e9, signedIn: true }),
+    );
+    expect(high.streakDays).toBe(9999);
+
+    const negative = parseWidgetState(
+      JSON.stringify({ prompt: 'Addition · Class 1', streakDays: -4 }),
+    );
+    expect(negative.streakDays).toBe(0);
+
+    const notANumber = parseWidgetState(
+      JSON.stringify({ prompt: 'Addition · Class 1', streakDays: '9', signedIn: 'yes' }),
+    );
+    expect(notANumber.streakDays).toBe(0);
+    expect(notANumber.signedIn).toBe(false);
   });
 
   it('round-trips a serialized state', () => {

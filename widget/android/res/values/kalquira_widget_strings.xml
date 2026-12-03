@@ -4,4 +4,5 @@
     <string name="kalquira_widget_description">Today\'s practice, streak and stars</string>
     <string name="kalquira_widget_preview_prompt">Ready to learn? Tap to start today\'s Math &amp; English practice!</string>
     <string name="kalquira_widget_preview_cta">Start practice</string>
+    <string name="kalquira_widget_preview_streak">3-day streak</string>
 </resources>

@@ -14,6 +14,7 @@ import { TraceModel } from '@/components/TraceModel';
 import { TracingCanvas } from '@/components/TracingCanvas';
 import { PageWrap, ProgressBar, Screen, StarRow, TopBar } from '@/components/ui';
 import { nurseryGif } from '@/data/nurseryGif';
+import NurseryDragMatch from '@/components/NurseryDragMatch';
 import { isFreeTraceItem, TRACE_GROUPS } from '@/data/tracing';
 import { useBilling } from '@/lib/billing';
 import { useChildren } from '@/lib/children';
@@ -63,6 +64,7 @@ export default function TracingScreen() {
   const [celebrating, setCelebrating] = useState(false);
   const [hint, setHint] = useState<string | null>(null);
   const [traced, setTraced] = useState<Record<string, boolean>>({});
+  const [nurseryActivity, setNurseryActivity] = useState<'trace' | 'match'>('trace');
 
   const group = TRACE_GROUPS[groupIndex];
   const item = group.items[charIndex];
@@ -117,13 +119,16 @@ export default function TracingScreen() {
   };
 
   const selectCharacter = (index: number) => {
+    const selected = group.items[index];
     if (index === charIndex) {
       resetSheet();
+      if (selected?.group === 'numbers') say(selected.word);
       return;
     }
     setCharIndex(index);
     setModelDone(false);
     resetSheet();
+    if (selected?.group === 'numbers') say(selected.word);
   };
 
   const goTo = (direction: 1 | -1) => {
@@ -249,12 +254,56 @@ export default function TracingScreen() {
         accent={colors.primary}
       />
 
-      <ScrollView
-        style={styles.body}
-        contentContainerStyle={styles.bodyContent}
-        scrollEnabled={height < 700}
-        showsVerticalScrollIndicator={false}
-      >
+      <View style={styles.activitySwitcher}>
+        <Pressable
+          accessibilityRole="tab"
+          accessibilityState={{ selected: nurseryActivity === 'trace' }}
+          onPress={() => setNurseryActivity('trace')}
+          style={({ pressed }) => [
+            styles.activityTab,
+            nurseryActivity === 'trace' && styles.activityTabActive,
+            pressed && styles.pressed,
+          ]}
+        >
+          <Text
+            style={[
+              styles.activityTabText,
+              nurseryActivity === 'trace' && styles.activityTabTextActive,
+            ]}
+          >
+            ✍️ Trace & write
+          </Text>
+        </Pressable>
+        <Pressable
+          accessibilityRole="tab"
+          accessibilityState={{ selected: nurseryActivity === 'match' }}
+          onPress={() => setNurseryActivity('match')}
+          style={({ pressed }) => [
+            styles.activityTab,
+            nurseryActivity === 'match' && styles.activityTabActive,
+            pressed && styles.pressed,
+          ]}
+        >
+          <Text
+            style={[
+              styles.activityTabText,
+              nurseryActivity === 'match' && styles.activityTabTextActive,
+            ]}
+          >
+            🧩 Drag & match
+          </Text>
+        </Pressable>
+      </View>
+
+      {nurseryActivity === 'match' ? (
+        <NurseryDragMatch />
+      ) : (
+        <ScrollView
+          style={styles.body}
+          contentContainerStyle={styles.bodyContent}
+          scrollEnabled={height < 700}
+          showsVerticalScrollIndicator={false}
+        >
         <PageWrap>
           {showBanner ? (
             <View style={styles.milestones}>
@@ -334,7 +383,9 @@ export default function TracingScreen() {
                     MODEL · WATCH IT DRAW
                   </Text>
                   <Text style={styles.sheetWord} numberOfLines={1}>
-                    {item.emoji} {item.word}
+                    {item.group === 'numbers'
+                      ? `${item.label} · ${item.word}`
+                      : `${item.emoji} ${item.word}`}
                   </Text>
                   <Text style={styles.sheetPhrase} numberOfLines={2}>
                     {item.group === 'numbers'
@@ -583,6 +634,7 @@ export default function TracingScreen() {
           )}
         </PageWrap>
       </ScrollView>
+      )}
     </Screen>
   );
 }
@@ -986,6 +1038,50 @@ const styles = StyleSheet.create({
   pressed: {
     opacity: 0.65,
     transform: [{ scale: 0.98 }],
+  },
+  dragMatchButton: {
+    alignSelf: 'flex-start',
+    marginBottom: 10,
+    paddingHorizontal: 14,
+    paddingVertical: 8,
+    borderRadius: 999,
+    backgroundColor: colors.primarySoft,
+    borderWidth: 1.5,
+    borderColor: colors.primary,
+  },
+  dragMatchText: {
+    fontSize: 12,
+    fontWeight: '900',
+    color: colors.primary,
+  },
+  activitySwitcher: {
+    flexDirection: 'row',
+    gap: 8,
+    paddingHorizontal: 16,
+    paddingTop: 8,
+    paddingBottom: 6,
+    justifyContent: 'center',
+  },
+  activityTab: {
+    flex: 1,
+    alignItems: 'center',
+    paddingVertical: 10,
+    borderRadius: 999,
+    borderWidth: 1.5,
+    borderColor: colors.line,
+    backgroundColor: colors.card,
+  },
+  activityTabActive: {
+    backgroundColor: colors.primary,
+    borderColor: colors.primary,
+  },
+  activityTabText: {
+    fontSize: 13,
+    fontWeight: '900',
+    color: colors.ink,
+  },
+  activityTabTextActive: {
+    color: '#FFFFFF',
   },
   footer: {
     textAlign: 'center',

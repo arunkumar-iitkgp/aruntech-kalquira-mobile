@@ -1,9 +1,22 @@
 <?xml version="1.0" encoding="utf-8"?>
-<shape xmlns:android="http://schemas.android.com/apk/res/android"
-    android:shape="rectangle">
-    <solid android:color="#FFFCF4" />
-    <corners android:radius="20dp" />
-    <stroke
-        android:width="1dp"
-        android:color="#EADCC2" />
-</shape>
+<!--
+  Neutral half-moon card (signed out / fresh install).
+
+  The top edge is a single elliptical arc spanning the full width, so the card
+  reads as a raised dome at any widget size, and the bottom corners keep a
+  small radius so it still looks like a card. A vector scales to the RemoteViews
+  bounds, which keeps the curve smooth instead of depending on fixed radii.
+
+  Colour variants share this exact path so switching between them never shifts
+  the shape: kalquira_widget_bg_rose / _warm / _green.
+-->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="100dp"
+    android:height="100dp"
+    android:viewportWidth="100"
+    android:viewportHeight="100">
+
+    <path
+        android:fillColor="#FFFCF4"
+        android:pathData="M0,100 L0,34 A50,34 0 0 1 100,34 L100,92 A8,8 0 0 1 92,100 L8,100 A8,8 0 0 1 0,92 Z" />
+</vector>

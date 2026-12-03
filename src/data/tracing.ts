@@ -295,7 +295,7 @@ function numberItem(value: number): TraceItem {
     guideLines: NUMBER_GUIDES,
     word: NUMBER_WORDS[value] ?? text,
     emoji: '🔢',
-    voice: `Number ${NUMBER_WORDS[value] ?? text}`,
+    voice: NUMBER_WORDS[value] ?? text,
     strokes: digits
       .flatMap((digit, index) => digitStrokes(digit, centers[index] ?? 50))
       .map(toStroke),

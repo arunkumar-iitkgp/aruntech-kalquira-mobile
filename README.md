@@ -255,13 +255,9 @@ Account details; it is not an app setting).
    privacy policy URL.
 
    **Billing policy:** Google Play requires Play Billing for in-app digital
-   purchases. The app offers Play Billing as its primary checkout; the optional
-   Razorpay UPI/card path is only allowed on Play if the developer account is
-   enrolled in an applicable alternative-billing programme (or when the APK is
-   distributed outside Play). Otherwise leave `EXPO_PUBLIC_RAZORPAY_KEY_ID` empty
-   for Play builds. Create the products listed in
-   [Purchases](#5-purchases-google-play-and-razorpay) — seven subscriptions and
-   one one-time product — before the first Closed Testing upload.
+   purchases, so the app uses it as its only checkout. Create the products listed
+   in [Purchases](#5-purchases-google-play) — seven subscriptions and one one-time
+   product — before the first Closed Testing upload.
 3. Create a Play Console service account (Setup → API access), grant it
    *Release to testing tracks* (or Admin), download the JSON key, and store it as
    the repository secret `PLAY_SERVICE_ACCOUNT_JSON`.
@@ -333,7 +329,9 @@ password.
    `DEVELOPER_ERROR` until that new package is registered too, **including the
    upload key's SHA-1** (`48:65:32:1A:64:43:93:B1:25:0C:D8:40:42:5F:45:B7:7D:89:F8:47`).
    `google-services.json` only carries the fingerprints Firebase had when it was
-   downloaded, so after adding one there, download the file again and commit it.
+   downloaded, so after adding one there, download the file again; it is
+   gitignored, so copy it to the repository root for local builds and update the
+   `GOOGLE_SERVICES_JSON` secret for CI.
 
    `npm run fingerprints` prints the SHA-1 and SHA-256 of the local keystores to
    paste there (EAS-built APKs are signed with a key on Expo's servers, which the
@@ -400,9 +398,11 @@ claims. No FCM credential ships inside the app.
 
 Client configuration (none of it secret):
 
-- `google-services.json` is committed and wired through
-  `expo.android.googleServicesFile`; the Android package must match the Firebase
-  app (`com.yourname.kidsplay`).
+- `google-services.json` is **gitignored** (keep the Firebase console download
+  at the repository root for local builds; CI gets it from the
+  `GOOGLE_SERVICES_JSON` secret). It is wired through
+  `expo.android.googleServicesFile`, so the Android package must match the
+  Firebase app (`com.yourname.kidsplay`).
 - The `expo-notifications` plugin is already listed in `app.json`.
 - `EXPO_PUBLIC_PAYMENT_SERVER_URL` must point at the Worker, because the token is
   registered there. EAS profiles set it in `eas.json`; local builds read `.env`.
@@ -432,26 +432,13 @@ iOS push is not configured yet: the project has no iOS bundle identifier or
 `GoogleService-Info.plist`, so `pushSupported` in `src/lib/push.ts` stays
 Android-only.
 
-### 5. Purchases (Google Play and Razorpay)
+### 5. Purchases (Google Play)
 
 Digital access is sold as seven **Google Play subscriptions** and one
 **one-time product** (Lifetime). The app uses `expo-iap` to open the Play sheet,
 then sends the purchase token to `server/`, which verifies it with the Play
 Developer API and writes the signed entitlement claim. Prices are read from Play
 at runtime (`displayPrice`), so they are never hardcoded in the app.
-
-The paywall also offers **UPI, cards and netbanking through Razorpay** when the
-build has a public Razorpay Key ID. The Worker creates the order (amount in
-paise), verifies Razorpay's HMAC signature and the payment with the Razorpay API,
-then writes the same entitlement. A Razorpay purchase is one-time — one year for a
-class or the Family Pass, no expiry for Lifetime — and never auto-renews. Prices
-live in `server/src/razorpay.js` → `RAZORPAY_PLANS`, and the app reads them from
-the Worker. Set `EXPO_PUBLIC_RAZORPAY_KEY_ID` in `.env`, `eas.json` and both
-Android workflows, and keep `RAZORPAY_KEY_SECRET` and
-`RAZORPAY_WEBHOOK_SECRET` on the Worker. With no Key ID the UPI/card option is
-hidden and Play is the only path. Razorpay checkout is a native module, so it
-needs a development or release build — not Expo Go. Full setup:
-[`server/README.md`](server/README.md#6-upi--cards-razorpay).
 
 | Product ID | Type | Price to set in Play Console | Unlocks |
 | --- | --- | --- | --- |
@@ -482,16 +469,21 @@ verification flow. Then set `EXPO_PUBLIC_PAYMENT_SERVER_URL` (in `.env`,
 
 | File | Where it belongs |
 | --- | --- |
-| `google-services.json` | In the repo and inside the APK. It is client config, not a secret. |
+| `google-services.json` | Local only (gitignored) and inside the APK, or a CI/EAS secret. Client config, not a secret. |
 | `kidsplay-*-firebase-adminsdk-*.json` | **Server/CLI only.** It grants full control of the Firebase project. |
 | `GOOGLE_PLAY_SERVICE_ACCOUNT_JSON` | A Cloudflare Worker secret only. It reads Play purchases; it is never part of the app. |
-| `RAZORPAY_KEY_SECRET`, `RAZORPAY_WEBHOOK_SECRET` | Cloudflare Worker secrets only. They create Razorpay orders and verify webhooks; they never reach the app. |
-| `EXPO_PUBLIC_RAZORPAY_KEY_ID` | Public build config, like the Firebase web config. It can open checkout but cannot charge or verify anything. |
 
 `*adminsdk*.json`, `service-account*.json`, `.env`, `.env.*`, `.dev.vars` and
 `.dev.vars.*` are gitignored at any depth; only the two examples are tracked.
 `npm run secret:scan` rejects a tracked env/keystore/service-account file even
 when its content is empty, and CI runs gitleaks over the full history.
+
+A pre-commit guard blocks the commit in the first place: `npm ci` installs it
+through the `prepare` script (or run `npm run hooks:install` once per clone). It
+scans the staged index with `scripts/secret-scan.mjs` and adds gitleaks when the
+binary is present. If a secret did reach history, `npm run secret:purge-history`
+audits it and `npm run secret:purge-history -- --apply` rewrites it locally — see
+[`CONTRIBUTING.md`](CONTRIBUTING.md#removing-a-secret-from-history).
 
 **Local secret stores (never in Git)**
 
@@ -505,8 +497,7 @@ when its content is empty, and CI runs gitleaks over the full history.
 **Production (Cloudflare Worker secrets)**
 
 `FIREBASE_SERVICE_ACCOUNT_JSON`, `GOOGLE_PLAY_SERVICE_ACCOUNT_JSON`,
-`RTDN_WEBHOOK_SECRET`, `CONTENT_SIGNING_SECRET`, `RAZORPAY_KEY_ID`,
-`RAZORPAY_KEY_SECRET`, `RAZORPAY_WEBHOOK_SECRET`, `RESEND_API_KEY`; optional
+`RTDN_WEBHOOK_SECRET`, `CONTENT_SIGNING_SECRET`, `RESEND_API_KEY`; optional
 `SENTRY_DSN`, `UPSTASH_REDIS_REST_URL`, `UPSTASH_REDIS_REST_TOKEN`,
 `ALLOWED_ORIGINS`. Set them with `npx wrangler secret put <NAME>` from
 `server/`; `wrangler.jsonc` holds only non-secret vars (project id, package
@@ -516,7 +507,9 @@ name, owner emails, public Firebase web config). Rotation steps are in
 **CI (GitHub Actions repository secrets)**
 
 `ANDROID_KEYSTORE_BASE64`, `ANDROID_KEYSTORE_PASSWORD`, `ANDROID_KEY_ALIAS`,
-`ANDROID_KEY_PASSWORD`, `PLAY_SERVICE_ACCOUNT_JSON`; optional `GITLEAKS_LICENSE`.
+`ANDROID_KEY_PASSWORD`, `PLAY_SERVICE_ACCOUNT_JSON`, `GOOGLE_SERVICES_JSON`
+(the gitignored Firebase client config, written before the Android build) and
+`EXPO_PUBLIC_FIREBASE_API_KEY`; optional `GITLEAKS_LICENSE`.
 The APK workflow also accepts the old `KEYSTORE_BASE64`, `KEYSTORE_PASSWORD`,
 `KEY_ALIAS` and `KEY_PASSWORD` names. They are only consumed as
 `${{ secrets.* }}` in `.github/workflows/` and are never echoed; `GITHUB_TOKEN`
@@ -554,7 +547,7 @@ policies shape how this app handles data. The rules in code:
 - **No trackers.** There is no advertising, session-replay, fingerprinting or
   behavioural-analytics SDK in `package.json` or the Gradle config. Crash
   reporting (Sentry Envelope API, no native SDK) only transmits after sign-in and
-  scrubs emails, bearer tokens, `rzp_*` keys and signed URL parameters.
+  scrubs emails, bearer tokens and signed URL parameters.
 - **Transport and storage.** `usesCleartextTraffic` is `false` in `app.json` and
   the generated manifest; `src/config/firebase.ts` refuses a non-HTTPS server URL
   outside development. Firebase ID tokens are managed by the Firebase SDK; the
@@ -575,9 +568,10 @@ Documents to keep in step with the code:
   templates. Fill in the contact table and set up log shipping before launch.
 - [`server/README.md`](server/README.md) — Worker secrets and deploy flow.
 
-Run `npm run secret:scan` (and CI's gitleaks job) before pushing. Keystores,
-service-account JSON, `.env` and `.dev.vars` are gitignored; `google-services.json`
-is intentional public client config.
+Run `npm run secret:scan` (and CI's gitleaks job) before pushing; the
+pre-commit hook runs the same scan on every commit. Keystores, service-account
+JSON, `.env`, `.dev.vars` and `google-services.json` are gitignored and blocked
+by the guard; only the empty templates are tracked.
 
 ## Project layout
 
@@ -620,8 +614,6 @@ src/config/owner.ts      Owner emails that always get full access
 src/lib/billing/catalog.ts  Product IDs, plan copy and the billing context
 src/lib/billing/index.tsx  Play purchase, server verification, acknowledge, restore
 src/lib/billing/index.web.tsx  Web stub; purchases are Android-only
-src/lib/billing/razorpay.ts  UPI/card/netbanking checkout through Razorpay
-src/lib/billing/razorpay.web.ts  Web stub; Razorpay is Android-only
 src/lib/access.ts        User's "ask the owner" request for full access
 src/lib/push.ts          Owner push registration and unregistration
 src/config/firebase.ts   Public Firebase config and free-tier settings
@@ -637,7 +629,7 @@ src/components/TraceModel.tsx    Animated model character that draws itself with
 src/components/TracingCanvas.tsx  One trace box: guides, dots, arrows and stroke checking
 src/lib/sfx.ts           Stroke, pop and cheer chimes (expo-audio)
 src/lib/voice.ts         Spoken cues such as "A for Apple" (expo-speech)
-server/                  Cloudflare Worker: Play + Razorpay payments and content
+server/                  Cloudflare Worker: Play payments and content
 server/src/content.js    Firestore test papers + signed offline packs
 server/src/content-bank.js Built-in test bank (seeded into Firestore)
 server/scripts/admin.mjs Owner CLI: grant / revoke / show / list

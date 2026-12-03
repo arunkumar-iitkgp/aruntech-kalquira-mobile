@@ -1,15 +1,14 @@
 import { monitoringStatus, scrubText, scrubValue } from './monitoring';
 
 describe('sensitive data redaction', () => {
-  it('removes emails, bearer tokens, payment keys and signed query values', () => {
+  it('removes emails, bearer tokens and signed query values', () => {
     const scrubbed = scrubText(
-      'parent@example.com sent Bearer abc.def.ghi with rzp_live_FAKE to ' +
+      'parent@example.com sent Bearer abc.def.ghi to ' +
         'https://server.test/verify?token=secret-value&plan=family',
     );
 
     expect(scrubbed).not.toContain('parent@example.com');
     expect(scrubbed).not.toContain('abc.def.ghi');
-    expect(scrubbed).not.toContain('FAKE');
     expect(scrubbed).not.toContain('secret-value');
     expect(scrubbed).toContain('[email]');
     expect(scrubbed).toContain('Bearer [redacted]');

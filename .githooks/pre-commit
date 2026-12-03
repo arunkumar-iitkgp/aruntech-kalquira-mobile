@@ -1,15 +1,91 @@
 #!/bin/sh
-# Blocks a commit that contains a credential.
+# Pre-commit secret guard.
 #
-# Enable once per clone:
-#   git config core.hooksPath .githooks
+# Installed by `npm run hooks:install` (also run automatically by `prepare` on
+# `npm ci` / `npm install`), which points `core.hooksPath` at this directory.
+# Keeping the hook in the repository means it updates with the code instead of
+# drifting inside every contributor's `.git/hooks`.
 #
-# gitleaks is used when installed (brew install gitleaks / the release binary).
-# Otherwise the dependency-free scanner in scripts/ runs on the staged files.
-set -eu
+# Two checks run against the staged index only:
+#   1. scripts/secret-scan.mjs --staged — deterministic, no dependencies.
+#   2. gitleaks, only when the binary is installed, using `.gitleaks.toml`.
+#
+# Exit status 1 blocks the commit. Emergency bypasses:
+#   SKIP_SECRET_SCAN=1 git commit ...   # local scan skipped, CI still scans
+#   git commit --no-verify              # every local hook skipped
+# A bypass never removes the CI gate: .github/workflows/ci.yml runs gitleaks
+# over the full history on every push and pull request.
 
-if command -v gitleaks >/dev/null 2>&1; then
-  exec gitleaks protect --staged --redact --config .gitleaks.toml
+set -u
+
+root=$(git rev-parse --show-toplevel 2>/dev/null) || exit 0
+cd "$root" || exit 0
+
+# No added, copied, modified or renamed paths: `git commit --allow-empty`, a
+# message-only amend, or a merge. A merge cannot introduce text neither side
+# had, and CI scans the result either way.
+if git diff --cached --quiet --diff-filter=ACMR; then
+  exit 0
 fi
 
-exec node scripts/secret-scan.mjs --staged
+if [ "${SKIP_SECRET_SCAN:-0}" = "1" ]; then
+  printf '%s\n' 'pre-commit: secret scan skipped (SKIP_SECRET_SCAN=1)' >&2
+  exit 0
+fi
+
+if ! command -v node >/dev/null 2>&1; then
+  printf '%s\n' \
+    'pre-commit: Node.js is required for the secret scan.' \
+    'Install Node.js, or bypass this commit with: git commit --no-verify' >&2
+  exit 1
+fi
+
+if ! node scripts/secret-scan.mjs --staged; then
+  printf '%s\n' \
+    '' \
+    'Commit blocked: the staged changes contain a credential, or a file that must' \
+    'never be tracked (.env, .dev.vars, a keystore, a service-account key, ...).' \
+    '' \
+    'Fix: read the value from an environment variable or secret store instead, or' \
+    'unstage the file with `git restore --staged <file>`.' \
+    'If the value was ever committed, rotate it in the provider console first —' \
+    'removing it from a later commit does not undo the exposure.' \
+    'See "Secrets policy" in CONTRIBUTING.md.' \
+    '' \
+    'Bypass once with `git commit --no-verify` only when you are certain.' >&2
+  exit 1
+fi
+
+# gitleaks is optional locally: CI runs it as the authoritative scanner with the
+# same config, so a missing binary must not block everyday commits.
+if command -v gitleaks >/dev/null 2>&1; then
+  # `gitleaks git` replaced `gitleaks protect` in 8.19 and `protect` was removed
+  # later; probe for the newer subcommand so either version works.
+  if gitleaks git --help >/dev/null 2>&1; then
+    subcommand=git
+  else
+    subcommand=protect
+  fi
+
+  if output=$(gitleaks "$subcommand" --staged --config .gitleaks.toml \
+    --redact --no-banner -v 2>&1); then
+    :
+  else
+    status=$?
+    if [ "$status" -eq 1 ]; then
+      printf '%s\n' "$output" >&2
+      printf '%s\n' \
+        '' \
+        'Commit blocked: gitleaks flagged a secret in the staged changes.' \
+        'Remove the value, rotate the credential if it was ever committed, and' \
+        'stage the fix. See "Secrets policy" in CONTRIBUTING.md.' >&2
+      exit 1
+    fi
+    # 126/127/other: the binary is broken or unsupported here. The built-in
+    # scan above already passed, so warn instead of blocking.
+    printf '%s\n' \
+      "pre-commit: gitleaks could not run (exit $status); the built-in scan passed." >&2
+  fi
+fi
+
+exit 0

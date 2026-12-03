@@ -93,7 +93,7 @@ jobs:
         run: npm ci
 
       # Runs the real Worker fetch handler in-process with test bindings. No
-      # emulator, Firebase project, Razorpay account or outbound network needed.
+      # emulator, Firebase project or outbound network needed.
       - name: Worker API smoke
         run: npm run test:e2e
 
@@ -110,6 +110,11 @@ jobs:
           # Full history so a secret added earlier on the branch is still seen.
           fetch-depth: 0
 
+      # The local guard is plain shell; a syntax error would silently break
+      # every commit of everyone who installed the hook.
+      - name: Pre-commit hook syntax
+        run: sh -n .githooks/pre-commit
+
       - name: gitleaks
         uses: gitleaks/gitleaks-action@v2
         env:
@@ -118,7 +123,7 @@ jobs:
           GITLEAKS_ENABLE_UPLOAD_ARTIFACT: "false"
 
       # Second, deterministic pass using the same rules the local hook uses. It
-      # catches a leaked private key or live Razorpay key even if the gitleaks
+      # catches a leaked private key even if the gitleaks
       # action is unavailable or rate-limited.
       - name: Local rule scan
         run: node scripts/secret-scan.mjs

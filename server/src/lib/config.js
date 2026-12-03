@@ -80,11 +80,25 @@ export function signingSecret() {
   );
 }
 
-/** Public Firebase web config, used only by the owner dashboard's sign-in form. */
+/**
+ * Public Firebase web config, used only by the owner dashboard's sign-in form.
+ * The API key is a Worker binding (`wrangler secret put FIREBASE_API_KEY`) rather
+ * than a literal in this file, so it can be rotated without a code change. An
+ * empty binding is a configuration error, not something to paper over with a
+ * committed fallback.
+ */
 export function firebaseWebConfig() {
   const projectId = optionalBinding('FIREBASE_PROJECT_ID') || 'kidsplay-a7433';
+  const apiKey = optionalBinding('FIREBASE_API_KEY');
+  if (!apiKey) {
+    throw new ConfigError(
+      'FIREBASE_API_KEY is not configured, so the owner dashboard cannot sign in. ' +
+        'Set it with `wrangler secret put FIREBASE_API_KEY`.',
+      { binding: 'FIREBASE_API_KEY' },
+    );
+  }
   return {
-    apiKey: optionalBinding('FIREBASE_API_KEY') || 'REDACTED-FIREBASE-API-KEY',
+    apiKey,
     authDomain: optionalBinding('FIREBASE_AUTH_DOMAIN') || `${projectId}.firebaseapp.com`,
     projectId,
     appId: optionalBinding('FIREBASE_APP_ID') || '1:630725657065:android:541a1181a066c208b1cb78',

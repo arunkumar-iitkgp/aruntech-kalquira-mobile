@@ -1,0 +1,57 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  Owl mascot, frame 3 of 6: glance to the right while the left wing lifts.
+  Same silhouette and viewport as frame 1 so the swap is a smooth move.
+-->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="34dp"
+    android:height="34dp"
+    android:viewportWidth="64"
+    android:viewportHeight="64">
+
+    <path
+        android:fillColor="#6E4C9E"
+        android:pathData="M14,17 L18,3 L28,12 Z" />
+    <path
+        android:fillColor="#6E4C9E"
+        android:pathData="M50,17 L46,3 L36,12 Z" />
+
+    <path
+        android:fillColor="#6E4C9E"
+        android:pathData="M32,8 C18.8,8 8,18.7 8,32 C8,47 19,58 32,58 C45,58 56,47 56,32 C56,18.7 45.2,8 32,8 Z" />
+
+    <path
+        android:fillColor="#FFF3D6"
+        android:pathData="M32,30 C25.6,30 21,35.4 21,42.5 C21,50 26,54 32,54 C38,54 43,50 43,42.5 C43,35.4 38.4,30 32,30 Z" />
+
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M16,24 A7,7 0 1 0 30,24 A7,7 0 1 0 16,24 Z" />
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M34,24 A7,7 0 1 0 48,24 A7,7 0 1 0 34,24 Z" />
+
+    <!-- Pupils, shifted right -->
+    <path
+        android:fillColor="#2B2545"
+        android:pathData="M22,24 A3,3 0 1 0 28,24 A3,3 0 1 0 22,24 Z" />
+    <path
+        android:fillColor="#2B2545"
+        android:pathData="M40,24 A3,3 0 1 0 46,24 A3,3 0 1 0 40,24 Z" />
+
+    <path
+        android:fillColor="#F2B233"
+        android:pathData="M32,26.5 L28.5,32 L35.5,32 Z" />
+
+    <!-- Left wing raised in a little wave -->
+    <path
+        android:fillColor="#5A3D85"
+        android:pathData="M9,32 C3,30.5 2,21 7.5,17.5 C12.5,20 13.5,26 13,32 Z" />
+    <path
+        android:fillColor="#5A3D85"
+        android:pathData="M55,32 C58.5,38 57,47 51,49.5 C48,44 49,35 51,32 Z" />
+
+    <path
+        android:fillColor="#F2B233"
+        android:pathData="M27,56.5 L37,56.5 L37,59.5 L27,59.5 Z" />
+</vector>

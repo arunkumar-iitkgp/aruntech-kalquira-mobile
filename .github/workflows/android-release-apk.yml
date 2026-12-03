@@ -47,6 +47,9 @@ jobs:
       # Keep in sync with eas.json -> build.preview.env. None of these is a secret.
       EXPO_PUBLIC_PAYMENT_SERVER_URL: "https://kalquira-payments.arunkumar-m20-iitkgp.workers.dev"
       EXPO_PUBLIC_GOOGLE_WEB_CLIENT_ID: "630725657065-0mvkrgvvrddjg683f691q30bia8gamkg.apps.googleusercontent.com"
+      # Public client key, supplied as a secret so it is not hardcoded in the
+      # repository. Without it the bundle has no Firebase API key.
+      EXPO_PUBLIC_FIREBASE_API_KEY: ${{ secrets.EXPO_PUBLIC_FIREBASE_API_KEY }}
     steps:
       - name: Check out repository
         uses: actions/checkout@v4
@@ -75,10 +78,21 @@ jobs:
       - name: Expo Doctor
         run: npx expo-doctor
 
+      # google-services.json is gitignored. The google-services Gradle plugin
+      # needs it, so materialise it from the GOOGLE_SERVICES_JSON repository
+      # secret (Repository → Settings → Secrets and variables → Actions).
+      - name: Write google-services.json
+        env:
+          GOOGLE_SERVICES_JSON: ${{ secrets.GOOGLE_SERVICES_JSON }}
+        run: |
+          if [[ -z "${GOOGLE_SERVICES_JSON}" ]]; then
+            echo "::error title=Missing GOOGLE_SERVICES_JSON::Add the google-services.json contents as a repository secret."
+            exit 1
+          fi
+          printf '%s' "$GOOGLE_SERVICES_JSON" > google-services.json
+
       # android/ is generated (Continuous Native Generation) and is gitignored,
       # so the native project is created here from app.json + config plugins.
-      # google-services.json is committed as it is required by the google-services
-      # Gradle plugin and is client config, not a secret.
       - name: Generate native Android project
         run: npx expo prebuild --platform android --clean --no-install
 

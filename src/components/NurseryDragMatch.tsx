@@ -1,0 +1,547 @@
+import { useCallback, useMemo, useRef, useState } from 'react';
+import {
+  Animated,
+  Pressable,
+  ScrollView,
+  StyleSheet,
+  Text,
+  View,
+} from 'react-native';
+import { Confetti } from '@/components/Confetti';
+import { useTraceSounds } from '@/lib/sfx';
+import { useVoice } from '@/lib/voice';
+import {
+  NURSERY_MATCH_MODES,
+  findNearestTarget,
+  getNurseryTargets,
+  isNurseryMatch,
+  nurseryNumberWord,
+  type NurseryMatchMode,
+  type TargetLayout,
+} from '@/lib/nurseryMatch';
+import { shuffleList } from '@/lib/random';
+import { colors, shadow } from '@/theme';
+
+export default function NurseryDragMatch() {
+  const { pop: playPop, cheer: playCheer } = useTraceSounds();
+  const { say } = useVoice();
+
+  const [mode, setMode] = useState<NurseryMatchMode>('numbers');
+  const targets = useMemo(() => getNurseryTargets(mode), [mode]);
+  const [tray, setTray] = useState<string[]>(() => shuffleList(targets));
+  const [solved, setSolved] = useState<Set<string>>(() => new Set());
+  const [dragging, setDragging] = useState<string | null>(null);
+  const [scrollEnabled, setScrollEnabled] = useState(true);
+  const [celebrating, setCelebrating] = useState(false);
+
+  const [pan] = useState(() => new Animated.ValueXY());
+  const [wiggle] = useState(() => new Animated.Value(0));
+  const dragOffsetRef = useRef({ x: 0, y: 0 });
+  const startPointerRef = useRef({ x: 0, y: 0 });
+  const tileOriginRef = useRef<{ x: number; y: number; width: number; height: number } | null>(
+    null,
+  );
+  const dragValueRef = useRef<string | null>(null);
+  const targetRefs = useRef<Record<string, any>>({});
+  const tileRefs = useRef<Record<string, any>>({});
+  const targetLayoutsRef = useRef<TargetLayout[]>([]);
+  const tileLayoutsRef = useRef<Record<string, { x: number; y: number; width: number; height: number }>>({});
+
+  const switchMode = useCallback(
+    (newMode: NurseryMatchMode) => {
+      const nextTargets = getNurseryTargets(newMode);
+      setMode(newMode);
+      setTray(shuffleList(nextTargets));
+      setSolved(new Set());
+      setDragging(null);
+      setCelebrating(false);
+      dragValueRef.current = null;
+      pan.setValue({ x: 0, y: 0 });
+      wiggle.setValue(0);
+      targetLayoutsRef.current = [];
+      tileLayoutsRef.current = {};
+    },
+    [pan, wiggle],
+  );
+
+  const beginDrag = useCallback(
+    (value: string, event: { nativeEvent: { pageX: number; pageY: number } }) => {
+      if (solved.has(value)) return;
+      if (dragValueRef.current && dragValueRef.current !== value) return;
+      const origin = tileLayoutsRef.current[value];
+      if (!origin) return;
+
+      tileOriginRef.current = origin;
+      dragOffsetRef.current = { x: 0, y: 0 };
+      startPointerRef.current = { x: event.nativeEvent.pageX, y: event.nativeEvent.pageY };
+      pan.setValue({ x: 0, y: 0 });
+      dragValueRef.current = value;
+      setDragging(value);
+      setScrollEnabled(false);
+
+      if (mode === 'numbers') say(nurseryNumberWord(value));
+
+      wiggle.stopAnimation();
+      wiggle.setValue(0);
+      Animated.loop(
+        Animated.sequence([
+          Animated.timing(wiggle, { toValue: 1, duration: 110, useNativeDriver: true }),
+          Animated.timing(wiggle, { toValue: -1, duration: 110, useNativeDriver: true }),
+        ]),
+      ).start();
+    },
+    [mode, pan, say, solved, wiggle],
+  );
+
+  const moveDrag = useCallback(
+    (value: string, event: { nativeEvent: { pageX: number; pageY: number } }) => {
+      if (dragValueRef.current !== value) return;
+      const dx = event.nativeEvent.pageX - startPointerRef.current.x;
+      const dy = event.nativeEvent.pageY - startPointerRef.current.y;
+      dragOffsetRef.current = { x: dx, y: dy };
+      pan.x.setValue(dx);
+      pan.y.setValue(dy);
+    },
+    [pan],
+  );
+
+  const finishDrag = useCallback(
+    (value: string) => {
+      if (dragValueRef.current !== value) return;
+      const origin = tileOriginRef.current;
+      wiggle.stopAnimation();
+      wiggle.setValue(0);
+
+      if (!origin) {
+        dragValueRef.current = null;
+        setDragging(null);
+        setScrollEnabled(true);
+        pan.setValue({ x: 0, y: 0 });
+        return;
+      }
+
+      const point = {
+        x: origin.x + origin.width / 2 + dragOffsetRef.current.x,
+        y: origin.y + origin.height / 2 + dragOffsetRef.current.y,
+      };
+      const targetValue = findNearestTarget(point, targetLayoutsRef.current, 70);
+
+      if (targetValue && isNurseryMatch(value, targetValue) && !solved.has(targetValue)) {
+        const target = targetLayoutsRef.current.find((entry) => entry.value === targetValue);
+        if (target) {
+          const snapX = target.x + target.width / 2 - (origin.x + origin.width / 2);
+          const snapY = target.y + target.height / 2 - (origin.y + origin.height / 2);
+          Animated.spring(pan, {
+            toValue: { x: snapX, y: snapY },
+            useNativeDriver: false,
+            speed: 20,
+            bounciness: 4,
+          }).start(() => {
+            const nextSolved = new Set(solved);
+            nextSolved.add(value);
+            setSolved(nextSolved);
+            pan.setValue({ x: 0, y: 0 });
+            dragValueRef.current = null;
+            setDragging(null);
+            setScrollEnabled(true);
+            playPop();
+            if (nextSolved.size === targets.length) {
+              setCelebrating(true);
+              playCheer();
+            }
+          });
+          return;
+        }
+      }
+
+      Animated.spring(pan, {
+        toValue: { x: 0, y: 0 },
+        useNativeDriver: false,
+        speed: 20,
+        bounciness: 8,
+      }).start(() => {
+        dragValueRef.current = null;
+        setDragging(null);
+        setScrollEnabled(true);
+      });
+    },
+    [pan, playPop, playCheer, solved, targets.length, wiggle],
+  );
+
+  const cancelDrag = useCallback(
+    (value: string) => {
+      if (dragValueRef.current !== value) return;
+      wiggle.stopAnimation();
+      wiggle.setValue(0);
+      dragValueRef.current = null;
+      setDragging(null);
+      setScrollEnabled(true);
+      pan.setValue({ x: 0, y: 0 });
+    },
+    [pan, wiggle],
+  );
+
+  const resetRound = useCallback(() => {
+    setTray(shuffleList(targets));
+    setSolved(new Set());
+    setCelebrating(false);
+    dragValueRef.current = null;
+    setDragging(null);
+    pan.setValue({ x: 0, y: 0 });
+    wiggle.setValue(0);
+  }, [pan, targets, wiggle]);
+
+  const measureTarget = useCallback((value: string, ref: any) => {
+    if (!ref) return;
+    ref.measureInWindow((x: number, y: number, windowWidth: number, windowHeight: number) => {
+      const entry: TargetLayout = { value, x, y, width: windowWidth, height: windowHeight };
+      const index = targetLayoutsRef.current.findIndex((item) => item.value === value);
+      if (index >= 0) targetLayoutsRef.current[index] = entry;
+      else targetLayoutsRef.current.push(entry);
+    });
+  }, []);
+
+  const measureTile = useCallback((value: string, ref: any) => {
+    if (!ref) return;
+    ref.measureInWindow((x: number, y: number, windowWidth: number, windowHeight: number) => {
+      tileLayoutsRef.current[value] = { x, y, width: windowWidth, height: windowHeight };
+    });
+  }, []);
+
+  const wiggleScale = wiggle.interpolate({
+    inputRange: [-1, 0, 1],
+    outputRange: [1.06, 1, 1.08],
+  });
+  const wiggleRotate = wiggle.interpolate({
+    inputRange: [-1, 1],
+    outputRange: ['-4deg', '4deg'],
+  });
+
+  const tileCount = tray.filter((value) => !solved.has(value)).length;
+
+  return (
+    <View style={styles.wrap}>
+      <View style={styles.modeRow}>
+        {NURSERY_MATCH_MODES.map((entry) => {
+          const active = entry.id === mode;
+          return (
+            <Pressable
+              key={entry.id}
+              accessibilityRole="button"
+              accessibilityLabel={entry.label}
+              onPress={() => switchMode(entry.id)}
+              style={({ pressed }) => [
+                styles.modePill,
+                active && styles.modePillActive,
+                pressed && styles.pressed,
+              ]}
+            >
+              <Text style={styles.modeEmoji}>{entry.emoji}</Text>
+              <Text style={[styles.modeLabel, active && styles.modeLabelActive]}>{entry.label}</Text>
+            </Pressable>
+          );
+        })}
+      </View>
+
+      <Text style={styles.progressText}>
+        {solved.size} of {targets.length} matched
+      </Text>
+
+      <ScrollView
+        style={styles.targetScroll}
+        contentContainerStyle={styles.targetContent}
+        scrollEnabled={scrollEnabled}
+        showsVerticalScrollIndicator={false}
+      >
+        <View style={styles.targetGrid}>
+          {targets.map((value) => {
+            const done = solved.has(value);
+            return (
+              <View
+                key={`target-${value}`}
+                ref={(ref) => {
+                  targetRefs.current[value] = ref;
+                }}
+                onLayout={() => {
+                  const ref = targetRefs.current[value];
+                  if (ref) measureTarget(value, ref);
+                }}
+                style={[styles.targetSlot, done && styles.targetSlotDone]}
+              >
+                <Text style={[styles.targetText, done && styles.targetTextDone]}>{value}</Text>
+              </View>
+            );
+          })}
+        </View>
+      </ScrollView>
+
+      <View style={styles.trayWrap}>
+        <Text style={styles.activeDisplay}>
+          {dragging
+            ? `Dragging ${dragging}${mode === 'numbers' ? ` · ${nurseryNumberWord(dragging)}` : ''}`
+            : 'Drag a tile to its matching slot'}
+        </Text>
+        <Text style={styles.trayTitle}>Drag from here</Text>
+        <View style={styles.trayGrid}>
+          {tray.map((value) => {
+            if (solved.has(value)) return null;
+            const active = dragging === value;
+            return (
+              <Animated.View
+                key={`tile-${value}`}
+                ref={(ref) => {
+                  tileRefs.current[value] = ref;
+                }}
+                onLayout={() => {
+                  const ref = tileRefs.current[value];
+                  if (ref) measureTile(value, ref);
+                }}
+                style={[
+                  styles.tile,
+                  active && {
+                    transform: [
+                      { translateX: pan.x },
+                      { translateY: pan.y },
+                      { scale: wiggleScale },
+                      { rotate: wiggleRotate },
+                    ],
+                    zIndex: 10,
+                    elevation: 10,
+                  },
+                ]}
+                onStartShouldSetResponder={() => true}
+                onMoveShouldSetResponder={() => true}
+                onResponderGrant={(event) => beginDrag(value, event)}
+                onResponderMove={(event) => moveDrag(value, event)}
+                onResponderRelease={() => finishDrag(value)}
+                onResponderTerminate={() => cancelDrag(value)}
+              >
+                <Text style={styles.tileText}>{value}</Text>
+              </Animated.View>
+            );
+          })}
+        </View>
+        {tileCount === 0 && !celebrating ? (
+          <Text style={styles.allDoneHint}>All matched!</Text>
+        ) : null}
+      </View>
+
+      {celebrating ? (
+        <View style={styles.celebrateOverlay}>
+          <Confetti count={40} colors={['#FF6B6B', colors.gold, colors.good, colors.clay, colors.primary]} />
+          <View style={styles.celebrateCard}>
+            <Text style={styles.celebrateEmoji}>🎉</Text>
+            <Text style={styles.celebrateTitle}>All matched!</Text>
+            <Text style={styles.celebrateText}>
+              {mode === 'numbers'
+                ? 'Numbers 1 to 20'
+                : mode === 'uppercase'
+                  ? 'Capital letters A to Z'
+                  : 'Small letters a to z'}{' '}
+              complete.
+            </Text>
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel="Play again"
+              onPress={resetRound}
+              style={({ pressed }) => [styles.primaryButton, pressed && styles.pressed]}
+            >
+              <Text style={styles.primaryButtonText}>Play again 🔁</Text>
+            </Pressable>
+          </View>
+        </View>
+      ) : null}
+    </View>
+  );
+}
+
+const styles = StyleSheet.create({
+  wrap: {
+    flex: 1,
+  },
+  modeRow: {
+    flexDirection: 'row',
+    gap: 8,
+    paddingHorizontal: 16,
+    paddingTop: 8,
+    paddingBottom: 6,
+    justifyContent: 'center',
+  },
+  modePill: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    paddingHorizontal: 14,
+    paddingVertical: 8,
+    borderRadius: 999,
+    borderWidth: 1.5,
+    borderColor: colors.line,
+    backgroundColor: colors.card,
+  },
+  modePillActive: {
+    backgroundColor: colors.primary,
+    borderColor: colors.primary,
+  },
+  modeEmoji: {
+    fontSize: 16,
+  },
+  modeLabel: {
+    fontSize: 13,
+    fontWeight: '800',
+    color: colors.ink,
+  },
+  modeLabelActive: {
+    color: '#FFFFFF',
+  },
+  pressed: {
+    opacity: 0.7,
+  },
+  progressText: {
+    textAlign: 'center',
+    fontSize: 13,
+    fontWeight: '800',
+    color: colors.muted,
+    paddingBottom: 6,
+  },
+  targetScroll: {
+    flex: 1,
+  },
+  targetContent: {
+    paddingHorizontal: 16,
+    paddingBottom: 8,
+  },
+  targetGrid: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 8,
+    justifyContent: 'center',
+  },
+  targetSlot: {
+    width: 46,
+    height: 46,
+    borderRadius: 14,
+    borderWidth: 2,
+    borderColor: colors.line,
+    backgroundColor: colors.card,
+    alignItems: 'center',
+    justifyContent: 'center',
+    ...shadow,
+  },
+  targetSlotDone: {
+    backgroundColor: colors.goodSoft,
+    borderColor: colors.good,
+  },
+  targetText: {
+    fontSize: 18,
+    fontWeight: '900',
+    color: colors.muted,
+    opacity: 0.55,
+  },
+  targetTextDone: {
+    color: colors.good,
+    opacity: 1,
+  },
+  trayWrap: {
+    paddingHorizontal: 16,
+    paddingTop: 8,
+    paddingBottom: 12,
+    backgroundColor: colors.panel,
+    borderTopLeftRadius: 24,
+    borderTopRightRadius: 24,
+    borderTopWidth: 1,
+    borderColor: colors.line,
+  },
+  activeDisplay: {
+    fontSize: 13,
+    fontWeight: '800',
+    color: colors.muted,
+    textAlign: 'center',
+    marginBottom: 6,
+  },
+  trayTitle: {
+    fontSize: 11,
+    fontWeight: '900',
+    letterSpacing: 1,
+    color: colors.muted,
+    textTransform: 'uppercase',
+    marginBottom: 8,
+  },
+  trayGrid: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 8,
+    justifyContent: 'center',
+    minHeight: 56,
+  },
+  tile: {
+    width: 52,
+    height: 52,
+    borderRadius: 16,
+    borderWidth: 2,
+    borderColor: colors.primary,
+    backgroundColor: colors.card,
+    alignItems: 'center',
+    justifyContent: 'center',
+    ...shadow,
+  },
+  tileText: {
+    fontSize: 20,
+    fontWeight: '900',
+    color: colors.ink,
+  },
+  allDoneHint: {
+    textAlign: 'center',
+    color: colors.good,
+    fontWeight: '900',
+    marginTop: 8,
+  },
+  celebrateOverlay: {
+    position: 'absolute',
+    top: 0,
+    left: 0,
+    right: 0,
+    bottom: 0,
+    backgroundColor: 'rgba(251, 241, 224, 0.92)',
+    alignItems: 'center',
+    justifyContent: 'center',
+    padding: 20,
+  },
+  celebrateCard: {
+    width: '90%',
+    maxWidth: 360,
+    backgroundColor: colors.card,
+    borderRadius: 24,
+    borderWidth: 2,
+    borderColor: colors.good,
+    padding: 22,
+    alignItems: 'center',
+    ...shadow,
+  },
+  celebrateEmoji: {
+    fontSize: 40,
+  },
+  celebrateTitle: {
+    fontSize: 24,
+    fontWeight: '900',
+    color: colors.ink,
+    marginTop: 4,
+  },
+  celebrateText: {
+    fontSize: 14,
+    color: colors.muted,
+    marginTop: 6,
+    textAlign: 'center',
+  },
+  primaryButton: {
+    marginTop: 14,
+    backgroundColor: colors.primary,
+    borderRadius: 999,
+    paddingHorizontal: 24,
+    paddingVertical: 12,
+  },
+  primaryButtonText: {
+    color: '#FFFFFF',
+    fontSize: 15,
+    fontWeight: '900',
+  },
+});

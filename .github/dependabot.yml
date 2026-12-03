@@ -1,7 +1,7 @@
 version: 2
 
 updates:
-  # Mobile app dependencies (Expo, React Native, Firebase, Razorpay).
+  # Mobile app dependencies (Expo, React Native, Firebase).
   - package-ecosystem: npm
     directory: /
     schedule:

@@ -23,7 +23,6 @@
     "react": "19.3.0",
     "react-dom": "19.3.0",
     "react-native": "0.88.1",
-    "react-native-razorpay": "^3.0.0",
     "react-native-reanimated": "4.7.1",
     "react-native-safe-area-context": "~5.11.1",
     "react-native-screens": "~4.30.1",
@@ -47,6 +46,7 @@
     "typescript": "~6.0.3"
   },
   "scripts": {
+    "prepare": "node scripts/install-hooks.mjs",
     "start": "expo start",
     "android": "expo run:android",
     "ios": "expo run:ios",
@@ -57,7 +57,10 @@
     "typecheck": "tsc --noEmit",
     "test": "jest --runInBand",
     "test:watch": "jest --watch",
-    "secret:scan": "node scripts/secret-scan.mjs"
+    "hooks:install": "node scripts/install-hooks.mjs",
+    "secret:scan": "node scripts/secret-scan.mjs",
+    "secret:scan:staged": "node scripts/secret-scan.mjs --staged",
+    "secret:purge-history": "bash scripts/purge-history.sh"
   },
   "private": true
 }

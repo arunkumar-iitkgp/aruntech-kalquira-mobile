@@ -16,7 +16,6 @@ import { isParentSessionUnlocked, subscribeParentSession } from '@/lib/parentPin
 import { freeActivitiesPerDay } from '@/config/firebase';
 import { describeAuthError, useAuth } from '@/lib/auth';
 import { useBilling } from '@/lib/billing';
-import { useRazorpay } from '@/lib/billing/razorpay';
 import { PLANS, TIERS, type SingleClassId, type Tier, type TierId } from '@/lib/billing/catalog';
 import { CLASS_ACTIVITIES } from '@/data/activities';
 import { useEntitlement } from '@/lib/entitlement';
@@ -142,9 +141,6 @@ export default function PaywallScreen() {
     buy,
     restore,
   } = useBilling();
-  // UPI / cards through Razorpay, beside Google Play. Nothing here replaces
-  // the Play flow above; it is a second payment source on the same plan.
-  const razorpay = useRazorpay();
 
   const unlockedParent = useSyncExternalStore(
     subscribeParentSession,
@@ -153,7 +149,7 @@ export default function PaywallScreen() {
   );
   // Which Google Play action is waiting for the parent PIN, if any.
   const [gateAction, setGateAction] = useState<
-    'buy' | 'razorpay' | 'restore' | 'signOut' | 'delete' | null
+    'buy' | 'restore' | 'signOut' | 'delete' | null
   >(null);
   const [selectedTier, setSelectedTier] = useState<TierId>('family_annual');
   const [selectedGrade, setSelectedGrade] = useState<SingleClassId>(focusedClass ?? 1);
@@ -168,11 +164,7 @@ export default function PaywallScreen() {
   // Every class is its own Play product, so the single-class card shows the
   // live price of the class (or Nursery) the parent has picked.
   const price = priceFor(tier.id, tier.kind === 'single' ? selectedGrade : undefined);
-  const razorpayPrice = razorpay.priceFor(
-    tier.id,
-    tier.kind === 'single' ? selectedGrade : undefined,
-  );
-  const working = busyTier !== null || restoring || razorpay.busy;
+  const working = busyTier !== null || restoring;
   const totalActivities = CLASS_GRADES.reduce(
     (sum, grade) => sum + CLASS_ACTIVITIES[grade].length,
     0,
@@ -264,40 +256,6 @@ export default function PaywallScreen() {
     }
   };
 
-  // UPI/card via Razorpay. The plan and price are confirmed by the Worker; the
-  // entitlement only opens after the server verifies the payment signature.
-  const runRazorpayPurchase = async () => {
-    if (working) return;
-    setError(null);
-    setMessage(null);
-    try {
-      const outcome = await razorpay.buy(tier.id, {
-        grade: tier.kind === 'single' ? selectedGrade : undefined,
-      });
-      if (outcome === 'cancelled') {
-        setMessage('The Razorpay payment was closed. Nothing was charged.');
-        return;
-      }
-      // `razorpay.buy` already refreshed the entitlement after the Worker
-      // verified the payment, so nothing else is needed before celebrating.
-      Alert.alert(
-        `${tier.title} unlocked 🎉`,
-        tier.kind === 'single'
-          ? `${classLabel(selectedGrade)} is open now.`
-          : tier.kind === 'lifetime'
-            ? 'Every class and Nursery are open for good.'
-            : 'Every class and Nursery are open for one year.',
-      );
-      router.replace('/');
-    } catch (purchaseError) {
-      setError(
-        purchaseError instanceof Error && purchaseError.message
-          ? purchaseError.message
-          : 'Could not complete the Razorpay payment. Please try again.',
-      );
-    }
-  };
-
   // Purchases and restores change the plan on this account, so they ask for
   // the parent PIN unless the session was already unlocked.
   const pay = () => {
@@ -316,17 +274,6 @@ export default function PaywallScreen() {
       return;
     }
     void runRestore();
-  };
-
-  // Razorpay checkout is a purchase too, so it goes through the same parent
-  // gate (Google Play Families Policy).
-  const payWithRazorpay = () => {
-    if (working) return;
-    if (!unlockedParent) {
-      setGateAction('razorpay');
-      return;
-    }
-    void runRazorpayPurchase();
   };
 
   const logOut = async () => {
@@ -609,54 +556,6 @@ export default function PaywallScreen() {
                 )}
               </Pressable>
 
-              {razorpay.available ? (
-                <View style={styles.razorpayCard}>
-                  <Text style={styles.razorpayTitle}>Pay with UPI, card or netbanking</Text>
-                  <Text style={styles.razorpayBody}>
-                    {`Secure Razorpay checkout${razorpayPrice ? ` · ${razorpayPrice}` : ''}. ${tier.kind === 'lifetime' ? 'One payment, never expires.' : 'One year, no auto-renew.'} Google Play billing above stays available.`}
-                  </Text>
-                  {razorpay.busy ? (
-                    <View style={styles.razorpayBusy}>
-                      <ActivityIndicator color={NAVY} size="small" />
-                      <Text style={styles.razorpayBusyText}>
-                        {razorpay.verifying ? 'Confirming your payment…' : 'Opening Razorpay…'}
-                      </Text>
-                      <Pressable
-                        accessibilityRole="button"
-                        accessibilityLabel="Cancel the Razorpay payment"
-                        onPress={razorpay.cancel}
-                        style={({ pressed }) => [
-                          styles.razorpayCancel,
-                          pressed && styles.pressed,
-                        ]}
-                      >
-                        <Text style={styles.razorpayCancelText}>Cancel</Text>
-                      </Pressable>
-                    </View>
-                  ) : (
-                    <Pressable
-                      accessibilityRole="button"
-                      accessibilityLabel={
-                        razorpayPrice
-                          ? `Pay with UPI or card for ${razorpayPrice}`
-                          : 'Pay with UPI or card'
-                      }
-                      accessibilityState={{ disabled: working }}
-                      disabled={working}
-                      onPress={payWithRazorpay}
-                      style={({ pressed }) => [
-                        styles.razorpayButton,
-                        (pressed || working) && styles.pressed,
-                      ]}
-                    >
-                      <Text style={styles.razorpayButtonText}>
-                        {`Pay with UPI or card${razorpayPrice ? ` — ${razorpayPrice}` : ''}`}
-                      </Text>
-                    </Pressable>
-                  )}
-                </View>
-              ) : null}
-
               <Pressable
                 accessibilityRole="button"
                 accessibilityLabel={locked ? 'Back to home' : 'Keep the free games for today'}
@@ -670,9 +569,7 @@ export default function PaywallScreen() {
 
               <Text style={styles.finePrint}>
                 Annual plans renew automatically through Google Play until cancelled in Play →
-                Subscriptions. Lifetime is one payment. Prices include GST. Razorpay payments
-                are one-time (one year, or never expiring for Lifetime) and do not renew.
-                Refunds follow the store that took the payment.
+                Subscriptions. Lifetime is one payment. Prices include GST. Refunds follow Google Play.
               </Text>
 
               <Pressable
@@ -776,7 +673,7 @@ export default function PaywallScreen() {
         <View style={styles.gateBackdrop}>
           <ParentGate
             title={
-              gateAction === 'buy' || gateAction === 'razorpay'
+              gateAction === 'buy'
                 ? 'Parent check before paying'
                 : gateAction === 'signOut'
                   ? 'Parent check before signing out'
@@ -789,7 +686,6 @@ export default function PaywallScreen() {
               const action = gateAction;
               setGateAction(null);
               if (action === 'buy') void runPurchase();
-              if (action === 'razorpay') void runRazorpayPurchase();
               if (action === 'restore') void runRestore();
               if (action === 'signOut') void logOut();
               if (action === 'delete') setConfirmingDelete(true);
@@ -1120,64 +1016,6 @@ const styles = StyleSheet.create({
     fontSize: 13,
     fontWeight: '800',
     color: colors.ink,
-    textDecorationLine: 'underline',
-  },
-  razorpayCard: {
-    marginTop: 14,
-    padding: 14,
-    borderRadius: 18,
-    borderWidth: 1,
-    borderColor: colors.line,
-    backgroundColor: colors.card,
-  },
-  razorpayTitle: {
-    fontSize: 14,
-    fontWeight: '900',
-    color: colors.ink,
-    textAlign: 'center',
-  },
-  razorpayBody: {
-    fontSize: 12,
-    lineHeight: 18,
-    color: colors.muted,
-    textAlign: 'center',
-    marginTop: 4,
-  },
-  razorpayButton: {
-    marginTop: 12,
-    borderRadius: 16,
-    borderWidth: 2,
-    borderColor: NAVY,
-    paddingVertical: 14,
-    alignItems: 'center',
-  },
-  razorpayButtonText: {
-    fontSize: 14,
-    fontWeight: '900',
-    color: NAVY,
-  },
-  razorpayBusy: {
-    marginTop: 12,
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: 8,
-    paddingVertical: 12,
-  },
-  razorpayBusyText: {
-    fontSize: 13,
-    fontWeight: '800',
-    color: colors.ink,
-  },
-  razorpayCancel: {
-    marginLeft: 'auto',
-    paddingVertical: 6,
-    paddingHorizontal: 10,
-  },
-  razorpayCancelText: {
-    fontSize: 12,
-    fontWeight: '900',
-    color: colors.bad,
     textDecorationLine: 'underline',
   },
   card: {

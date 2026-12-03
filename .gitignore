@@ -40,9 +40,17 @@ KidsPlay/
 .DS_Store
 *.pem
 
-# local env files — keep .env.example tracked, ignore every real one at any depth
+# local env files — keep the empty templates tracked, ignore every real one at
+# any depth (root, server/, scripts/). Listed explicitly as well as with the
+# wildcard so an over-eager `git add -f` habit still shows up in review.
+.env
+.env.*
+.env.local
+.env.production
 .env*
 !.env.example
+!.env.sample
+!.env.template
 .envrc
 
 # Cloudflare Wrangler local secrets (server/.dev.vars, nested variants)
@@ -72,14 +80,21 @@ server/data/
 # Android release signing material (keystore, base64 copy, passwords)
 /keys/
 
-# Firebase secrets — NEVER commit or bundle these.
-# google-services.json is client config (safe to ship inside the APK) and is
-# intentionally committed because EAS and CI both need it at build time;
-# any *adminsdk*.json service-account key is a server credential and must stay off-device.
+# Firebase / Google configuration and service-account keys — NEVER commit these.
+#
+# google-services.json (Firebase Android client config) and
+# GoogleService-Info.plist (iOS equivalent) are no longer committed. They are
+# not credentials, but they name the Firebase project and its OAuth clients, so
+# they come from the local console download or from a CI/EAS secret instead.
+# `.env.example` documents the public values the app reads at build time.
+google-services.json
+GoogleService-Info.plist
+# Server credentials: a service account can take over the whole project.
 *firebase-adminsdk*.json
 *adminsdk*.json
 serviceAccount*.json
-service-account*.json
+*service-account*.json
+*serviceaccount*.json
 
 # typescript
 *.tsbuildinfo
@@ -92,5 +107,10 @@ service-account*.json
 
 # local build/verification scratch output
 .build-report/
+
+# `git bundle` backups made before a history rewrite, and the optional extra
+# patterns file read by scripts/purge-history.sh. Both can contain secrets.
+*.bundle
+.purge-secrets.txt
 
 .vercel

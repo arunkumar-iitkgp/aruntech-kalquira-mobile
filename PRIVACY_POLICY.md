@@ -74,10 +74,9 @@ such access.
 
 ## 4. Payments
 
-Google Play handles in-app purchases. Where UPI or cards are offered, Razorpay
-handles checkout. We receive the purchase status and transaction reference —
-not your card number, UPI ID or bank details. Google and Razorpay handle their
-payment data under their own policies.
+Google Play handles in-app purchases. We receive the purchase status and
+transaction reference — not your card or bank details. Google handles payment
+data under its own policies.
 
 ## 5. Why we use it
 
@@ -97,7 +96,6 @@ Only service providers that run kalquira, for the purposes above:
   data storage.
 - **Cloudflare** (Workers) — the account/payment API and security logs.
 - **Google Play** — purchase processing and verification.
-- **Razorpay** — UPI/card payments where offered.
 - **Resend** — parent PIN reset and service emails.
 - **Sentry** — crash reports after sign-in, with personal data scrubbed.
 
@@ -131,8 +129,7 @@ sign-out and account deletion.
 - All traffic uses HTTPS; cleartext HTTP is disabled in the Android build.
 - Database rules let an account read only its own access record; every other
   read and all client writes are refused. Storage refuses all client access.
-- Payment signatures and webhooks are verified on the server, and purchase
-  receipts are checked with Google Play or Razorpay.
+- Purchase receipts are verified on the server with Google Play.
 - Server credentials are Cloudflare secrets. No service-account key, payment
   secret or webhook secret is in the app.
 - Parent PINs are salted hashes with attempt limits and lockout; reset codes

@@ -11,7 +11,7 @@ import { scrubValue } from './monitoring.js';
  *   { level, type: 'security', event, at, route, method, status, uid, detail }
  *
  * What is never written here: passwords, Firebase ID tokens, bearer headers,
- * parent PINs or reset codes, raw Razorpay webhook bodies, or child profile
+ * parent PINs or reset codes, raw payment webhook bodies, or child profile
  * data. `scrubValue` applies the same email/token/key redaction the error
  * reporter uses, and only the event name plus an internal code are attached as
  * detail. A uid is kept because incident response needs to know which account

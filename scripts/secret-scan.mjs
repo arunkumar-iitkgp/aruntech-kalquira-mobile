@@ -20,7 +20,6 @@ const MAX_FILE_BYTES = 2 * 1024 * 1024;
 const SKIP_PATHS = [
   /(^|\/)node_modules\//,
   /(^|\/)package-lock\.json$/,
-  /(^|\/)google-services\.json$/,
   /(^|\/)scripts\/secret-scan\.mjs$/,
   /\.(png|jpe?g|gif|webp|wav|mp3|ttf|otf|pdf|zip|jar|apk|aab|keystore|jks|p12|p8|der)$/i,
 ];
@@ -30,16 +29,20 @@ const SKIP_PATHS = [
  * an empty `.env`, a keystore (binary), or a key file whose value is on one
  * long line below a scanner's threshold; the path alone is the finding.
  *
- * Examples (`.env.example`, `.dev.vars.example`) and Firebase client config
- * (`google-services.json`) are intentionally tracked.
+ * Only the empty templates (`.env.example`, `.dev.vars.example`) are tracked.
+ * Firebase client config (`google-services.json`, `GoogleService-Info.plist`) is
+ * not a credential, but it is ignored as well, so a tracked copy is a finding.
  */
 function forbiddenPath(file) {
   const base = file.split('/').pop() ?? file;
-  if (base === '.env.example' || base === '.dev.vars.example' || base === 'google-services.json') {
+  if (base === '.env.example' || base === '.dev.vars.example') {
     return null;
   }
   if (base === '.env' || base.startsWith('.env.')) return 'environment file';
   if (base === '.dev.vars' || base.startsWith('.dev.vars.')) return 'Wrangler secret file';
+  if (base === 'google-services.json' || base === 'GoogleService-Info.plist') {
+    return 'Firebase client config (keep it local or in CI secrets)';
+  }
   if (/\.(jks|keystore|p8|p12|pem|key)$/i.test(base)) return 'signing or private-key material';
   if (/adminsdk/i.test(base) && base.endsWith('.json')) return 'Firebase service-account key';
   if (/^service[-_]?account.*\.json$/i.test(base)) return 'service-account key';
@@ -56,12 +59,12 @@ const RULES = [
     re: /"private_key"\s*:\s*"-----BEGIN [A-Z ]*PRIVATE KEY-----/g,
   },
   {
-    name: 'Razorpay live key',
-    re: /\brzp_live_[A-Za-z0-9]{10,}\b/g,
-  },
-  {
     name: 'AWS access key',
     re: /\bAKIA[0-9A-Z]{16}\b/g,
+    // AWS's own documentation placeholder (and GitHub's allowlisted example).
+    // It is the value this repository's hook test recipe uses, so flagging it
+    // would make every documented test fail. No other AWS-shaped value passes.
+    ignore: (match) => match === 'AKIAIOSFODNN7EXAMPLE',
   },
   {
     name: 'GitHub token',
@@ -78,13 +81,11 @@ const RULES = [
   {
     name: 'generic quoted credential',
     // Long quoted values assigned to a secret-looking name. Environment
-    // lookups, placeholders and obvious test values are ignored.
+    // lookups, placeholders and obvious test values are ignored. There is no
+    // exemption for the Firebase web API key any more: it lives in the build
+    // environment, not in a tracked file.
     re: /(?:password|passwd|secret|api[_-]?key|access[_-]?token|private[_-]?key)\s*[:=]\s*['"]([^'"\s]{32,})['"]/gi,
     ignore: (match) =>
-      // The Firebase web API key is public client configuration and is already
-      // committed in google-services.json. Anything else long and quoted still
-      // fails the scan.
-      /REDACTED-FIREBASE-API-KEY/.test(match) ||
       /process\.env|example|placeholder|changeme|your[-_]|xxxx|\$\{|redacted|test/i.test(match),
   },
 ];

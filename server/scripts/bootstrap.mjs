@@ -84,9 +84,14 @@ if (!process.env.FIREBASE_PROJECT_ID) {
   }
 }
 
-// The public Firebase web API key; the same non-secret value as wrangler.jsonc.
+// The Firebase web API key comes from the environment or `server/.env` only.
+// No committed fallback: a key in source is a key nobody rotates. The Worker
+// modules that need it already fail with a clear ConfigError when it is absent.
 if (!process.env.FIREBASE_API_KEY) {
-  process.env.FIREBASE_API_KEY = 'REDACTED-FIREBASE-API-KEY';
+  console.error(
+    '[secrets] FIREBASE_API_KEY is not set. Add it to server/.env (the public ' +
+      'Firebase web API key) or export it before running this script.',
+  );
 }
 
 configure(process.env);

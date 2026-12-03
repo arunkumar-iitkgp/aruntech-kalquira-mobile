@@ -48,12 +48,6 @@ import {
 } from './parentPin.js';
 import { PlayError, verifyPlayPurchase } from './play.js';
 import {
-  createRazorpayOrder,
-  handleRazorpayWebhook,
-  razorpayCatalog,
-  verifyRazorpayPayment,
-} from './razorpay.js';
-import {
   addPushToken,
   notifyOwnersOfRequest,
   pushTokenCount,
@@ -1125,91 +1119,6 @@ router.post(
 );
 
 /* ------------------------------------------------------------------ *
- * Razorpay (UPI / cards), alongside Google Play
- * ------------------------------------------------------------------ *
- *
- * Play purchases are still verified by /api/play/verify above. These routes add
- * a second payment source on the same Firestore entitlement: the server decides
- * the amount, verifies Razorpay's HMAC signature, and grants the plan through
- * the same `grantPurchase()` the Play flow uses.
- */
-
-/** Price list in paise, so the app never hardcodes a Razorpay amount. */
-router.get(
-  '/api/payments/razorpay/catalog',
-  handled('Could not load the payment options.', async (request) => {
-    await requireUser(request);
-    return noStore(json(razorpayCatalog()));
-  }),
-);
-
-/** Creates a Razorpay order bound to the caller's uid and the chosen plan. */
-router.post(
-  '/api/payments/razorpay/order',
-  handled('Could not start the payment.', async (request) => {
-    const user = await requireUser(request);
-    if (!allow(`razorpay-order:${user.uid}`, 6, 60_000)) {
-      throw new HttpError('Too many payment attempts. Wait a minute and try again.', 429);
-    }
-    const body = await readJson(request);
-    return json(
-      await createRazorpayOrder({
-        uid: user.uid,
-        email: user.email ?? null,
-        plan: body.plan,
-        grade: body.grade ?? null,
-      }),
-    );
-  }),
-);
-
-/**
- * Confirms the checkout callback: signature, then the Razorpay API, then the
- * entitlement. The app refreshes its plan from Firestore after this returns.
- */
-router.post(
-  '/api/payments/razorpay/verify',
-  handled('Could not confirm the payment.', async (request) => {
-    const user = await requireUser(request);
-    if (!allow(`razorpay-verify:${user.uid}`, 12, 60_000)) {
-      throw new HttpError('Too many payment checks. Wait a minute and try again.', 429);
-    }
-    const body = await readJson(request);
-    return noStore(
-      json(
-        await verifyRazorpayPayment({
-          uid: user.uid,
-          orderId: body.razorpay_order_id,
-          paymentId: body.razorpay_payment_id,
-          signature: body.razorpay_signature,
-        }),
-      ),
-    );
-  }),
-);
-
-/**
- * Razorpay webhook. The signature covers the raw bytes, so the body is read
- * once here and verified before it is parsed. Configure this URL in the
- * Razorpay dashboard with RAZORPAY_WEBHOOK_SECRET as the secret.
- */
-router.post(
-  '/api/webhooks/razorpay',
-  handled('The Razorpay webhook could not be processed.', async (request) => {
-    const rawBody = await request.text();
-    if (rawBody.length > 256 * 1024) {
-      throw new HttpError('The webhook body is too large.', 413);
-    }
-    const result = await handleRazorpayWebhook({
-      rawBody,
-      signature: request.headers.get('x-razorpay-signature'),
-      eventId: request.headers.get('x-razorpay-event-id'),
-    });
-    return json({ ok: true, ...result });
-  }),
-);
-
-/* ------------------------------------------------------------------ *
  * Fallbacks
  * ------------------------------------------------------------------ */
 
@@ -1276,12 +1185,11 @@ const isAdminRoute = (path) =>
 
 /**
  * Payment webhooks keep working during maintenance on purpose: a parent who
- * has already paid must not lose the purchase, and Razorpay/Play retries are
- * not guaranteed to survive a patch. Each route verifies its own signature
- * before it writes anything.
+ * has already paid must not lose the purchase, and Play retries are not
+ * guaranteed to survive a patch. The route verifies its own signature before
+ * it writes anything.
  */
-const isWebhookRoute = (path) =>
-  path === '/api/webhooks/razorpay' || path === '/api/rtdn';
+const isWebhookRoute = (path) => path === '/api/rtdn';
 
 /** True only for a valid Firebase ID token belonging to an owner email. */
 async function isVerifiedOwner(request) {

@@ -19,13 +19,12 @@ const captured = { events: 0, suppressed: 0 };
 /**
  * Removes personal data and credentials before an event reaches Sentry or a
  * log line. The Worker should never transmit a parent's email, a bearer token
- * or a Razorpay key to diagnose a 5xx.
+ * or a payment key to diagnose a 5xx.
  */
 export function scrubText(value) {
   return String(value)
     .replace(/[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}/gi, '[email]')
     .replace(/\b(Bearer\s+)[A-Za-z0-9._~+/=-]+/gi, `$1${REDACTED}`)
-    .replace(/\b(rzp_(?:test|live)_)[A-Za-z0-9]+/gi, `$1${REDACTED}`)
     .replace(/\b(AIza)[A-Za-z0-9_-]{10,}/g, `$1${REDACTED}`)
     .replace(/\beyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\b/g, '[token]')
     .replace(

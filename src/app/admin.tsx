@@ -1012,8 +1012,8 @@ function MaintenancePanel() {
                 <Text style={styles.noticeTitle}>What still works while it is ON</Text>
                 <Text style={styles.noticeText}>
                   /health and /config stay up so the app and this page can check status; verified
-                  admin routes (including this screen) and the signature-checked Razorpay/RTDN
-                  webhooks keep working so a paid purchase is never lost.
+                  admin routes (including this screen) and the signature-checked RTDN webhook keep
+                  working so a paid purchase is never lost.
                 </Text>
               </View>
 

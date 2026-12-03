@@ -37,7 +37,9 @@
     "OWNER_EMAILS": "arunkumar.m20.iitkgp@gmail.com",
     "PARENT_EMAIL_FROM": "kalquira <onboarding@resend.dev>",
     "FIREBASE_PROJECT_ID": "kidsplay-a7433",
-    "FIREBASE_API_KEY": "REDACTED-FIREBASE-API-KEY",
+    // FIREBASE_API_KEY is NOT set here. It is the public Firebase web API key,
+    // but it is deployed as a secret so it can be rotated without editing this
+    // tracked file: `npx wrangler secret put FIREBASE_API_KEY`.
     "FIREBASE_AUTH_DOMAIN": "kidsplay-a7433.firebaseapp.com",
     "FIREBASE_APP_ID": "1:630725657065:android:541a1181a066c208b1cb78"
   }

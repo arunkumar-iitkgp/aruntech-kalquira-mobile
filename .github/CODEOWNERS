@@ -13,7 +13,6 @@
 /src/lib/billing/                   @arunkumar-iitkgp
 /src/app/paywall.tsx                @arunkumar-iitkgp
 /server/src/play.js                 @arunkumar-iitkgp
-/server/src/razorpay.js             @arunkumar-iitkgp
 /server/src/rtdn.js                 @arunkumar-iitkgp
 /server/src/entitlement.js          @arunkumar-iitkgp
 /server/test/                       @arunkumar-iitkgp

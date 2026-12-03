@@ -15,11 +15,22 @@ node_modules/
 
 # Local service-account files, if someone keeps one beside the Worker by
 # mistake (the documented pattern is a path outside the repository).
+*firebase-adminsdk*.json
 *adminsdk*.json
 service-account*.json
 serviceAccount*.json
+*service-account*.json
+*serviceaccount*.json
+
+# Firebase client config belongs to the app, not the Worker; ignore it here too
+# so `cd server && git add .` can never pick one up.
+google-services.json
+GoogleService-Info.plist
+
+# Signing and private-key material.
 *.jks
 *.keystore
 *.p8
 *.p12
 *.pem
+*.key

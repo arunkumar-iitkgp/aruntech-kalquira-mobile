@@ -2,6 +2,11 @@
 <!--
   High-contrast practice card. Only views RemoteViews supports are used, and the
   text here is placeholder content that the provider replaces on every update.
+
+  The root background is the half-moon drawable. The provider swaps it for a
+  rose / warm / green variant at render time, so every colour scheme shares this
+  single layout. The owl frames are static drawables swapped by WidgetAnimator;
+  no animation or third-party renderer runs inside the launcher.
 -->
 <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
     android:id="@+id/widget_root"
@@ -9,11 +14,15 @@
     android:layout_height="match_parent"
     android:background="@drawable/kalquira_widget_bg"
     android:orientation="vertical"
-    android:padding="16dp">
+    android:paddingStart="20dp"
+    android:paddingTop="18dp"
+    android:paddingEnd="20dp"
+    android:paddingBottom="14dp">
 
     <LinearLayout
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
+        android:baselineAligned="false"
         android:gravity="center_vertical"
         android:orientation="horizontal">
 
@@ -48,7 +57,7 @@
         android:id="@+id/widget_prompt"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:layout_marginTop="6dp"
+        android:layout_marginTop="4dp"
         android:ellipsize="end"
         android:lineSpacingExtra="2dp"
         android:maxLines="2"
@@ -61,27 +70,48 @@
         android:id="@+id/widget_progress"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:layout_marginTop="6dp"
+        android:layout_marginTop="4dp"
         android:ellipsize="end"
         android:maxLines="1"
         android:text="No practice yet · 0 stars"
         android:textColor="#7C6A76"
         android:textSize="12sp" />
 
-    <TextView
-        android:id="@+id/widget_cta"
-        android:layout_width="wrap_content"
+    <!-- The CTA and the mascot share one row, so the owl costs no vertical
+         space and a 2-cell widget keeps its text and button intact. -->
+    <LinearLayout
+        android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:layout_marginTop="10dp"
-        android:background="@drawable/kalquira_widget_cta_bg"
-        android:gravity="center"
-        android:minHeight="34dp"
-        android:paddingStart="16dp"
-        android:paddingTop="8dp"
-        android:paddingEnd="16dp"
-        android:paddingBottom="8dp"
-        android:text="@string/kalquira_widget_preview_cta"
-        android:textColor="#FFFFFF"
-        android:textSize="13sp"
-        android:textStyle="bold" />
+        android:layout_marginTop="8dp"
+        android:baselineAligned="false"
+        android:gravity="center_vertical"
+        android:orientation="horizontal">
+
+        <TextView
+            android:id="@+id/widget_cta"
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_weight="1"
+            android:background="@drawable/kalquira_widget_cta_bg"
+            android:gravity="center"
+            android:minHeight="34dp"
+            android:paddingStart="16dp"
+            android:paddingTop="8dp"
+            android:paddingEnd="16dp"
+            android:paddingBottom="8dp"
+            android:text="@string/kalquira_widget_preview_cta"
+            android:textColor="#FFFFFF"
+            android:textSize="13sp"
+            android:textStyle="bold" />
+
+        <ImageView
+            android:id="@+id/widget_mascot"
+            android:layout_width="34dp"
+            android:layout_height="34dp"
+            android:layout_marginStart="10dp"
+            android:contentDescription="@null"
+            android:importantForAccessibility="no"
+            android:scaleType="fitCenter"
+            android:src="@drawable/kalquira_owl_frame_1" />
+    </LinearLayout>
 </LinearLayout>

@@ -13,10 +13,11 @@ useDefault = true
 [allowlist]
 description = "Public client configuration, generated lockfiles and binary assets"
 
-# google-services.json is Firebase client configuration that intentionally ships
-# inside the APK. It contains a public API key, not a service-account key.
-# Lockfiles are generated and contain no credentials; binary assets and PDFs
-# cannot hold a usable secret and would only create noise.
+# google-services.json is Firebase client configuration, not a credential, but
+# it is no longer tracked. The allowlist only matters when gitleaks replays
+# history (CI fetches the full history) and meets an old commit that still
+# contained it. Lockfiles are generated and contain no credentials; binary
+# assets and PDFs cannot hold a usable secret and would only create noise.
 paths = [
   '''google-services\.json$''',
   '''package-lock\.json$''',
@@ -28,9 +29,12 @@ paths = [
   '''scripts/secret-scan\.mjs$''',
 ]
 
-# The Firebase web API key is public client configuration (it is also inside
-# google-services.json). Allow only this exact known value; a different key is
-# still reported.
+# No value-based allowlist: every credential-shaped string is reported, including
+# the Firebase web API key, which now comes from the build environment.
+#
+# The single exception is AWS's documented placeholder key, which the pre-commit
+# test recipe in CONTRIBUTING.md stages on purpose. GitHub secret scanning
+# allowlists the same literal.
 regexes = [
-  '''REDACTED-FIREBASE-API-KEY''',
+  '''AKIAIOSFODNN7EXAMPLE''',
 ]

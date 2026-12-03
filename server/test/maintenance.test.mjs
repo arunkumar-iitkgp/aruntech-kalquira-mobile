@@ -125,10 +125,10 @@ test('the event store counts 5xx, auth and webhook failures', async () => {
     status: 401,
   });
   logSecurityEvent('webhook_rejected', {
-    route: '/api/webhooks/razorpay',
+    route: '/api/rtdn',
     method: 'POST',
     status: 401,
-    detail: { webhook: 'razorpay' },
+    detail: { webhook: 'play' },
   });
   recordServerEvent({
     level: 'error',

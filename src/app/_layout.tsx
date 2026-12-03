@@ -158,6 +158,7 @@ function RootNavigator() {
           <Stack.Screen name="requests" />
           <Stack.Screen name="admin" />
           <Stack.Screen name="tracing" />
+          <Stack.Screen name="nursery-match" />
         </Stack.Protected>
 
         <Stack.Protected guard={!showApp}>

@@ -5,7 +5,14 @@ import android.content.ComponentName
 import android.content.Context
 import org.json.JSONObject
 
-/** The display-only card data the widget renders. No personal data belongs here. */
+/**
+ * The display-only card data the widget renders. No personal data belongs here.
+ *
+ * `streakDays` and `signedIn` exist so the provider can choose a colour scheme
+ * from a number instead of parsing the human-readable streak label. Both are
+ * re-validated on the way in and out, so an older payload simply falls back to
+ * the neutral card instead of breaking the render.
+ */
 internal data class WidgetState(
   val title: String,
   val prompt: String,
@@ -13,6 +20,8 @@ internal data class WidgetState(
   val progress: String,
   val cta: String,
   val deepLink: String,
+  val streakDays: Int = 0,
+  val signedIn: Boolean = false,
 )
 
 /**
@@ -31,6 +40,8 @@ internal object WidgetStore {
   private const val KEY_PROGRESS = "progress"
   private const val KEY_CTA = "cta"
   private const val KEY_DEEP_LINK = "deep_link"
+  private const val KEY_STREAK_DAYS = "streak_days"
+  private const val KEY_SIGNED_IN = "signed_in"
 
   const val DEFAULT_TITLE = "kalquira"
   const val DEFAULT_PROMPT =
@@ -45,6 +56,7 @@ internal object WidgetStore {
   private const val MAX_LINE = 64
   private const val MAX_CTA = 32
   private const val MAX_DEEP_LINK = 160
+  private const val MAX_STREAK_DAYS = 9_999
 
   fun defaultState(): WidgetState = WidgetState(
     title = DEFAULT_TITLE,
@@ -53,6 +65,8 @@ internal object WidgetStore {
     progress = DEFAULT_PROGRESS,
     cta = DEFAULT_CTA,
     deepLink = DEFAULT_DEEP_LINK,
+    streakDays = 0,
+    signedIn = false,
   )
 
   /**
@@ -75,6 +89,8 @@ internal object WidgetStore {
         .putString(KEY_PROGRESS, state.progress)
         .putString(KEY_CTA, state.cta)
         .putString(KEY_DEEP_LINK, state.deepLink)
+        .putInt(KEY_STREAK_DAYS, state.streakDays)
+        .putBoolean(KEY_SIGNED_IN, state.signedIn)
         .apply()
     }
 
@@ -94,6 +110,8 @@ internal object WidgetStore {
       progress = clean(preferences.getString(KEY_PROGRESS, null), MAX_LINE, DEFAULT_PROGRESS),
       cta = clean(preferences.getString(KEY_CTA, null), MAX_CTA, DEFAULT_CTA),
       deepLink = sanitiseDeepLink(preferences.getString(KEY_DEEP_LINK, null)),
+      streakDays = clampStreakDays(preferences.getInt(KEY_STREAK_DAYS, 0)),
+      signedIn = preferences.getBoolean(KEY_SIGNED_IN, false),
     )
   }
 
@@ -120,11 +138,15 @@ internal object WidgetStore {
         progress = clean(json.optString("progress"), MAX_LINE, DEFAULT_PROGRESS),
         cta = clean(json.optString("cta"), MAX_CTA, DEFAULT_CTA),
         deepLink = sanitiseDeepLink(json.optString("deepLink")),
+        streakDays = clampStreakDays(json.optInt("streakDays", 0)),
+        signedIn = json.optBoolean("signedIn", false),
       )
     } catch (_: Exception) {
       null
     }
   }
+
+  private fun clampStreakDays(value: Int): Int = value.coerceIn(0, MAX_STREAK_DAYS)
 
   private fun clean(value: String?, max: Int, fallback: String): String {
     val text = value.orEmpty().replace(Regex("\\s+"), " ").trim()

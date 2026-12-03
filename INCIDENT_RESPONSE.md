@@ -11,8 +11,8 @@ filing asks when something was discovered and what was done.
 
 > **Before an incident:** fill in the owners and contacts at the bottom of this
 > file, confirm the log destination in `wrangler.jsonc` is shipping, and make
-> sure at least two people can reach the Cloudflare, Firebase, Razorpay and
-> Google Play consoles. A runbook nobody can execute is not a runbook.
+> sure at least two people can reach the Cloudflare, Firebase and Google Play
+> consoles. A runbook nobody can execute is not a runbook.
 
 ---
 
@@ -59,9 +59,6 @@ npx wrangler secret put GOOGLE_PLAY_SERVICE_ACCOUNT_JSON
 npx wrangler secret put RTDN_WEBHOOK_SECRET
 npx wrangler secret put CONTENT_SIGNING_SECRET
 npx wrangler secret put RESEND_API_KEY
-npx wrangler secret put RAZORPAY_KEY_ID
-npx wrangler secret put RAZORPAY_KEY_SECRET
-npx wrangler secret put RAZORPAY_WEBHOOK_SECRET
 # SENTRY_DSN is an ingest URL, not an auth token; rotate if abuse is suspected.
 npx wrangler deploy
 ```
@@ -77,8 +74,6 @@ read (`GET /api/entitlement`).
 | `RTDN_WEBHOOK_SECRET` | Generate 32 random bytes, set the Worker secret, then update the Pub/Sub push subscription URL to `https://<worker>/api/rtdn?token=<new>`. |
 | `CONTENT_SIGNING_SECRET` | Generate 32 random bytes. All existing offline test-paper licences become invalid; families re-download (the app falls back to the online paper list). |
 | `RESEND_API_KEY` | Resend dashboard → API Keys → revoke, create a new key, set the secret. Check the account's sent-mail log for abuse. |
-| `RAZORPAY_KEY_ID` / `RAZORPAY_KEY_SECRET` | Razorpay Dashboard → Account & Settings → API Keys → regenerate. Both must be the same mode (test/live). |
-| `RAZORPAY_WEBHOOK_SECRET` | Razorpay Dashboard → Webhooks → edit the endpoint secret. The old secret stops verifying immediately. |
 
 ### 1.2 Firebase, sessions and JWTs
 
@@ -135,23 +130,37 @@ Play Console's account-takeover process; that is out of this repository's hands.
 
 ### 1.4 Repository and local secrets
 
-- A secret committed to Git is compromised even after deletion. Rewrite history
-  with `git filter-repo` (or BFG), force-push with team agreement, and **rotate
-  the credential** — rewriting alone does not undo exposure.
-- Run `npm run secret:scan` and `gitleaks detect --config .gitleaks.toml` after
-  any suspected leak. CI already runs the scanner on pushes and PRs.
-- Delete local `.env` / `server/.dev.vars` copies from any machine that may have
-  been compromised and re-issue the values.
+1. **Rotate first.** A value that reached a commit is compromised even if a
+   later commit deletes it. Use the tables in §1.1–§1.3; rotation is the step
+   that actually stops abuse.
+2. **Audit the blast radius**, then rewrite history locally:
+   ```bash
+   npm run secret:purge-history              # paths + credential shapes + counts
+   npm run secret:purge-history -- --apply   # bundle backup, rewrite, verify
+   ```
+   The rewrite needs a clean tree (stash first) and never pushes; it prints the
+   `git fetch origin` + `git push --force-with-lease` sequence.
+3. **Force-push with team agreement**, then tell every collaborator to reclone
+   (or `git fetch --prune && git reset --hard origin/<branch>`). Delete stale
+   forks and cached CI artifacts — GitHub keeps old commits reachable through
+   them until they expire.
+4. **Confirm:** `npm run secret:scan`, `node scripts/secret-scan.mjs`, and let
+   GitHub secret scanning report clear. CI also runs gitleaks over the full
+   history on every push.
+5. **Delete local `.env` / `server/.dev.vars` copies** from any machine that may
+   have been compromised and re-issue the values.
+
+The pre-commit guard (`npm run hooks:install`) blocks a credential before it is
+committed in the first place; it is a prevention control, not a substitute for
+rotation.
 
 ### 1.5 Payments
 
-- Rotate Razorpay keys and webhook secret (above). In the Razorpay dashboard,
-  review orders, refunds, payouts and team members for unauthorised activity.
 - Google Play purchases are verified server-side with the Developer API; if the
   Play service account was exposed, revoke it and audit Play Console → Order
   management for refunds/voids.
-- The app never holds a payment secret: `EXPO_PUBLIC_RAZORPAY_KEY_ID` can only
-  open checkout and cannot charge or verify.
+- The app never holds a payment secret: `EXPO_PUBLIC_*` values are public
+  configuration and cannot charge or verify a purchase.
 
 ---
 
@@ -199,7 +208,7 @@ Event names currently emitted: `authentication_failed`, `authorization_failed`,
 `account_deleted`. `server_error` lines also produce a Sentry event id.
 
 What the logs deliberately do **not** contain: passwords, parent PINs, reset
-codes, bearer/ID tokens, raw Razorpay payloads, emails, or child data. If an
+codes, bearer/ID tokens, raw payment payloads, emails, or child data. If an
 investigation needs a specific request body, reproduce it in a test environment;
 do not start logging request bodies in production.
 
@@ -225,12 +234,13 @@ Questions to answer:
 2. **Which accounts were affected?** Match `uid`s from logs to Firebase Auth
    users. Export just uid, creation time and last sign-in time.
 3. **Was integrity affected?** Compare `entitlements` documents with Google Play
-   / Razorpay records. `purchases[]` holds the raw receipts; grants made through
+   records. `purchases[]` holds the raw receipts; grants made through
    the owner dashboard have `source: "owner"`.
 4. **Was availability affected?** Check `/health` and Cloudflare analytics.
-5. **Was payment data exposed?** No card data or Razorpay secret is stored by
-   us. Razorpay payment ids and order ids appear in `entitlements.purchases`;
-   treat them as confidential transaction references, not card data.
+5. **Was payment data exposed?** No card data or payment secret is stored by
+   us. Google Play purchase tokens and order ids appear in
+   `entitlements.purchases`; treat them as confidential transaction references,
+   not card data.
 
 ### 2.4 Severity and notification decision
 
@@ -379,9 +389,7 @@ the rule is not to collect them in the first place.
 | App owner / publisher | | | |
 | Cloudflare account owner | | | |
 | Firebase project owner | | | |
-| Razorpay account owner | | | |
 | Legal counsel | | | |
 
 External: Data Protection Board of India (breach intimation and grievances),
-Google Play Developer Support, Cloudflare Support, Firebase Support, Razorpay
-Support, CERT-In (for cyber-security incidents, as applicable).
+Google Play Developer Support, Cloudflare Support, Firebase Support, CERT-In (for cyber-security incidents, as applicable).

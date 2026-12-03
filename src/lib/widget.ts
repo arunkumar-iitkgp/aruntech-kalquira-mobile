@@ -27,6 +27,13 @@ export type WidgetState = {
   cta: string;
   /** `kalquira:///...` link opened when the widget is tapped. */
   deepLink: string;
+  /**
+   * Whole days of streak, so the native provider can pick a colour scheme
+   * without parsing the `streak` label. Clamped, never trusted as-is.
+   */
+  streakDays: number;
+  /** False on the signed-out card, which uses the neutral scheme. */
+  signedIn: boolean;
   updatedAt: number;
 };
 
@@ -199,6 +206,8 @@ export function formatWidgetState(snapshot: WidgetSnapshot): WidgetState {
         : 'Start practice'
       : 'Open Kalquira',
     deepLink: widgetDeepLink(route),
+    streakDays: snapshot.loggedIn ? Math.max(0, Math.floor(Number(snapshot.streak) || 0)) : 0,
+    signedIn: snapshot.loggedIn,
     updatedAt: snapshot.now ?? Date.now(),
   });
 }
@@ -213,6 +222,8 @@ export function fallbackWidgetState(now = Date.now()): WidgetState {
     progress: 'No practice yet · 0 stars',
     cta: 'Start practice',
     deepLink: `${WIDGET_SCHEME}:///`,
+    streakDays: 0,
+    signedIn: false,
     updatedAt: now,
   };
 }
@@ -232,6 +243,11 @@ export function normalizeWidgetState(state: Partial<WidgetState>): WidgetState {
     progress: cleanWidgetText(state.progress, WIDGET_LIMITS.line, fallback.progress),
     cta: cleanWidgetText(state.cta, WIDGET_LIMITS.cta, fallback.cta),
     deepLink: sanitizeWidgetDeepLink(state.deepLink),
+    streakDays:
+      typeof state.streakDays === 'number' && Number.isFinite(state.streakDays)
+        ? Math.min(9999, Math.max(0, Math.floor(state.streakDays)))
+        : fallback.streakDays,
+    signedIn: typeof state.signedIn === 'boolean' ? state.signedIn : fallback.signedIn,
     updatedAt,
   };
 }

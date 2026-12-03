@@ -3,15 +3,14 @@ import test from 'node:test';
 import { captureException, scrubText, scrubValue } from '../src/lib/monitoring.js';
 import { configure } from '../src/lib/config.js';
 
-test('scrubText removes emails, bearers, payment keys and signed URLs', () => {
+test('scrubText removes emails, bearers and signed URLs', () => {
   const scrubbed = scrubText(
-    'parent@example.com failed with Bearer abc.def.ghi, rzp_live_FAKE, ' +
+    'parent@example.com failed with Bearer abc.def.ghi, ' +
       'and https://x.test/verify?token=secret-value&ok=1',
   );
 
   assert.equal(scrubbed.includes('parent@example.com'), false);
   assert.equal(scrubbed.includes('abc.def.ghi'), false);
-  assert.equal(scrubbed.includes('FAKE'), false);
   assert.equal(scrubbed.includes('secret-value'), false);
   assert.match(scrubbed, /\[email\]/);
   assert.match(scrubbed, /Bearer \[redacted\]/);

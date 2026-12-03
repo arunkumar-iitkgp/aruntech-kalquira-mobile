@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  Green half-moon: the streak is established (three or more days). Same path as
+  kalquira_widget_bg.xml so only the fill changes.
+-->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="100dp"
+    android:height="100dp"
+    android:viewportWidth="100"
+    android:viewportHeight="100">
+
+    <path
+        android:fillColor="#EAF7EE"
+        android:pathData="M0,100 L0,34 A50,34 0 0 1 100,34 L100,92 A8,8 0 0 1 92,100 L8,100 A8,8 0 0 1 0,92 Z" />
+</vector>

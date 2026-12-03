@@ -19,7 +19,7 @@ cp server/.dev.vars.example server/.dev.vars  # local Worker secrets (never comm
 
 Run the app with `npm run android` (development build) or `npm run web`. See
 [`README.md`](README.md) and [`server/README.md`](server/README.md) for the
-Firebase, Play, Razorpay and deployment setup.
+Firebase, Play and deployment setup.
 
 ### Local quality gates
 
@@ -48,15 +48,59 @@ currently reports 226 errors in array-heavy game, tracing and SVG code. It is a
 follow-up migration, not a reason to add `any` or suppress rules. Document any
 new exception in the PR instead of hiding it.
 
-Install the repository hooks once per clone so a secret cannot be committed:
+### Pre-commit secret guard
+
+`npm ci` installs the repository hooks through the `prepare` script. After a
+clone made without npm, or if the hook was disabled, run it by hand:
 
 ```bash
-git config core.hooksPath .githooks
+npm run hooks:install     # git config core.hooksPath .githooks
 ```
 
-The pre-commit hook runs **gitleaks** when it is installed and otherwise falls
-back to `scripts/secret-scan.mjs`. CI always runs gitleaks as the authoritative
-scan.
+Every commit then runs, against the **staged files only**:
+
+1. `node scripts/secret-scan.mjs --staged` — key/private-key patterns plus a
+   path rule that rejects `.env`, `.dev.vars`, keystores, provisioning profiles
+   and service-account JSON even when the file is empty.
+2. `gitleaks` with `.gitleaks.toml`, when the binary is installed.
+
+The guard takes well under a second, so it stays out of the way of normal
+commits. Example and placeholder values (`.env.example`,
+`server/.dev.vars.example`, `changeme`, `your-key`, `${VAR}`, `process.env`) are
+not flagged. Test it without committing anything:
+
+```bash
+printf 'aws_key = "AKIAIOSFODNN7EXAMPLE"\n' > leak.txt
+git add leak.txt
+git commit -m "should be blocked"   # exits 1, prints the finding
+git restore --staged leak.txt && rm leak.txt
+git commit --allow-empty -m "should pass"
+```
+
+Emergency bypasses are `SKIP_SECRET_SCAN=1 git commit …` and
+`git commit --no-verify`. Neither affects CI: the `Secret scan (gitleaks)` job
+replays the full history on every push and pull request, so a bypassed commit
+still fails the pull request.
+
+### Removing a secret from history
+
+Deleting the value in a new commit does not remove it — the old commit still has
+it. Rotate the credential **first**, then rewrite the local history:
+
+```bash
+npm run secret:purge-history              # audit: paths, keys, commit counts
+npm run secret:purge-history -- --apply   # backup, then rewrite locally
+```
+
+The script refuses a dirty tree, writes a `git bundle` backup outside the
+repository, drops sensitive paths from every commit, replaces credential-shaped
+strings, re-verifies the result and prints the force-push sequence. It never
+pushes. Keep the backup until the force-push and rotation are confirmed, then
+delete it. Extra literals can be listed in the gitignored `.purge-secrets.txt`.
+
+After a rewrite, every collaborator must reclone or
+`git fetch --prune && git reset --hard origin/<branch>`, and forks plus cached
+CI artifacts have to be cleared so the old objects stop being reachable.
 
 ## Branch model
 
@@ -68,7 +112,7 @@ scan.
 | `release/<version>` | `develop` | `main` **and** `develop` | Release stabilisation and final testing. |
 | `hotfix/<name>` | `main` | `main` **and** `develop` | Urgent production fix. |
 
-Branch names are lowercase kebab-case, e.g. `feature/razorpay-refunds`,
+Branch names are lowercase kebab-case, e.g. `feature/refund-flow`,
 `release/1.2.0`, `hotfix/payment-timeout`.
 
 ### Feature flow
@@ -219,12 +263,13 @@ Repository → **Settings** → **Actions** → **General**:
 - Never commit `.env`, `server/.dev.vars`, service-account JSON, keystores or
   private keys. `.gitignore` covers all of them; the pre-commit hook and CI
   gitleaks job are the second line of defence.
-- `google-services.json` is **client configuration** and is intentionally
-  committed. It is not a secret.
+- `google-services.json` is **client configuration**, not a secret, and it is
+  gitignored like the rest of the Firebase files: keep the console download at
+  the repository root, and give CI the same contents as the
+  `GOOGLE_SERVICES_JSON` secret.
 - `EXPO_PUBLIC_*` values are inlined into the app bundle. They must be public
-  configuration only (Firebase web config, Razorpay **Key ID**, payment server
-  URL). Never put a Razorpay Key Secret, webhook secret, service-account key or
-  private key in an `EXPO_PUBLIC_*` variable.
+  configuration only (Firebase web config, payment server URL). Never put a
+  service-account key or private key in an `EXPO_PUBLIC_*` variable.
 - Worker secrets are set with `npx wrangler secret put <NAME>` and are documented
   in [`server/README.md`](server/README.md).
 - If a secret is committed, rotate it immediately, then remove it from history

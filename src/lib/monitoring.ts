@@ -99,7 +99,6 @@ export function scrubText(value: string): string {
   return value
     .replace(/[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}/gi, '[email]')
     .replace(/\b(Bearer\s+)[A-Za-z0-9._~+/=-]+/gi, `$1${REDACTED}`)
-    .replace(/\b(rzp_(?:test|live)_)[A-Za-z0-9]+/gi, `$1${REDACTED}`)
     .replace(/\b(AIza)[A-Za-z0-9_-]{10,}/g, `$1${REDACTED}`)
     .replace(/\beyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\b/g, '[token]')
     .replace(

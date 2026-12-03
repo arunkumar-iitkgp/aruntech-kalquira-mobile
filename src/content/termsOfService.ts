@@ -40,10 +40,10 @@ export const termsOfService: LegalDocument = {
     {
       heading: '4. Purchases and access',
       bullets: [
-        'Paid plans are sold through Google Play, or through Razorpay where UPI/card checkout is offered.',
+        'Paid plans are sold through Google Play.',
         'The price, billing period and what is included are shown before you pay. Access lasts for the period shown, or as described for a lifetime purchase.',
-        'Google Play and Razorpay process the payment under their own terms. We receive the purchase status and reference, not your card or bank details.',
-        'Refunds and cancellations follow the store or payment provider rules and applicable consumer law. Nothing here takes away a refund right you have by law.',
+        'Google Play processes the payment under its own terms. We receive the purchase status and reference, not your card or bank details.',
+        'Refunds and cancellations follow Google Play rules and applicable consumer law. Nothing here takes away a refund right you have by law.',
         'If a store subscription renews automatically, the store controls renewal and cancellation. Manage it in your Google Play subscriptions.',
       ],
     },
