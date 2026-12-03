@@ -28,6 +28,7 @@ npm run typecheck           # tsc --noEmit
 npm run lint                # ESLint (fails on warnings)
 npm test                    # app unit tests (Jest)
 npm run secret:scan         # local secret scan of tracked files
+npm run secret:check-history # every branch's history for removed secret files
 
 cd server
 npm run check               # syntax check
@@ -274,6 +275,11 @@ Repository → **Settings** → **Actions** → **General**:
   in [`server/README.md`](server/README.md).
 - If a secret is committed, rotate it immediately, then remove it from history
   (the scan is not a substitute for rotation).
+- `.github/workflows/branch-history.yml` runs on **every** branch push and fails
+  when a branch's history still contains one of those files. Rewriting `main`
+  does not clean a stale or forgotten branch, and that branch keeps the old
+  commits reachable on GitHub. The same check runs locally as
+  `npm run secret:check-history`.
 
 ## Monitoring
 

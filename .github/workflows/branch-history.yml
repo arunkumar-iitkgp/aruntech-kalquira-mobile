@@ -1,0 +1,36 @@
+name: Branch history
+
+# Runs on every branch push, unlike ci.yml which only gates the long-lived
+# branches. A stale or forgotten branch keeps pre-purge commits reachable on
+# GitHub even after `main` is rewritten, so this check is what actually proves
+# the purge holds.
+on:
+  push:
+    branches:
+      - '**'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: branch-history-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  no-removed-secrets:
+    name: No removed secret files in branch history
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          # Full history: the check is about commits, not the working tree.
+          fetch-depth: 0
+
+      - name: Fetch every branch
+        run: git fetch --prune origin '+refs/heads/*:refs/remotes/origin/*'
+
+      # Dependency-free: no npm ci needed for a job that only reads Git objects.
+      - name: Check every branch
+        run: node scripts/check-history.mjs

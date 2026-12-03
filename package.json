@@ -60,6 +60,7 @@
     "hooks:install": "node scripts/install-hooks.mjs",
     "secret:scan": "node scripts/secret-scan.mjs",
     "secret:scan:staged": "node scripts/secret-scan.mjs --staged",
+    "secret:check-history": "node scripts/check-history.mjs",
     "secret:purge-history": "bash scripts/purge-history.sh"
   },
   "private": true
