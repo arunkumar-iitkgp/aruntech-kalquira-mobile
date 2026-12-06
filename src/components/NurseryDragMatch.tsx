@@ -1,6 +1,7 @@
-import { useCallback, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Animated,
+  Platform,
   Pressable,
   ScrollView,
   StyleSheet,
@@ -47,6 +48,29 @@ export default function NurseryDragMatch() {
   const targetLayoutsRef = useRef<TargetLayout[]>([]);
   const tileLayoutsRef = useRef<Record<string, { x: number; y: number; width: number; height: number }>>({});
 
+  const useNativeDriver = Platform.OS !== 'web';
+
+  // The wiggle rides the native driver on its own inner view, while the outer
+  // view keeps the JS-driven `pan`. Two nodes, so neither one drags the other's
+  // props onto its driver: that is what used to make `finishDrag` throw
+  // "Attempting to run JS driven animation on animated node that has been moved
+  // to native" in a release build, closing the app on every drop.
+  //
+  // Starting in an effect (rather than inside `beginDrag`) guarantees the tile
+  // is already mounted with `wiggle` in its style before the native node is
+  // created.
+  useEffect(() => {
+    if (!dragging) return;
+    const loop = Animated.loop(
+      Animated.sequence([
+        Animated.timing(wiggle, { toValue: 1, duration: 110, useNativeDriver }),
+        Animated.timing(wiggle, { toValue: -1, duration: 110, useNativeDriver }),
+      ]),
+    );
+    loop.start();
+    return () => loop.stop();
+  }, [dragging, useNativeDriver, wiggle]);
+
   const switchMode = useCallback(
     (newMode: NurseryMatchMode) => {
       const nextTargets = getNurseryTargets(newMode);
@@ -83,12 +107,6 @@ export default function NurseryDragMatch() {
 
       wiggle.stopAnimation();
       wiggle.setValue(0);
-      Animated.loop(
-        Animated.sequence([
-          Animated.timing(wiggle, { toValue: 1, duration: 110, useNativeDriver: true }),
-          Animated.timing(wiggle, { toValue: -1, duration: 110, useNativeDriver: true }),
-        ]),
-      ).start();
     },
     [mode, pan, say, solved, wiggle],
   );
@@ -299,12 +317,7 @@ export default function NurseryDragMatch() {
                 style={[
                   styles.tile,
                   active && {
-                    transform: [
-                      { translateX: pan.x },
-                      { translateY: pan.y },
-                      { scale: wiggleScale },
-                      { rotate: wiggleRotate },
-                    ],
+                    transform: [{ translateX: pan.x }, { translateY: pan.y }],
                     zIndex: 10,
                     elevation: 10,
                   },
@@ -316,7 +329,16 @@ export default function NurseryDragMatch() {
                 onResponderRelease={() => finishDrag(value)}
                 onResponderTerminate={() => cancelDrag(value)}
               >
-                <Text style={styles.tileText}>{value}</Text>
+                <Animated.View
+                  style={[
+                    styles.tileInner,
+                    active && {
+                      transform: [{ scale: wiggleScale }, { rotate: wiggleRotate }],
+                    },
+                  ]}
+                >
+                  <Text style={styles.tileText}>{value}</Text>
+                </Animated.View>
               </Animated.View>
             );
           })}
@@ -483,6 +505,11 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
     ...shadow,
+  },
+  tileInner: {
+    flex: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
   },
   tileText: {
     fontSize: 20,
