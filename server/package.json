@@ -21,6 +21,6 @@
     "itty-router": "^5.0.24"
   },
   "devDependencies": {
-    "wrangler": "^4.165.0"
+    "wrangler": "^4.171.0"
   }
 }
