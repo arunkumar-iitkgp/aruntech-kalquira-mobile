@@ -151,7 +151,11 @@ export default function PaywallScreen() {
   const [gateAction, setGateAction] = useState<
     'buy' | 'restore' | 'signOut' | 'delete' | null
   >(null);
-  const [selectedTier, setSelectedTier] = useState<TierId>('family_annual');
+  // Arriving from a locked class or Nursery item starts on that single-class
+  // plan, so the unlock price shown is the one for what the parent tapped.
+  const [selectedTier, setSelectedTier] = useState<TierId>(
+    focusedClass ? 'single_annual' : 'family_annual',
+  );
   const [selectedGrade, setSelectedGrade] = useState<SingleClassId>(focusedClass ?? 1);
   const [message, setMessage] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);

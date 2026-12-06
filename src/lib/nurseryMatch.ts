@@ -2,8 +2,9 @@
  * Pure data and helpers for the Nursery drag-and-drop matching game.
  *
  * Numbers 1–20 and both uppercase (A–Z) and lowercase (a–z) alphabets are
- * supported. All state stays on the device; these helpers carry no PII and make
- * no network calls.
+ * supported. Only 1–3, A–C and a–c are free; the rest need Nursery access. All
+ * state stays on the device; these helpers carry no PII and make no network
+ * calls.
  */
 
 export type NurseryMatchMode = 'numbers' | 'uppercase' | 'lowercase';
@@ -53,10 +54,26 @@ export const NURSERY_UPPERCASE: string[] = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ'.split(''
 
 export const NURSERY_LOWERCASE: string[] = 'abcdefghijklmnopqrstuvwxyz'.split('');
 
+/**
+ * The tiles every child can play without a plan: numbers 1–3, capital A–C and
+ * small a–c. Everything else is part of Nursery Trace & Write, the Family Pass
+ * or Lifetime, and opens the unlock flow.
+ */
+export const FREE_NURSERY_TARGETS: string[] = ['1', '2', '3', 'A', 'B', 'C', 'a', 'b', 'c'];
+
+export const isFreeNurseryTarget = (value: string): boolean =>
+  FREE_NURSERY_TARGETS.includes(value);
+
 export function getNurseryTargets(mode: NurseryMatchMode): string[] {
   if (mode === 'numbers') return [...NURSERY_NUMBERS];
   if (mode === 'uppercase') return [...NURSERY_UPPERCASE];
   return [...NURSERY_LOWERCASE];
+}
+
+/** The targets a child can actually play: all of them once Nursery is unlocked. */
+export function getPlayableNurseryTargets(mode: NurseryMatchMode, unlocked: boolean): string[] {
+  const targets = getNurseryTargets(mode);
+  return unlocked ? targets : targets.filter(isFreeNurseryTarget);
 }
 
 export function isNurseryMatch(tile: string, target: string): boolean {

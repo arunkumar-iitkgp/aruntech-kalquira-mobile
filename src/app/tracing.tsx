@@ -17,6 +17,7 @@ import { nurseryGif } from '@/data/nurseryGif';
 import NurseryDragMatch from '@/components/NurseryDragMatch';
 import { isFreeTraceItem, TRACE_GROUPS } from '@/data/tracing';
 import { useBilling } from '@/lib/billing';
+import { NURSERY_UNLOCK_PRICE } from '@/lib/billing/catalog';
 import { useChildren } from '@/lib/children';
 import { useEntitlement } from '@/lib/entitlement';
 import { useActivityTimer } from '@/lib/progress';
@@ -50,7 +51,8 @@ export default function TracingScreen() {
   useActivityTimer('nursery');
   const { traceUnlocked, locked: trialLocked } = useEntitlement();
   const { priceFor } = useBilling();
-  const familyPrice = priceFor('family_annual');
+  // Nursery is its own ₹500 plan; live Play price once it arrives.
+  const nurseryPrice = priceFor('single_annual', 'nursery') ?? NURSERY_UNLOCK_PRICE;
   const { width, height } = useWindowDimensions();
   const { stroke: playStroke, pop: playPop, cheer: playCheer } = useTraceSounds();
   const { say } = useVoice();
@@ -204,6 +206,10 @@ export default function TracingScreen() {
   const slotSize = Math.max(70, Math.min(158, Math.floor((innerWidth - 18) / 3)));
   const modelSize = Math.max(96, Math.min(168, Math.round(innerWidth * 0.4)));
   const showBanner = height >= 760;
+  // Trace & Write is built for a tablet-sized page; phones get a friendly tip in
+  // the header. It sits in the normal flow above the sheet, so it never covers
+  // the tracing boxes, and it scrolls away with the page on a short screen.
+  const showTabletTip = width < 768;
 
   // After the three-day trial Nursery is shut as well: straight to the plans.
   if (trialLocked) {
@@ -318,6 +324,17 @@ export default function TracingScreen() {
             </View>
           ) : null}
 
+          {showTabletTip ? (
+            <View style={styles.tabletTip}>
+              <Text style={styles.tabletTipIcon}>💡</Text>
+              <Text style={styles.tabletTipText}>
+                Trace & Write is designed with a tablet or larger screen in mind — a wider
+                page gives little hands more room to write. You can still trace normally on
+                this phone.
+              </Text>
+            </View>
+          ) : null}
+
           <View style={styles.tabs}>
             {TRACE_GROUPS.map((entry, index) => {
               const active = index === groupIndex;
@@ -344,13 +361,11 @@ export default function TracingScreen() {
             {traceAccess ? null : (
               <Pressable
                 accessibilityRole="button"
-                accessibilityLabel="Unlock Nursery with the Family Pass"
-                onPress={() => router.push('/paywall')}
+                accessibilityLabel={`Unlock Nursery for ${nurseryPrice}`}
+                onPress={() => router.push('/paywall?grade=nursery')}
                 style={({ pressed }) => [styles.unlockPill, pressed && styles.pressed]}
               >
-                <Text style={styles.unlockPillText}>
-                  🔒 Unlock · {familyPrice ?? 'Family Pass'}
-                </Text>
+                <Text style={styles.unlockPillText}>🔒 Unlock Nursery · {nurseryPrice}</Text>
               </Pressable>
             )}
             <View style={[styles.tracedPill, { backgroundColor: group.soft }]}>
@@ -421,26 +436,22 @@ export default function TracingScreen() {
               {locked ? (
                 <View style={styles.lockPanel}>
                   <Text style={styles.lockEmoji}>🔒</Text>
-                  <Text style={styles.lockTitle}>
-                    {item.caption} is in the Family Pass
-                  </Text>
+                  <Text style={styles.lockTitle}>{item.caption} is part of Nursery</Text>
                   <Text style={styles.lockText}>
-                    A, B, C, a, b, c and 1, 2, 3 are free. Nursery Trace &amp; Write is
-                    included in the Family Pass and Lifetime, along with every class.
+                    A, B, C, a, b, c and 1, 2, 3 are free. The rest open with the Nursery
+                    plan, and are also included in the Family Pass and Lifetime.
                   </Text>
                   <Pressable
                     accessibilityRole="button"
-                    accessibilityLabel="Unlock Nursery with the Family Pass"
-                    onPress={() => router.push('/paywall')}
+                    accessibilityLabel={`Unlock Nursery for ${nurseryPrice}`}
+                    onPress={() => router.push('/paywall?grade=nursery')}
                     style={({ pressed }) => [
                       styles.lockButton,
                       { backgroundColor: group.accent },
                       pressed && styles.pressed,
                     ]}
                   >
-                    <Text style={styles.lockButtonText}>
-                      Unlock with the Family Pass{familyPrice ? ` · ${familyPrice}` : ''}
-                    </Text>
+                    <Text style={styles.lockButtonText}>Unlock Nursery · {nurseryPrice}</Text>
                   </Pressable>
                 </View>
               ) : (
@@ -684,6 +695,28 @@ const styles = StyleSheet.create({
     lineHeight: 14,
     color: colors.muted,
     marginTop: 1,
+  },
+  tabletTip: {
+    flexDirection: 'row',
+    alignItems: 'flex-start',
+    gap: 8,
+    paddingHorizontal: 12,
+    paddingVertical: 9,
+    marginBottom: 10,
+    borderRadius: 16,
+    borderWidth: 1,
+    borderColor: '#D6C7F7',
+    backgroundColor: colors.primarySoft,
+  },
+  tabletTipIcon: {
+    fontSize: 14,
+  },
+  tabletTipText: {
+    flex: 1,
+    fontSize: 11,
+    lineHeight: 16,
+    fontWeight: '600',
+    color: colors.ink,
   },
   tabs: {
     flexDirection: 'row',

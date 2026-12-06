@@ -119,6 +119,13 @@ export const KNOWN_PRODUCT_IDS: string[] = [
   ...LEGACY_PRODUCT_IDS,
 ];
 
+/**
+ * List price of the Nursery single-class plan, shown only until Google Play
+ * returns the live `displayPrice` (or when Play is unavailable, as on web).
+ * The Play Console price stays the source of truth for what is charged.
+ */
+export const NURSERY_UNLOCK_PRICE = '₹500';
+
 export const FREE_DAILY_LIMIT = 3;
 /** The free trial: three days of three activities a day, then a full lock. */
 export const TRIAL_DAYS = 3;

@@ -1,9 +1,12 @@
 import {
+  FREE_NURSERY_TARGETS,
   NURSERY_LOWERCASE,
   NURSERY_NUMBERS,
   NURSERY_UPPERCASE,
   findNearestTarget,
   getNurseryTargets,
+  getPlayableNurseryTargets,
+  isFreeNurseryTarget,
   isNurseryMatch,
 } from '@/lib/nurseryMatch';
 
@@ -32,6 +35,27 @@ describe('nurseryMatch', () => {
   it('matches identical tiles and targets', () => {
     expect(isNurseryMatch('2', '2')).toBe(true);
     expect(isNurseryMatch('a', 'A')).toBe(false);
+  });
+
+  it('frees only 1–3, A–C and a–c', () => {
+    expect([...FREE_NURSERY_TARGETS].sort()).toEqual(
+      ['1', '2', '3', 'A', 'B', 'C', 'a', 'b', 'c'].sort(),
+    );
+    for (const value of ['1', '2', '3', 'A', 'B', 'C', 'a', 'b', 'c']) {
+      expect(isFreeNurseryTarget(value)).toBe(true);
+    }
+    for (const value of ['4', '10', '20', 'D', 'Z', 'd', 'z']) {
+      expect(isFreeNurseryTarget(value)).toBe(false);
+    }
+  });
+
+  it('keeps the paid targets off the board until Nursery is unlocked', () => {
+    expect(getPlayableNurseryTargets('numbers', false)).toEqual(['1', '2', '3']);
+    expect(getPlayableNurseryTargets('uppercase', false)).toEqual(['A', 'B', 'C']);
+    expect(getPlayableNurseryTargets('lowercase', false)).toEqual(['a', 'b', 'c']);
+    expect(getPlayableNurseryTargets('numbers', true)).toHaveLength(20);
+    expect(getPlayableNurseryTargets('uppercase', true)).toHaveLength(26);
+    expect(getPlayableNurseryTargets('lowercase', true)).toHaveLength(26);
   });
 
   it('finds nearest target within threshold', () => {
