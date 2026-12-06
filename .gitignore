@@ -70,9 +70,6 @@ server/.dev.vars*
 !server/.dev.vars.example
 server/data/
 
-# Vercel local link state
-.vercel/
-
 # local agent/tooling state
 .freebuff/
 .preview/
@@ -112,5 +109,3 @@ serviceAccount*.json
 # patterns file read by scripts/purge-history.sh. Both can contain secrets.
 *.bundle
 .purge-secrets.txt
-
-.vercel

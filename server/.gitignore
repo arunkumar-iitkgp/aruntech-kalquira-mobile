@@ -1,7 +1,6 @@
 # Dependencies and Wrangler local state
 node_modules/
 .wrangler/
-.vercel
 
 # Local secrets — never commit. The examples are the only tracked files.
 # `.env` is read by the owner CLI scripts; `.dev.vars` is read by

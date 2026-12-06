@@ -543,10 +543,9 @@ way, so one reader serves both. A–C, a–c and 1–3 stay free for everyone.
 ## 4. Deploy — Cloudflare Workers
 
 The server runs as one Cloudflare Worker (`server/src/index.js`), using
-`itty-router` on the Fetch API. There is no Node runtime, no Express and no Vercel
-project involved: Firebase is reached over its REST APIs with a service-account
-OAuth token minted by Web Crypto-compatible `node:crypto`, and `firebase-admin`
-is gone.
+`itty-router` on the Fetch API. There is no Node runtime and no Express: Firebase
+is reached over its REST APIs with a service-account OAuth token minted by Web
+Crypto-compatible `node:crypto`, and `firebase-admin` is gone.
 
 ### 4.1 One-time setup
 
@@ -621,7 +620,7 @@ Then point the app at it:
 The live URL is
 `https://kalquira-payments.arunkumar-m20-iitkgp.workers.dev` and is already set in
 `eas.json` (two profiles), both Android workflows and your local, gitignored
-`.env`. No reference to the old Vercel host should remain.
+`.env`.
 
 For Google Play there is no purchase webhook beyond RTDN: Play holds the purchase
 until the server acknowledges it, and the app re-checks `getAvailablePurchases()`
@@ -629,13 +628,6 @@ on every launch, so a purchase completed while the app was closed is verified an
 acknowledged the next time it opens. If verification cannot reach this server, the
 purchase is left unacknowledged (and therefore refundable by Google) rather than
 granting access that was never checked.
-
-### 4.4 Retiring the old Vercel project
-
-Only after the Worker answers `/health`, `/api/play/verify` and `/api/rtdn`
-correctly and a purchase round-trip has been tested: delete the
-`kalquira-payments` project in the Vercel dashboard (Project → Settings →
-Delete). Nothing in this repository deploys to Vercel any more.
 
 ## 5. Go-live checklist (Google Play)
 
