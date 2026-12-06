@@ -7,16 +7,16 @@ import { colors } from '@/theme';
 
 /**
  * Screen recording of the app, played inside the phone mockup on the welcome
- * screen. The file is the original 1080x1920 phone capture scaled down to
- * 480x854 with the audio track dropped, so the frame is portrait with the same
- * shape as a modern Android phone and no black side bars.
- * Keep this ratio in step with `assets/videos/app-preview.mp4` (480x854).
+ * screen. The file is a silent portrait phone capture with the device status
+ * bar (clock, battery, Wi-Fi) cropped away at 424x812, so the frame has the
+ * same shape as the recording and no black side bars.
+ * Keep this ratio in step with `assets/videos/app-preview.mp4` (424x812).
  */
 const previewVideo = require('../../assets/videos/app-preview.mp4');
 const previewPoster = require('../../assets/videos/app-preview-poster.png');
 
 /** Width / height of the recorded screen, shared with the welcome screen layout. */
-export const APP_PREVIEW_ASPECT = 480 / 854;
+export const APP_PREVIEW_ASPECT = 424 / 812;
 const BEZEL = 6;
 const BORDER = 1;
 /** Height of the bezel band above the screen that holds the earpiece slit. */
@@ -54,8 +54,9 @@ function PreviewSurface() {
 
   const player = useVideoPlayer(previewVideo, (instance) => {
     instance.loop = true;
-    // Silent by default, and mixed so a song, podcast or audiobook already
-    // playing on the phone keeps going without ducking or pausing.
+    // The asset ships with no audio track at all; muting here as well keeps the
+    // preview silent if the recording is ever replaced. Mixed so a song, podcast
+    // or audiobook already playing on the phone keeps going without ducking.
     instance.muted = true;
     instance.volume = 0;
     instance.audioMixingMode = 'mixWithOthers';
