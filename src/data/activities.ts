@@ -20,7 +20,13 @@ export type ActivityId =
   | 'pictures'
   | 'match'
   | 'sides-corners'
-  | 'shape-picker';
+  | 'shape-picker'
+  | 'before-after'
+  | 'zero'
+  | 'number-names'
+  | 'place-value'
+  | 'ordering'
+  | 'who-solved';
 
 export const ACTIVITIES: Record<
   ActivityId,
@@ -166,6 +172,48 @@ export const ACTIVITIES: Record<
     color: '#0CA678',
     soft: '#E3FAF3',
   },
+  'before-after': {
+    title: 'Before & After',
+    emoji: '⏮️',
+    description: 'What comes just before or after a number?',
+    color: '#E8590C',
+    soft: '#FFEDE3',
+  },
+  zero: {
+    title: 'All Gone (Zero)',
+    emoji: '🍽️',
+    description: 'What is left when everything is taken away?',
+    color: '#0B7285',
+    soft: '#E3F8FA',
+  },
+  'number-names': {
+    title: 'Number Names',
+    emoji: '🔤',
+    description: 'Read and pick number words',
+    color: '#9C36B5',
+    soft: '#F8E8FF',
+  },
+  'place-value': {
+    title: 'Tens & Ones',
+    emoji: '🧱',
+    description: 'Tens rods, ones cubes and T-O columns',
+    color: colors.clay,
+    soft: colors.claySoft,
+  },
+  ordering: {
+    title: 'Order It',
+    emoji: '📶',
+    description: 'Arrange numbers from smallest to biggest',
+    color: colors.gold,
+    soft: colors.goldSoft,
+  },
+  'who-solved': {
+    title: 'Who Solved It?',
+    emoji: '🧑‍🏫',
+    description: 'Spot the sum that is worked out right',
+    color: '#C2255C',
+    soft: '#FFE3EF',
+  },
 };
 
 export const CLASS_ACTIVITIES: Record<Grade, ActivityId[]> = {
@@ -184,6 +232,12 @@ export const CLASS_ACTIVITIES: Record<Grade, ActivityId[]> = {
     'pictures',
     'sides-corners',
     'shape-picker',
+    'before-after',
+    'zero',
+    'number-names',
+    'place-value',
+    'ordering',
+    'who-solved',
   ],
   2: [
     'addition',

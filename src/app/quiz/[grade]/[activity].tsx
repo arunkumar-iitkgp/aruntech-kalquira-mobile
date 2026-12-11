@@ -4,13 +4,14 @@ import { Pressable, ScrollView, StyleSheet, Text, useWindowDimensions, View } fr
 import { ACTIVITIES } from '@/data/activities';
 import { Clock } from '@/components/Clock';
 import { LockedView } from '@/components/LockedView';
+import { BaseTenBlocks, ColumnSum, SolutionCards } from '@/components/QuestionVisual';
 import { useEntitlement } from '@/lib/entitlement';
 import { parseActivity, parseGrade } from '@/lib/params';
 import { buildQuiz, starsForScore, type Question } from '@/lib/questions';
 import { useActivityTimer, useProgress } from '@/lib/progress';
 import { PageWrap, ProgressBar, Screen, TopBar } from '@/components/ui';
 import { Confetti } from '@/components/Confetti';
-import { colors, shadow } from '@/theme';
+import { colors, layout, shadow } from '@/theme';
 
 const TOTAL_QUESTIONS = 10;
 
@@ -148,6 +149,18 @@ export default function QuizScreen() {
   const displaySize =
     current.display.length > 60 ? 19 : current.display.length > 28 ? 24 : current.display.length > 14 ? 30 : 38;
   const hasLongChoices = current.choices.some((choice) => choice.length > 10);
+  // Compare gets two real boxes instead of one space-separated string, sized to
+  // the narrower phone width so neither value can be pushed out of view.
+  const compareSideWidth = Math.max(
+    84,
+    (Math.min(width, layout.maxWidth) - 36 - 40 - 60) / 2 - 16,
+  );
+  const compareLongest = current.compare
+    ? Math.max(current.compare.left.length, current.compare.right.length)
+    : 0;
+  const compareFontSize = current.compare
+    ? Math.max(20, Math.min(40, compareSideWidth / (compareLongest * 0.58)))
+    : 0;
 
   return (
     <Screen>
@@ -174,7 +187,53 @@ export default function QuizScreen() {
 
           <View style={styles.questionCard}>
             <Text style={styles.prompt}>{current.prompt}</Text>
-            {current.clock ? (
+            {current.solutions ? (
+              <SolutionCards solutions={current.solutions} />
+            ) : current.columns ? (
+              <ColumnSum columns={current.columns} />
+            ) : current.blocks ? (
+              <BaseTenBlocks tens={current.blocks.tens} ones={current.blocks.ones} />
+            ) : current.compare ? (
+              <View style={styles.compareRow}>
+                <View
+                  style={[
+                    styles.compareSide,
+                    { borderColor: meta.color, backgroundColor: meta.soft },
+                  ]}
+                >
+                  <Text
+                    style={[
+                      styles.compareValue,
+                      {
+                        fontSize: compareFontSize,
+                        lineHeight: Math.round(compareFontSize * 1.25),
+                      },
+                    ]}
+                  >
+                    {current.compare.left}
+                  </Text>
+                </View>
+                <Text style={[styles.compareQuestion, { color: meta.color }]}>?</Text>
+                <View
+                  style={[
+                    styles.compareSide,
+                    { borderColor: meta.color, backgroundColor: meta.soft },
+                  ]}
+                >
+                  <Text
+                    style={[
+                      styles.compareValue,
+                      {
+                        fontSize: compareFontSize,
+                        lineHeight: Math.round(compareFontSize * 1.25),
+                      },
+                    ]}
+                  >
+                    {current.compare.right}
+                  </Text>
+                </View>
+              </View>
+            ) : current.clock ? (
               <Clock
                 hour={current.clock.hour}
                 minute={current.clock.minute}
@@ -367,6 +426,33 @@ const styles = StyleSheet.create({
   },
   compareText: {
     fontSize: 32,
+  },
+  compareRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    alignSelf: 'stretch',
+    gap: 10,
+  },
+  compareSide: {
+    flex: 1,
+    minWidth: 0,
+    borderWidth: 2,
+    borderRadius: 20,
+    paddingVertical: 18,
+    paddingHorizontal: 8,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  compareValue: {
+    fontWeight: '900',
+    color: colors.ink,
+    textAlign: 'center',
+  },
+  compareQuestion: {
+    fontSize: 34,
+    fontWeight: '900',
+    paddingHorizontal: 2,
   },
   longChoiceText: {
     fontSize: 18,
