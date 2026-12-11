@@ -11,6 +11,7 @@ import { buildQuiz, starsForScore, type Question } from '@/lib/questions';
 import { useActivityTimer, useProgress } from '@/lib/progress';
 import { PageWrap, ProgressBar, Screen, TopBar } from '@/components/ui';
 import { Confetti } from '@/components/Confetti';
+import { SafeKeepAwake } from '@/components/SafeKeepAwake';
 import { colors, layout, shadow } from '@/theme';
 
 const TOTAL_QUESTIONS = 10;
@@ -164,6 +165,9 @@ export default function QuizScreen() {
 
   return (
     <Screen>
+      {/* Only the live question view holds the screen awake; the locked and
+          results views above return before this point and never take a lock. */}
+      <SafeKeepAwake />
       <TopBar
         title={meta.title}
         subtitle={`Class ${grade} · ${meta.description}`}
