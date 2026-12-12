@@ -472,18 +472,59 @@ const localTrialRecord = (uid: string, at: number): EntitlementRecord => ({
   nursery: true,
 });
 
-export function EntitlementProvider({ children }: { children: ReactNode }) {
+/**
+ * Child-safe mode has no account and no purchases. Every learning activity is
+ * open and the daily allowance never applies, so a child can play the whole
+ * pack while only local progress is stored.
+ */
+const childModeRecord = (at: number): EntitlementRecord => ({
+  uid: 'device-child',
+  plan: 'lifetime',
+  status: 'active',
+  classes: [...CLASS_GRADES],
+  source: 'child-mode',
+  purchasedAt: null,
+  expiresAt: null,
+  graceUntil: null,
+  trial: null,
+  allowance: EMPTY_ALLOWANCE(),
+  lastVerifiedAt: new Date(at).toISOString(),
+  nursery: true,
+});
+
+let childStateCache: EntitlementState | null = null;
+
+/** Resolved once per launch: child mode has no time-based plan to re-check. */
+const childModeState = (): EntitlementState => {
+  if (!childStateCache) {
+    const at = Date.now();
+    childStateCache = resolveMirror(childModeRecord(at), at, []);
+  }
+  return childStateCache;
+};
+
+export function EntitlementProvider({
+  children,
+  childMode = false,
+}: {
+  children: ReactNode;
+  /** Child-safe mode: everything is open, and nothing talks to a server. */
+  childMode?: boolean;
+}) {
   const { user } = useAuth();
   const owner = isOwnerEmail(user?.email);
   // The resolved state is paired with the uid it was read for, so switching
   // accounts shows a clean slate on the very next render instead of an effect
   // that resets and re-renders.
+  // Child-safe mode opens with everything unlocked, so no screen paints a
+  // locked card before the effect below runs.
+  const initial = useMemo(() => (childMode ? childModeState() : EMPTY_STATE), [childMode]);
   const [snapshot, setSnapshot] = useState<{
     uid: string | null;
     state: EntitlementState;
-  }>({ uid: null, state: EMPTY_STATE });
+  }>({ uid: null, state: initial });
   const state = snapshot.state;
-  const stateRef = useRef<EntitlementState>(EMPTY_STATE);
+  const stateRef = useRef<EntitlementState>(initial);
   const userRef = useRef(user);
   // The account id drives the effects below; the User object changes identity
   // on every token refresh and must not restart them.
@@ -686,6 +727,12 @@ export function EntitlementProvider({ children }: { children: ReactNode }) {
     let alive = true;
     localKeysRef.current = { date: todayKey(), keys: [] };
 
+    // Child-safe mode never reads or writes an account entitlement.
+    if (childMode) {
+      publish(childModeState());
+      return;
+    }
+
     if (!uid) {
       // Signed out: the mirror below is what screens read, so only the
       // imperative refs need clearing here.
@@ -748,7 +795,7 @@ export function EntitlementProvider({ children }: { children: ReactNode }) {
     return () => {
       alive = false;
     };
-  }, [applyLocalTrial, applyRecord, owner, publish, refresh, uid]);
+  }, [applyLocalTrial, applyRecord, childMode, owner, publish, refresh, uid]);
 
   // Live document updates: RTDN writes reach every signed-in device here.
   useEffect(() => {

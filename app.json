@@ -2,7 +2,7 @@
   "expo": {
     "name": "kalquira",
     "slug": "KidsPlay",
-    "version": "1.0.4",
+    "version": "1.0.5",
     "orientation": "default",
     "icon": "./assets/icon.png",
     "userInterfaceStyle": "light",
@@ -10,7 +10,7 @@
       "supportsTablet": true
     },
     "android": {
-      "versionCode": 5,
+      "versionCode": 29942847,
       "adaptiveIcon": {
         "backgroundColor": "#EFE5F8",
         "foregroundImage": "./assets/adaptive-icon-foreground.png",

@@ -1,5 +1,6 @@
 import { useEffect } from 'react';
 import { AppState } from 'react-native';
+import { useAgeMode } from '@/components/AgeGateGuard';
 import { useAuth } from '@/lib/auth';
 import { useChildren } from '@/lib/children';
 import { useProgress } from '@/lib/progress';
@@ -14,9 +15,11 @@ import { syncAndroidWidget } from '@/lib/widgetSync';
  */
 export function WidgetSync() {
   const { user } = useAuth();
+  const { childSafe } = useAgeMode();
   const { activeChild } = useChildren();
   const { ready, progress, totalStars, lastActivity, day } = useProgress();
-  const signedIn = Boolean(user);
+  // A child device has no account, but it still has a local profile to show.
+  const signedIn = Boolean(user) || childSafe;
 
   useEffect(() => {
     if (!signedIn) {
