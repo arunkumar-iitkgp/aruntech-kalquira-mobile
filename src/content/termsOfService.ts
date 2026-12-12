@@ -23,7 +23,7 @@ export const termsOfService: LegalDocument = {
     {
       heading: '2. Who may use kalquira',
       bullets: [
-        'You must be 18 or older to create an account or make a purchase. The app asks you to confirm this, and an adult check runs before sign-up.',
+        'You must be 18 or older to create an account or make a purchase. A neutral age screen opens the app, and an adult check runs before sign-up and before every purchase.',
         'A child may use the app only on your device and under your supervision, using a child profile you create.',
         'The account is for one family. Do not share it, resell access, or use the app for a commercial purpose.',
         'You agree to give accurate account information and to keep your Google account and parent PIN secure.',

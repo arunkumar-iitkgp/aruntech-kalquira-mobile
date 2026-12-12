@@ -1,6 +1,7 @@
 import { Tabs } from 'expo-router';
 import { StyleSheet, Text } from 'react-native';
 import { colors } from '@/theme';
+import { useAgeMode } from '@/components/AgeGateGuard';
 import { FloatingTabBar } from '@/components/FloatingTabBar';
 
 /** Emoji icons keep the tab bar dependency-free and readable for kids. */
@@ -19,6 +20,10 @@ function TabIcon({ glyph, focused }: { glyph: string; focused: boolean }) {
  * card can always be scrolled above it.
  */
 export default function TabsLayout() {
+  // The parent dashboard holds account and billing controls, so a child device
+  // never shows it. A grown-up reaches setup from the child screen itself.
+  const { childSafe } = useAgeMode();
+
   return (
     <Tabs
       tabBar={(props) => <FloatingTabBar {...props} />}
@@ -53,14 +58,16 @@ export default function TabsLayout() {
           tabBarAccessibilityLabel: 'Rewards',
         }}
       />
-      <Tabs.Screen
-        name="parent"
-        options={{
-          title: 'Parent',
-          tabBarIcon: ({ focused }) => <TabIcon glyph="👨‍👩‍👧" focused={focused} />,
-          tabBarAccessibilityLabel: 'Parent dashboard',
-        }}
-      />
+      {childSafe ? null : (
+        <Tabs.Screen
+          name="parent"
+          options={{
+            title: 'Parent',
+            tabBarIcon: ({ focused }) => <TabIcon glyph="👨‍👩‍👧" focused={focused} />,
+            tabBarAccessibilityLabel: 'Parent dashboard',
+          }}
+        />
+      )}
     </Tabs>
   );
 }

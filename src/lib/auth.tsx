@@ -257,6 +257,37 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;
 }
 
+/**
+ * A stand-in for `AuthProvider` in child-safe mode.
+ *
+ * An under-13 device never loads Firebase, so no account exists and no auth
+ * listener runs. Screens still call `useAuth()`, and must see a signed-out
+ * account instead of crashing. Every sign-in action refuses, because only the
+ * adult tree (behind the neutral age answer) can sign in.
+ */
+export function ChildModeAuthProvider({ children }: { children: ReactNode }) {
+  const value = useMemo<AuthContextValue>(() => {
+    const refuse = async (): Promise<never> => {
+      throw new Error('A parent or guardian can set up an account.');
+    };
+    return {
+      user: null,
+      initializing: false,
+      googleAvailable: false,
+      accountDeleted: false,
+      signIn: refuse,
+      signUp: refuse,
+      signInWithGoogle: refuse,
+      resetPassword: refuse,
+      changePassword: refuse,
+      deleteAccount: refuse,
+      signOut: async () => {},
+    };
+  }, []);
+
+  return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;
+}
+
 export function useAuth(): AuthContextValue {
   const value = useContext(AuthContext);
   if (!value) throw new Error('useAuth must be used inside AuthProvider');

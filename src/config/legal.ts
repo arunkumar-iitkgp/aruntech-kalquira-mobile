@@ -41,7 +41,7 @@ export const publisherCity = read(process.env.EXPO_PUBLIC_PUBLISHER_CITY);
  * age gate re-prompts for an adult confirmation, and the consent receipt sent
  * to the server records the new version (DPDP Section 6).
  */
-export const privacyNoticeVersion = '2026-11-29';
+export const privacyNoticeVersion = '2026-12-12';
 
 /**
  * Who handles DPDP data-principal requests (access, correction, erasure,

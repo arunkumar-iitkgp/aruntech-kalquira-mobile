@@ -11,7 +11,37 @@ export type Question = {
   choices: string[];
   /** When set, the quiz screen draws an analog clock instead of the display text. */
   clock?: { hour: number; minute: number; minuteOnly?: boolean };
+  /**
+   * Compare questions rendered as two separate values. Kept apart from
+   * `display` so each side is its own layout box instead of relying on spaces
+   * inside one text run (which can collapse or push the right value off-view).
+   */
+  compare?: { left: string; right: string };
+  /**
+   * Base-ten blocks drawn above the question: `tens` rods of ten and `ones`
+   * loose cubes. The quiz screen draws these instead of flat text.
+   */
+  blocks?: { tens: number; ones: number };
+  /**
+   * Column arithmetic laid out in T (tens) and O (ones) columns, matching the
+   * worksheet's T-O table instead of one flat `display` string.
+   */
+  columns?: {
+    operator: '+' | '−';
+    tensTop: string;
+    onesTop: string;
+    tensBottom: string;
+    onesBottom: string;
+  };
+  /** Two named worked solutions for "Who solved it right?". */
+  solutions?: { name: string; work: string; result: string }[];
 };
+
+/** Shuffles four choices, always keeping the answer among them. */
+function choiceSet(answer: string, wrong: string[]): string[] {
+  const extras = shuffleList([...new Set(wrong.filter((option) => option !== answer))]).slice(0, 3);
+  return shuffleList([answer, ...extras]);
+}
 
 export type MatchPair = {
   id: string;
@@ -160,16 +190,19 @@ function division(grade: Grade): Question {
 function compare(grade: Grade): Question {
   let left: number;
   let right: number;
-  let display: string;
+  let leftLabel: string;
+  let rightLabel: string;
 
   if (grade === 1) {
     left = rand(1, 20);
     right = rand(1, 20);
-    display = `${left}   ?   ${right}`;
+    leftLabel = String(left);
+    rightLabel = String(right);
   } else if (grade === 2) {
     left = rand(10, 99);
     right = rand(10, 99);
-    display = `${left}   ?   ${right}`;
+    leftLabel = String(left);
+    rightLabel = String(right);
   } else if (grade === 3) {
     const a = rand(10, 90);
     const b = rand(5, 40);
@@ -177,7 +210,8 @@ function compare(grade: Grade): Question {
     const d = rand(5, 40);
     left = a + b;
     right = c + d;
-    display = `${a} + ${b}   ?   ${c} + ${d}`;
+    leftLabel = `${a} + ${b}`;
+    rightLabel = `${c} + ${d}`;
   } else if (grade === 4) {
     const a = rand(4, 12);
     const b = rand(3, 9);
@@ -185,7 +219,8 @@ function compare(grade: Grade): Question {
     const d = rand(3, 9);
     left = a * b;
     right = c * d;
-    display = `${a} × ${b}   ?   ${c} × ${d}`;
+    leftLabel = `${a} × ${b}`;
+    rightLabel = `${c} × ${d}`;
   } else {
     const a = rand(2, 9);
     const b = rand(2, 9);
@@ -193,15 +228,17 @@ function compare(grade: Grade): Question {
     const d = rand(2, 9);
     left = a * b + 3;
     right = c * d + 3;
-    display = `${a} × ${b} + 3   ?   ${c} × ${d} + 3`;
+    leftLabel = `${a} × ${b} + 3`;
+    rightLabel = `${c} × ${d} + 3`;
   }
 
   const answer = left > right ? '>' : left < right ? '<' : '=';
   return {
-    display,
+    display: `${leftLabel}   ?   ${rightLabel}`,
     prompt: 'Choose the correct sign',
     answer,
     choices: shuffleList(['>', '<', '=']),
+    compare: { left: leftLabel, right: rightLabel },
   };
 }
 
@@ -252,6 +289,240 @@ function pattern(grade: Grade): Question {
 }
 
 const NAMES = ['Aarav', 'Diya', 'Kabir', 'Meera', 'Rohan', 'Sara', 'Ishaan', 'Anaya'];
+
+/* -------------------------- Class 1 number sense ------------------------ */
+
+const NUMBER_NAMES: Record<number, string> = {
+  0: 'zero',
+  1: 'one',
+  2: 'two',
+  3: 'three',
+  4: 'four',
+  5: 'five',
+  6: 'six',
+  7: 'seven',
+  8: 'eight',
+  9: 'nine',
+  10: 'ten',
+  11: 'eleven',
+  12: 'twelve',
+  13: 'thirteen',
+  14: 'fourteen',
+  15: 'fifteen',
+  16: 'sixteen',
+  17: 'seventeen',
+  18: 'eighteen',
+  19: 'nineteen',
+  20: 'twenty',
+  30: 'thirty',
+  40: 'forty',
+  50: 'fifty',
+  60: 'sixty',
+  70: 'seventy',
+  80: 'eighty',
+  90: 'ninety',
+  100: 'one hundred',
+};
+
+const NUMBER_NAME_VALUES = Object.keys(NUMBER_NAMES).map(Number);
+
+/** Numbers a child should be reading and writing words for in each class. */
+function numberNamePool(grade: Grade): number[] {
+  return grade === 1
+    ? NUMBER_NAME_VALUES.filter((value) => value <= 20 || value % 10 === 0)
+    : NUMBER_NAME_VALUES;
+}
+
+function beforeAfter(grade: Grade): Question {
+  const ceiling = grade === 1 ? 20 : grade === 2 ? 99 : grade === 3 ? 999 : 9999;
+  const middle = rand(2, ceiling);
+  const after = Math.random() < 0.5;
+  const answer = after ? middle + 1 : middle - 1;
+  return {
+    display: after ? `${middle} \u2192 ?` : `? \u2190 ${middle}`,
+    prompt: after
+      ? `Which number comes just after ${middle}?`
+      : `Which number comes just before ${middle}?`,
+    answer: String(answer),
+    choices: numericChoices(answer, 2),
+  };
+}
+
+function zeroConcept(grade: Grade): Question {
+  const kind = rand(1, 3);
+
+  if (kind === 1) {
+    const item = pickOne(COUNTING_ITEMS);
+    const count = rand(3, grade === 1 ? 6 : 9);
+    const name = pickOne(NAMES);
+    return {
+      display: `${Array.from({ length: count }, () => item.emoji).join(' ')} \u2192 \ud83c\udf7d\ufe0f`,
+      prompt: `${name} took away all the ${item.name}. How many are left?`,
+      answer: '0',
+      choices: choiceSet('0', [String(count), '1', '2']),
+    };
+  }
+
+  if (kind === 2) {
+    const a = rand(1, 9);
+    return numberQuestion(`${a} + 0 = ?`, 'Add the numbers', a, 2);
+  }
+
+  const a = rand(2, 9);
+  return numberQuestion(`${a} \u2212 ${a} = ?`, 'Take them all away. What is left?', 0);
+}
+
+function numberNames(grade: Grade): Question {
+  const pool = numberNamePool(grade);
+  const value = pickOne(pool);
+  const name = NUMBER_NAMES[value];
+
+  if (Math.random() < 0.5) {
+    const wrong = shuffleList(pool.filter((option) => option !== value))
+      .slice(0, 3)
+      .map((option) => NUMBER_NAMES[option]);
+    return {
+      display: String(value),
+      prompt: 'Which number name is this?',
+      answer: name,
+      choices: choiceSet(name, wrong),
+    };
+  }
+
+  const wrongNumbers = shuffleList(pool.filter((option) => option !== value))
+    .slice(0, 3)
+    .map(String);
+  return {
+    display: name,
+    prompt: 'Which number is this?',
+    answer: String(value),
+    choices: choiceSet(String(value), wrongNumbers),
+  };
+}
+
+function placeValue(grade: Grade): Question {
+  const kind = rand(1, 3);
+
+  if (kind === 1) {
+    const tens = rand(1, grade === 1 ? 5 : 9);
+    const ones = rand(0, 9);
+    const total = tens * 10 + ones;
+    return {
+      display: `${tens} tens + ${ones} ones`,
+      prompt: 'Count the tens and ones',
+      answer: String(total),
+      choices: numericChoices(total, 5),
+      blocks: { tens, ones },
+    };
+  }
+
+  if (kind === 2) {
+    // No regrouping: Class 1 adds tens to tens and ones to ones.
+    const tensTop = rand(1, 4);
+    const tensBottom = rand(1, 4);
+    const onesTop = rand(1, 4);
+    const onesBottom = rand(1, 4);
+    const first = tensTop * 10 + onesTop;
+    const second = tensBottom * 10 + onesBottom;
+    const total = first + second;
+    return {
+      display: `${first} + ${second} = ?`,
+      prompt: 'Add the tens and ones',
+      answer: String(total),
+      choices: numericChoices(total, 5),
+      columns: {
+        operator: '+',
+        tensTop: String(tensTop),
+        onesTop: String(onesTop),
+        tensBottom: String(tensBottom),
+        onesBottom: String(onesBottom),
+      },
+    };
+  }
+
+  const tensBottom = rand(1, 3);
+  const onesBottom = rand(1, 4);
+  const tensTop = rand(tensBottom + 1, 8);
+  const onesTop = rand(onesBottom, 9);
+  const first = tensTop * 10 + onesTop;
+  const second = tensBottom * 10 + onesBottom;
+  return {
+    display: `${first} \u2212 ${second} = ?`,
+    prompt: 'Subtract the tens and ones',
+    answer: String(first - second),
+    choices: numericChoices(first - second, 5),
+    columns: {
+      operator: '\u2212',
+      tensTop: String(tensTop),
+      onesTop: String(onesTop),
+      tensBottom: String(tensBottom),
+      onesBottom: String(onesBottom),
+    },
+  };
+}
+
+function ordering(grade: Grade): Question {
+  const count = grade === 1 ? 3 : 4;
+  const ceiling = grade === 1 ? 20 : grade === 2 ? 99 : grade === 3 ? 999 : 9999;
+  const picked = new Set<number>();
+  while (picked.size < count) picked.add(rand(1, ceiling));
+  const numbers = [...picked];
+  const ascending = Math.random() < 0.5;
+  const sorted = [...numbers].sort((a, b) => (ascending ? a - b : b - a));
+  const answer = sorted.join(', ');
+
+  const wrong = new Set<string>();
+  const reversed = [...sorted].reverse().join(', ');
+  if (reversed !== answer) wrong.add(reversed);
+  for (let i = 0; i < sorted.length - 1 && wrong.size < 3; i++) {
+    const swapped = [...sorted];
+    [swapped[i], swapped[i + 1]] = [swapped[i + 1], swapped[i]];
+    const text = swapped.join(', ');
+    if (text !== answer) wrong.add(text);
+  }
+  let guard = 0;
+  while (wrong.size < 3 && guard++ < 40) {
+    const text = shuffleList(sorted).join(', ');
+    if (text !== answer) wrong.add(text);
+  }
+
+  return {
+    display: numbers.join(', '),
+    prompt: ascending ? 'Arrange from smallest to biggest' : 'Arrange from biggest to smallest',
+    answer,
+    choices: choiceSet(answer, [...wrong]),
+  };
+}
+
+function whoSolved(grade: Grade): Question {
+  const tensTop = rand(2, grade === 1 ? 8 : 9);
+  const onesTop = rand(3, 9);
+  const tensBottom = rand(1, tensTop - 1);
+  const onesBottom = rand(0, onesTop);
+  const first = tensTop * 10 + onesTop;
+  const second = tensBottom * 10 + onesBottom;
+  const answer = first - second;
+
+  const wrongResults = [answer + 10, answer - 10, answer + 1, answer - 1].filter(
+    (value) => value > 0 && value !== answer,
+  );
+  const wrongResult = pickOne(wrongResults);
+  const names = shuffleList(NAMES).slice(0, 2);
+  const work = `${first} \u2212 ${second}`;
+  const solutions = shuffleList([
+    { name: names[0], work, result: String(answer) },
+    { name: names[1], work, result: String(wrongResult) },
+  ]);
+  const correct = solutions.find((solution) => solution.result === String(answer))!.name;
+
+  return {
+    display: `${work} = ?`,
+    prompt: 'Who got the correct difference?',
+    answer: correct,
+    choices: choiceSet(correct, solutions.map((solution) => solution.name)),
+    solutions,
+  };
+}
 const WORD_ITEMS = [
   { singular: 'mango', plural: 'mangoes' },
   { singular: 'pencil', plural: 'pencils' },
@@ -348,6 +619,18 @@ function makeQuestion(grade: Grade, activity: ActivityId): Question {
       return pattern(grade);
     case 'word':
       return wordProblem(grade);
+    case 'before-after':
+      return beforeAfter(grade);
+    case 'zero':
+      return zeroConcept(grade);
+    case 'number-names':
+      return numberNames(grade);
+    case 'place-value':
+      return placeValue(grade);
+    case 'ordering':
+      return ordering(grade);
+    case 'who-solved':
+      return whoSolved(grade);
     case 'addition':
     case 'match':
     default:

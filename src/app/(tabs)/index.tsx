@@ -25,6 +25,7 @@ import { useEntitlement } from '@/lib/entitlement';
 import { getActivityRecord, useProgress } from '@/lib/progress';
 import { subscribeToPushEvents } from '@/lib/push';
 import { useTabBarClearance } from '@/lib/tabBar';
+import { useAgeMode } from '@/components/AgeGateGuard';
 import { ChildSwitcher } from '@/components/ChildSwitcher';
 import { HeroFloatGlyphs } from '@/components/HeroFloatGlyphs';
 import { Chip, PageWrap, StarRow } from '@/components/ui';
@@ -71,6 +72,8 @@ export default function HomeScreen() {
   const tabBarSpace = useTabBarClearance();
   const { progress, totalStars, lastActivity } = useProgress();
   const { activeChild } = useChildren();
+  // Child-safe mode: no plan card, no account bar, no purchase entry points.
+  const { childSafe } = useAgeMode();
   // The header opens on the palette of the class the parent selected, then the
   // timer below steps it through the rest. The pair lives in state so both the
   // base band and the accent disc repaint together.
@@ -390,6 +393,7 @@ export default function HomeScreen() {
             </View>
           </Pressable>
 
+          {childSafe ? null : (
           <Pressable
             accessibilityRole="button"
             accessibilityLabel={
@@ -453,6 +457,7 @@ export default function HomeScreen() {
               </Text>
             </View>
           </Pressable>
+          )}
 
           <Text style={styles.sectionTitle}>Choose your class</Text>
 
@@ -480,7 +485,7 @@ export default function HomeScreen() {
                         ? `${info.name}: locked, choose a plan to play`
                         : `${info.name}: ${freeActivitiesPerDay} free activities a day, unlock with the Family Pass`
                   }
-                  onPress={() => router.push(shut ? '/paywall' : `/class/${grade}`)}
+                  onPress={() => router.push(shut && !childSafe ? '/paywall' : `/class/${grade}`)}
                   style={({ pressed }) => [
                     styles.classCard,
                     { backgroundColor: info.soft, borderColor: info.color },
@@ -574,6 +579,7 @@ export default function HomeScreen() {
             </Pressable>
           ) : null}
 
+          {childSafe ? null : (
           <Pressable
             accessibilityRole="button"
             accessibilityLabel="Account and plan"
@@ -611,6 +617,25 @@ export default function HomeScreen() {
             </View>
             <Text style={styles.accountChevron}>›</Text>
           </Pressable>
+          )}
+
+          {childSafe ? (
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel="For parents and guardians: set up an account"
+              onPress={() => router.push('/parent-signin')}
+              style={({ pressed }) => [styles.parentBar, pressed && styles.cardPressed]}
+            >
+              <Text style={styles.parentBarEmoji}>👨‍👩‍👧</Text>
+              <View style={styles.accountText}>
+                <Text style={styles.accountEmail}>For parents and guardians</Text>
+                <Text style={styles.accountPlan}>
+                  Set up the account, profiles and plan on this phone
+                </Text>
+              </View>
+              <Text style={styles.accountChevron}>›</Text>
+            </Pressable>
+          ) : null}
         </PageWrap>
       </ScrollView>
     </SafeAreaView>
@@ -951,6 +976,21 @@ const styles = StyleSheet.create({
     fontSize: 22,
     color: colors.muted,
     marginRight: 4,
+  },
+  parentBar: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 12,
+    backgroundColor: colors.card,
+    borderRadius: 20,
+    borderWidth: 1,
+    borderColor: colors.line,
+    padding: 12,
+    marginTop: 18,
+  },
+  parentBarEmoji: {
+    fontSize: 20,
+    marginLeft: 9,
   },
   requestsBar: {
     borderWidth: 1.5,

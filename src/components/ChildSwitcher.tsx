@@ -1,5 +1,6 @@
 import { useRouter } from 'expo-router';
 import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { useAgeMode } from '@/components/AgeGateGuard';
 import { classLabel, useChildren } from '@/lib/children';
 import { colors, shadow } from '@/theme';
 
@@ -11,6 +12,7 @@ import { colors, shadow } from '@/theme';
  */
 export function ChildSwitcher({ subtitle = 'Playing as' }: { subtitle?: string }) {
   const router = useRouter();
+  const { childSafe } = useAgeMode();
   const { children, activeId, switchChild, canAdd, ready, lockedChildIds } = useChildren();
 
   if (!ready || children.length === 0) return null;
@@ -19,14 +21,16 @@ export function ChildSwitcher({ subtitle = 'Playing as' }: { subtitle?: string }
     <View style={styles.wrap}>
       <View style={styles.head}>
         <Text style={styles.kicker}>{subtitle.toUpperCase()}</Text>
-        <Pressable
-          accessibilityRole="button"
-          accessibilityLabel="Manage child profiles"
-          onPress={() => router.push('/children')}
-          style={({ pressed }) => [styles.manage, pressed && styles.pressed]}
-        >
-          <Text style={styles.manageText}>{canAdd ? '+ Add child' : 'Manage'}</Text>
-        </Pressable>
+        {childSafe ? null : (
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel="Manage child profiles"
+            onPress={() => router.push('/children')}
+            style={({ pressed }) => [styles.manage, pressed && styles.pressed]}
+          >
+            <Text style={styles.manageText}>{canAdd ? '+ Add child' : 'Manage'}</Text>
+          </Pressable>
+        )}
       </View>
 
       <ScrollView
@@ -51,13 +55,14 @@ export function ChildSwitcher({ subtitle = 'Playing as' }: { subtitle?: string }
               }`}
               onPress={() => {
                 if (locked) {
-                  router.push('/paywall');
+                  if (!childSafe) router.push('/paywall');
                   return;
                 }
                 // The active profile is already the child being played as, so
                 // its tap goes to the profile screen instead of doing nothing.
+                // Child mode keeps that parent-only screen shut.
                 if (active) {
-                  router.push('/children');
+                  if (!childSafe) router.push('/children');
                   return;
                 }
                 switchChild(child.id);
