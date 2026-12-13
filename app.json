@@ -10,7 +10,7 @@
       "supportsTablet": true
     },
     "android": {
-      "versionCode": 29942847,
+      "versionCode": 29942848,
       "adaptiveIcon": {
         "backgroundColor": "#EFE5F8",
         "foregroundImage": "./assets/adaptive-icon-foreground.png",
@@ -24,7 +24,8 @@
         "android.permission.SYSTEM_ALERT_WINDOW",
         "android.permission.NFC",
         "android.permission.READ_EXTERNAL_STORAGE",
-        "android.permission.WRITE_EXTERNAL_STORAGE"
+        "android.permission.WRITE_EXTERNAL_STORAGE",
+        "android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK"
       ],
       "package": "com.yourname.kidsplay",
       "googleServicesFile": "./google-services.json"
@@ -51,7 +52,9 @@
         "expo-audio",
         {
           "recordAudioAndroid": false,
-          "microphonePermission": false
+          "microphonePermission": false,
+          "enableBackgroundPlayback": false,
+          "enableBackgroundRecording": false
         }
       ],
       "expo-asset",
@@ -60,7 +63,8 @@
       "./plugins/withInstantLaunch",
       "expo-iap",
       "./plugins/withKalquiraWidget",
-      "expo-video"
+      "expo-video",
+      "./plugins/withNoMediaPlayback"
     ],
     "scheme": "kalquira",
     "extra": {
