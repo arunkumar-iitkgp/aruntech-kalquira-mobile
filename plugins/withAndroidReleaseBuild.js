@@ -127,7 +127,7 @@ function configureReleaseBuildType(contents) {
   const newline = contents.includes('\r\n') ? '\r\n' : '\n';
   const properties = blocks
     .flatMap(block => block.body.split(/\r?\n/))
-    .filter(line => !/^\s*signingConfig\s+signingConfigs\.(debug|release)\b/.test(line))
+    .filter(line => !/^\s*signingConfig\s*=?\s*signingConfigs\.(debug|release)\b/.test(line))
     .map(line => line.trim())
     .filter(Boolean);
   const releaseBuildType = [

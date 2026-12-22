@@ -44,7 +44,10 @@
         "expo-build-properties",
         {
           "android": {
-            "usesCleartextTraffic": false
+            "usesCleartextTraffic": false,
+            "enableMinifyInReleaseBuilds": true,
+            "enableShrinkResourcesInReleaseBuilds": true,
+            "extraProguardRules": "# App-specific keep rules only. React Native, Hermes, Expo modules,\n# Reanimated, Worklets, Screens, Notifications and OpenIAP ship their own\n# consumer rules with the AARs.\n# KalquiraWidgetProvider is a manifest-declared BroadcastReceiver/AppWidgetProvider.\n-keep class com.kalquira.widget.KalquiraWidgetProvider { <init>(); public <methods>; }\n"
           }
         }
       ],
@@ -64,7 +67,8 @@
       "expo-iap",
       "./plugins/withKalquiraWidget",
       "expo-video",
-      "./plugins/withNoMediaPlayback"
+      "./plugins/withNoMediaPlayback",
+      "./plugins/withAndroidEdgeToEdge"
     ],
     "scheme": "kalquira",
     "extra": {
