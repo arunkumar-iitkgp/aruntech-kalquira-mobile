@@ -1,5 +1,5 @@
 import { useRouter } from 'expo-router';
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type ComponentRef } from 'react';
 import {
   Animated,
   Platform,
@@ -30,6 +30,11 @@ import {
 import { shuffleList } from '@/lib/random';
 import { colors, shadow } from '@/theme';
 
+/** How far a tile centre may land from a slot centre and still snap. */
+const SNAP_DISTANCE = 70;
+/** Must match `targetContent.paddingHorizontal` below. */
+const TARGET_CONTENT_PADDING = 16;
+
 export default function NurseryDragMatch() {
   const router = useRouter();
   const { pop: playPop, cheer: playCheer } = useTraceSounds();
@@ -54,8 +59,19 @@ export default function NurseryDragMatch() {
   const [tray, setTray] = useState<string[]>(() => shuffleList(targets));
   const [solved, setSolved] = useState<Set<string>>(() => new Set());
   const [dragging, setDragging] = useState<string | null>(null);
+  const [dragOrigin, setDragOrigin] = useState<{
+    x: number;
+    y: number;
+    width: number;
+    height: number;
+  } | null>(null);
+  const [wrapOrigin, setWrapOrigin] = useState({ x: 0, y: 0 });
   const [scrollEnabled, setScrollEnabled] = useState(true);
   const [celebrating, setCelebrating] = useState(false);
+  // Tiles shrink a little on narrow phones so a full A–Z tray always fits on
+  // screen without scrolling and never steals height from the target grid.
+  const trayTileSize = width >= 768 ? 52 : width >= 420 ? 48 : width >= 360 ? 40 : 34;
+  const trayGap = trayTileSize >= 48 ? 8 : 6;
 
   const [pan] = useState(() => new Animated.ValueXY());
   const [wiggle] = useState(() => new Animated.Value(0));
@@ -65,10 +81,18 @@ export default function NurseryDragMatch() {
     null,
   );
   const dragValueRef = useRef<string | null>(null);
-  const targetRefs = useRef<Record<string, any>>({});
-  const tileRefs = useRef<Record<string, any>>({});
-  const targetLayoutsRef = useRef<TargetLayout[]>([]);
-  const tileLayoutsRef = useRef<Record<string, { x: number; y: number; width: number; height: number }>>({});
+  // Slot geometry inside the scroll content. Window coordinates are derived at
+  // drop time from the board's fixed frame and the live scroll offset, so a
+  // scrolled board can never leave stale hitboxes behind.
+  const targetOffsetsRef = useRef<
+    Record<string, { x: number; y: number; width: number; height: number }>
+  >({});
+  const targetScrollRef = useRef<ComponentRef<typeof ScrollView> | null>(null);
+  const targetFrameRef = useRef({ x: 0, y: 0, width: 0, height: 0 });
+  const scrollOffsetRef = useRef(0);
+  // The dragged tile is drawn in this container's overlay, never inside the
+  // scrolling tray, so it is not clipped as it leaves the tray.
+  const wrapRef = useRef<ComponentRef<typeof View> | null>(null);
 
   const useNativeDriver = Platform.OS !== 'web';
 
@@ -93,6 +117,28 @@ export default function NurseryDragMatch() {
     return () => loop.stop();
   }, [dragging, useNativeDriver, wiggle]);
 
+  const measureBoardFrame = useCallback(() => {
+    targetScrollRef.current?.measureInWindow(
+      (x: number, y: number, width: number, height: number) => {
+        targetFrameRef.current = { x, y, width, height };
+      },
+    );
+  }, []);
+
+  const scrollToTarget = useCallback(
+    (value: string) => {
+      // Numbers fit at a glance; the 26-slot letter boards are the ones that
+      // need to travel to keep the matching slot in view.
+      if (mode === 'numbers') return;
+      const offset = targetOffsetsRef.current[value];
+      const viewport = targetFrameRef.current.height;
+      if (!offset || viewport <= 0) return;
+      const y = Math.max(0, offset.y - (viewport - offset.height) / 2);
+      targetScrollRef.current?.scrollTo({ y, animated: true });
+    },
+    [mode],
+  );
+
   const switchMode = useCallback(
     (newMode: NurseryMatchMode) => {
       const nextTargets = getNurseryTargets(newMode);
@@ -100,38 +146,66 @@ export default function NurseryDragMatch() {
       setTray(shuffleList(nextTargets));
       setSolved(new Set());
       setDragging(null);
+      setDragOrigin(null);
+      setScrollEnabled(true);
       setCelebrating(false);
       dragValueRef.current = null;
       pan.setValue({ x: 0, y: 0 });
       wiggle.setValue(0);
-      targetLayoutsRef.current = [];
-      tileLayoutsRef.current = {};
+      targetOffsetsRef.current = {};
+      scrollOffsetRef.current = 0;
+      targetScrollRef.current?.scrollTo({ y: 0, animated: false });
     },
     [pan, wiggle],
   );
 
   const beginDrag = useCallback(
-    (value: string, event: { nativeEvent: { pageX: number; pageY: number } }) => {
+    (
+      value: string,
+      event: {
+        nativeEvent: {
+          pageX: number;
+          pageY: number;
+          locationX?: number;
+          locationY?: number;
+        };
+      },
+    ) => {
       if (solved.has(value)) return;
       if (!traceUnlocked && !isFreeNurseryTarget(value)) return;
       if (dragValueRef.current && dragValueRef.current !== value) return;
-      const origin = tileLayoutsRef.current[value];
-      if (!origin) return;
+      if (!wrapRef.current) return;
 
-      tileOriginRef.current = origin;
+      const { pageX, pageY, locationX, locationY } = event.nativeEvent;
+      const touchX = locationX ?? trayTileSize / 2;
+      const touchY = locationY ?? trayTileSize / 2;
+      // Anchor on the real touch point instead of a cached layout, so the tile
+      // lifts from exactly where the child pressed it.
+      tileOriginRef.current = {
+        x: pageX - touchX,
+        y: pageY - touchY,
+        width: trayTileSize,
+        height: trayTileSize,
+      };
       dragOffsetRef.current = { x: 0, y: 0 };
-      startPointerRef.current = { x: event.nativeEvent.pageX, y: event.nativeEvent.pageY };
+      startPointerRef.current = { x: pageX, y: pageY };
       pan.setValue({ x: 0, y: 0 });
       dragValueRef.current = value;
+      setDragOrigin(tileOriginRef.current);
       setDragging(value);
       setScrollEnabled(false);
+
+      // Refresh the board frame, then bring the matching slot into view for the
+      // letter boards.
+      measureBoardFrame();
+      scrollToTarget(value);
 
       if (mode === 'numbers') say(nurseryNumberWord(value));
 
       wiggle.stopAnimation();
       wiggle.setValue(0);
     },
-    [mode, pan, say, solved, traceUnlocked, wiggle],
+    [measureBoardFrame, mode, pan, say, scrollToTarget, solved, traceUnlocked, trayTileSize, wiggle],
   );
 
   const moveDrag = useCallback(
@@ -156,6 +230,7 @@ export default function NurseryDragMatch() {
       if (!origin) {
         dragValueRef.current = null;
         setDragging(null);
+        setDragOrigin(null);
         setScrollEnabled(true);
         pan.setValue({ x: 0, y: 0 });
         return;
@@ -165,10 +240,26 @@ export default function NurseryDragMatch() {
         x: origin.x + origin.width / 2 + dragOffsetRef.current.x,
         y: origin.y + origin.height / 2 + dragOffsetRef.current.y,
       };
-      const targetValue = findNearestTarget(point, targetLayoutsRef.current, 70);
+      // Convert each slot's in-content layout to live window coordinates using
+      // the board frame and the scroll offset right now (not when it mounted).
+      const frame = targetFrameRef.current;
+      const scrollTop = scrollOffsetRef.current;
+      const layouts: TargetLayout[] = [];
+      for (const targetValue of targets) {
+        const offset = targetOffsetsRef.current[targetValue];
+        if (!offset) continue;
+        layouts.push({
+          value: targetValue,
+          x: frame.x + TARGET_CONTENT_PADDING + offset.x,
+          y: frame.y + offset.y - scrollTop,
+          width: offset.width,
+          height: offset.height,
+        });
+      }
+      const targetValue = findNearestTarget(point, layouts, SNAP_DISTANCE);
 
       if (targetValue && isNurseryMatch(value, targetValue) && !solved.has(targetValue)) {
-        const target = targetLayoutsRef.current.find((entry) => entry.value === targetValue);
+        const target = layouts.find((entry) => entry.value === targetValue);
         if (target) {
           const snapX = target.x + target.width / 2 - (origin.x + origin.width / 2);
           const snapY = target.y + target.height / 2 - (origin.y + origin.height / 2);
@@ -184,6 +275,7 @@ export default function NurseryDragMatch() {
             pan.setValue({ x: 0, y: 0 });
             dragValueRef.current = null;
             setDragging(null);
+            setDragOrigin(null);
             setScrollEnabled(true);
             playPop();
             if (nextSolved.size === playableTargets.length) {
@@ -203,10 +295,11 @@ export default function NurseryDragMatch() {
       }).start(() => {
         dragValueRef.current = null;
         setDragging(null);
+        setDragOrigin(null);
         setScrollEnabled(true);
       });
     },
-    [pan, playPop, playCheer, playableTargets.length, solved, wiggle],
+    [pan, playPop, playCheer, playableTargets.length, solved, targets, wiggle],
   );
 
   const cancelDrag = useCallback(
@@ -216,6 +309,7 @@ export default function NurseryDragMatch() {
       wiggle.setValue(0);
       dragValueRef.current = null;
       setDragging(null);
+      setDragOrigin(null);
       setScrollEnabled(true);
       pan.setValue({ x: 0, y: 0 });
     },
@@ -228,26 +322,12 @@ export default function NurseryDragMatch() {
     setCelebrating(false);
     dragValueRef.current = null;
     setDragging(null);
+    setDragOrigin(null);
     pan.setValue({ x: 0, y: 0 });
     wiggle.setValue(0);
+    scrollOffsetRef.current = 0;
+    targetScrollRef.current?.scrollTo({ y: 0, animated: false });
   }, [pan, targets, wiggle]);
-
-  const measureTarget = useCallback((value: string, ref: any) => {
-    if (!ref) return;
-    ref.measureInWindow((x: number, y: number, windowWidth: number, windowHeight: number) => {
-      const entry: TargetLayout = { value, x, y, width: windowWidth, height: windowHeight };
-      const index = targetLayoutsRef.current.findIndex((item) => item.value === value);
-      if (index >= 0) targetLayoutsRef.current[index] = entry;
-      else targetLayoutsRef.current.push(entry);
-    });
-  }, []);
-
-  const measureTile = useCallback((value: string, ref: any) => {
-    if (!ref) return;
-    ref.measureInWindow((x: number, y: number, windowWidth: number, windowHeight: number) => {
-      tileLayoutsRef.current[value] = { x, y, width: windowWidth, height: windowHeight };
-    });
-  }, []);
 
   const wiggleScale = wiggle.interpolate({
     inputRange: [-1, 0, 1],
@@ -274,7 +354,15 @@ export default function NurseryDragMatch() {
         : 'Free small letters a to c';
 
   return (
-    <View style={styles.wrap}>
+    <View
+      ref={wrapRef}
+      style={styles.wrap}
+      onLayout={() => {
+        wrapRef.current?.measureInWindow((x: number, y: number) => {
+          setWrapOrigin({ x, y });
+        });
+      }}
+    >
       <View style={styles.modeRow}>
         {NURSERY_MATCH_MODES.map((entry) => {
           const active = entry.id === mode;
@@ -324,10 +412,16 @@ export default function NurseryDragMatch() {
       </Text>
 
       <ScrollView
+        ref={targetScrollRef}
         style={styles.targetScroll}
         contentContainerStyle={styles.targetContent}
         scrollEnabled={scrollEnabled}
         showsVerticalScrollIndicator={false}
+        scrollEventThrottle={16}
+        onLayout={measureBoardFrame}
+        onScroll={(event) => {
+          scrollOffsetRef.current = event.nativeEvent.contentOffset.y;
+        }}
       >
         <View style={styles.targetGrid}>
           {targets.map((value) => {
@@ -344,12 +438,16 @@ export default function NurseryDragMatch() {
                 }
                 disabled={!targetLocked}
                 onPress={() => router.push('/paywall?grade=nursery')}
-                ref={(ref) => {
-                  targetRefs.current[value] = ref;
-                }}
-                onLayout={() => {
-                  const ref = targetRefs.current[value];
-                  if (ref) measureTarget(value, ref);
+                onLayout={(event) => {
+                  // Position inside the grid, used for both hit-testing and
+                  // scrolling the slot into view.
+                  const { x, y, width: slotWidth, height: slotHeight } = event.nativeEvent.layout;
+                  targetOffsetsRef.current[value] = {
+                    x,
+                    y,
+                    width: slotWidth,
+                    height: slotHeight,
+                  };
                 }}
                 style={[
                   styles.targetSlot,
@@ -380,29 +478,23 @@ export default function NurseryDragMatch() {
             : 'Drag a tile to its matching slot'}
         </Text>
         <Text style={styles.trayTitle}>Drag from here</Text>
-        <View style={styles.trayGrid}>
+        <View style={[styles.trayGrid, { gap: trayGap }]}>
           {tray.map((value) => {
             if (solved.has(value)) return null;
             // Paid tiles only enter the tray once Nursery is unlocked.
             if (!traceUnlocked && !isFreeNurseryTarget(value)) return null;
             const active = dragging === value;
             return (
-              <Animated.View
+              <View
                 key={`tile-${value}`}
-                ref={(ref) => {
-                  tileRefs.current[value] = ref;
-                }}
-                onLayout={() => {
-                  const ref = tileRefs.current[value];
-                  if (ref) measureTile(value, ref);
-                }}
                 style={[
                   styles.tile,
-                  active && {
-                    transform: [{ translateX: pan.x }, { translateY: pan.y }],
-                    zIndex: 10,
-                    elevation: 10,
+                  {
+                    width: trayTileSize,
+                    height: trayTileSize,
+                    borderRadius: Math.round(trayTileSize * 0.3),
                   },
+                  active && styles.tileGhost,
                 ]}
                 onStartShouldSetResponder={() => true}
                 onMoveShouldSetResponder={() => true}
@@ -411,17 +503,12 @@ export default function NurseryDragMatch() {
                 onResponderRelease={() => finishDrag(value)}
                 onResponderTerminate={() => cancelDrag(value)}
               >
-                <Animated.View
-                  style={[
-                    styles.tileInner,
-                    active && {
-                      transform: [{ scale: wiggleScale }, { rotate: wiggleRotate }],
-                    },
-                  ]}
-                >
-                  <Text style={styles.tileText}>{value}</Text>
-                </Animated.View>
-              </Animated.View>
+                <View style={styles.tileInner}>
+                  <Text style={[styles.tileText, { fontSize: Math.round(trayTileSize * 0.38) }]}>
+                    {value}
+                  </Text>
+                </View>
+              </View>
             );
           })}
         </View>
@@ -429,6 +516,42 @@ export default function NurseryDragMatch() {
           <Text style={styles.allDoneHint}>All matched!</Text>
         ) : null}
       </View>
+
+      {dragging && dragOrigin ? (
+        // Follows the finger above the board and is never clipped by the tray.
+        <Animated.View
+          pointerEvents="none"
+          style={[
+            styles.dragLayer,
+            {
+              left: dragOrigin.x - wrapOrigin.x,
+              top: dragOrigin.y - wrapOrigin.y,
+              width: dragOrigin.width,
+              height: dragOrigin.height,
+              transform: [{ translateX: pan.x }, { translateY: pan.y }],
+            },
+          ]}
+        >
+          <Animated.View
+            style={[
+              styles.tile,
+              styles.tileLifted,
+              {
+                width: dragOrigin.width,
+                height: dragOrigin.height,
+                borderRadius: Math.round(dragOrigin.width * 0.3),
+                transform: [{ scale: wiggleScale }, { rotate: wiggleRotate }],
+              },
+            ]}
+          >
+            <Animated.View style={styles.tileInner}>
+              <Text style={[styles.tileText, { fontSize: Math.round(dragOrigin.width * 0.38) }]}>
+                {dragging}
+              </Text>
+            </Animated.View>
+          </Animated.View>
+        </Animated.View>
+      ) : null}
 
       {celebrating ? (
         <View style={styles.celebrateOverlay}>
@@ -623,14 +746,21 @@ const styles = StyleSheet.create({
   trayGrid: {
     flexDirection: 'row',
     flexWrap: 'wrap',
-    gap: 8,
     justifyContent: 'center',
-    minHeight: 56,
+    minHeight: 34,
+  },
+  dragLayer: {
+    position: 'absolute',
+    zIndex: 30,
+    elevation: 30,
+  },
+  tileGhost: {
+    opacity: 0.25,
+  },
+  tileLifted: {
+    flex: 1,
   },
   tile: {
-    width: 52,
-    height: 52,
-    borderRadius: 16,
     borderWidth: 2,
     borderColor: colors.primary,
     backgroundColor: colors.card,
@@ -644,7 +774,6 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
   },
   tileText: {
-    fontSize: 20,
     fontWeight: '900',
     color: colors.ink,
   },

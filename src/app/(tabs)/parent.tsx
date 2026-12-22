@@ -1,4 +1,4 @@
-import { useRouter } from 'expo-router';
+import { Redirect, useRouter } from 'expo-router';
 import { useEffect, useState, useSyncExternalStore } from 'react';
 import {
   ActivityIndicator,
@@ -10,6 +10,7 @@ import {
   TextInput,
   View,
 } from 'react-native';
+import { useAgeMode } from '@/components/AgeGateGuard';
 import { ChildSwitcher } from '@/components/ChildSwitcher';
 import { ParentGate } from '@/components/ParentGate';
 import { PageWrap, ProgressBar, Screen } from '@/components/ui';
@@ -29,6 +30,7 @@ import { classInfo, colors, shadow } from '@/theme';
 
 export default function ParentScreen() {
   const router = useRouter();
+  const { childSafe } = useAgeMode();
   const { children, activeChild, activeId, switchChild } = useChildren();
   const { stateFor } = useProgress();
   const tabBarSpace = useTabBarClearance();
@@ -61,6 +63,10 @@ export default function ParentScreen() {
   }, [childId, unlocked]);
 
   const nurseryTraced = childId ? (tracedByChild[childId] ?? 0) : 0;
+
+  // Child-safe mode never shows the parent dashboard, even if it is opened by
+  // a deep link. A grown-up reaches parent setup from the Play tab instead.
+  if (childSafe) return <Redirect href="/" />;
 
   if (!unlocked) {
     return (

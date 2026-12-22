@@ -15,6 +15,14 @@ const WIDGET_INFO = '@xml/kalquira_widget_info';
 const UPDATE_ACTION = 'android.appwidget.action.APPWIDGET_UPDATE';
 const RECEIVER_LABEL = '@string/kalquira_widget_name';
 
+// The widget picks colour variants and owl frames by resource name through
+// Resources.getIdentifier, which R8 resource shrinking cannot see. Keep those
+// drawables when shrinkResources is enabled for release builds.
+const WIDGET_KEEP_XML = `<?xml version="1.0" encoding="utf-8"?>
+<resources xmlns:tools="http://schemas.android.com/tools"
+    tools:keep="@drawable/kalquira_widget_bg*,@drawable/kalquira_owl_frame_*" />
+`;
+
 function copyDirectory(source, target) {
   if (!fs.existsSync(source)) {
     throw new Error(
@@ -35,6 +43,19 @@ function copyDirectory(source, target) {
   }
 }
 
+function writeWidgetKeepXml(androidRoot) {
+  const rawDirectory = path.join(
+    androidRoot,
+    'app',
+    'src',
+    'main',
+    'res',
+    'raw',
+  );
+  fs.mkdirSync(rawDirectory, { recursive: true });
+  fs.writeFileSync(path.join(rawDirectory, 'keep.xml'), WIDGET_KEEP_XML);
+}
+
 function withWidgetResources(config) {
   return withDangerousMod(config, [
     'android',
@@ -45,6 +66,7 @@ function withWidgetResources(config) {
         path.join(projectRoot, 'widget', 'android', 'res'),
         path.join(androidRoot, 'app', 'src', 'main', 'res'),
       );
+      writeWidgetKeepXml(androidRoot);
       return configWithMods;
     },
   ]);
