@@ -10,9 +10,14 @@ const path = require('path');
  * Android 16 (targetSdk 35+) makes edge-to-edge mandatory and ignores the old
  * bar-colour parameters. Expo's default SystemBars plugin still writes
  * `android:statusBarColor` and `android:navigationBarColor` into AppTheme, and
- * the generated MainActivity does not call `enableEdgeToEdge()` itself. This
- * plugin removes those deprecated style items and enables edge-to-edge in
- * MainActivity with the androidx.activity helper.
+ * the generated MainActivity does not enable edge-to-edge itself. This plugin
+ * removes those deprecated style items and calls
+ * `WindowCompat.enableEdgeToEdge(window)` in MainActivity.
+ *
+ * Use androidx.core, not androidx.activity.enableEdgeToEdge(): react-android
+ * pulls appcompat 1.7, which resolves androidx.activity 1.7.0, and that version
+ * has no enableEdgeToEdge extension. androidx.core 1.17.0 comes on the app
+ * compile classpath as an `api` dependency of expo-modules-core.
  *
  * Do not add `android.edgeToEdgeEnabled` to app.json: Expo SDK 58 warns that
  * the option is gone because edge-to-edge is always on.
@@ -56,11 +61,11 @@ function injectEnableEdgeToEdge(config) {
     const modResults = configWithActivity.modResults;
     let contents = modResults.contents;
 
-    if (!contents.includes('enableEdgeToEdge()')) {
-      if (!/^import androidx\.activity\.enableEdgeToEdge$/m.test(contents)) {
+    if (!contents.includes('WindowCompat.enableEdgeToEdge(')) {
+      if (!/^import androidx\.core\.view\.WindowCompat$/m.test(contents)) {
         contents = contents.replace(
           /(^package [^\r\n]+\r?\n\r?\n)/m,
-          '$1import androidx.activity.enableEdgeToEdge\n',
+          '$1import androidx.core.view.WindowCompat\n',
         );
       }
 
@@ -72,7 +77,10 @@ function injectEnableEdgeToEdge(config) {
         );
       }
 
-      contents = contents.replace(onCreate, '$1    enableEdgeToEdge()\n');
+      contents = contents.replace(
+        onCreate,
+        '$1    WindowCompat.enableEdgeToEdge(window)\n',
+      );
     }
 
     modResults.contents = contents;
