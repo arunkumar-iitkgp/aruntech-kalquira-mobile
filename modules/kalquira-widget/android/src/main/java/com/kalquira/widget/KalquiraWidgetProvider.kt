@@ -95,7 +95,7 @@ class KalquiraWidgetProvider : AppWidgetProvider() {
 
     /**
      * A colour scheme for the card. The background names a drawable with the
-     * same half-moon path, so only the fill changes between states; `accent`
+     * same rectangle shape, so only the fill changes between states; `accent`
      * tints the title and streak text so the state stays readable.
      */
     private data class WidgetTheme(val background: String, val accent: Int)
@@ -114,7 +114,10 @@ class KalquiraWidgetProvider : AppWidgetProvider() {
 
       val titleId = resourceId(context, "widget_title", "id")
       val streakId = resourceId(context, "widget_streak", "id")
-      val rootId = resourceId(context, "widget_root", "id")
+      // The root view is tagged with @android:id/background so the launcher's
+      // rounded-corner enforcement can be opted out of (clipToOutline = true on
+      // a rectangular background keeps the widget's square edges).
+      val rootId = android.R.id.background
 
       setText(views, context, "widget_title", state.title)
       setText(views, context, "widget_prompt", state.prompt)
@@ -125,7 +128,7 @@ class KalquiraWidgetProvider : AppWidgetProvider() {
       applyTheme(views, context, themeFor(state), rootId, titleId, streakId)
 
       val pendingIntent = openApp(context, state.deepLink)
-      setClick(views, context, "widget_root", pendingIntent)
+      if (rootId != 0) views.setOnClickPendingIntent(rootId, pendingIntent)
       setClick(views, context, "widget_cta", pendingIntent)
 
       // Tapping the owl replays the animation without opening the app; the card
@@ -194,7 +197,7 @@ class KalquiraWidgetProvider : AppWidgetProvider() {
       titleId: Int,
       streakId: Int,
     ) {
-      // Switching the background resource keeps the half-moon path identical
+      // Switching the background resource keeps the rectangle shape identical
       // and needs no second layout.
       val backgroundId = resourceId(context, theme.background, "drawable")
       if (rootId != 0 && backgroundId != 0) {

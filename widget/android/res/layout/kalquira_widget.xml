@@ -3,16 +3,18 @@
   High-contrast practice card. Only views RemoteViews supports are used, and the
   text here is placeholder content that the provider replaces on every update.
 
-  The root background is the half-moon drawable. The provider swaps it for a
-  rose / warm / green variant at render time, so every colour scheme shares this
-  single layout. The owl frames are static drawables swapped by WidgetAnimator;
-  no animation or third-party renderer runs inside the launcher.
+  The root background is the sharp rectangle drawable. The provider swaps it
+  for a rose / warm / green variant at render time, so every colour scheme
+  shares this single layout. The owl frames are static drawables swapped by
+  WidgetAnimator; no animation or third-party renderer runs inside the launcher.
 -->
 <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
-    android:id="@+id/widget_root"
+    android:id="@android:id/background"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
     android:background="@drawable/kalquira_widget_bg"
+    android:clipToOutline="true"
+    android:outlineProvider="background"
     android:orientation="vertical"
     android:paddingStart="20dp"
     android:paddingTop="18dp"
