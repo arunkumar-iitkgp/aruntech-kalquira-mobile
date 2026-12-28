@@ -299,7 +299,6 @@ const readRequest = (
 
 const cacheKeyFor = (uid: string) => `${ENTITLEMENT_CACHE_KEY}.${uid}`;
 const allowanceKeyFor = (uid: string) => `kalquira.allowance.v1.${uid}`;
-const localTrialKeyFor = (uid: string) => `kalquira.trial.v2.${uid}`;
 
 type ResolvedMirror = EntitlementState;
 
@@ -454,24 +453,6 @@ function resolveMirror(
   };
 }
 
-const localTrialRecord = (uid: string, at: number): EntitlementRecord => ({
-  uid,
-  plan: 'trial',
-  status: 'trial',
-  classes: [...CLASS_GRADES],
-  source: 'device-trial',
-  purchasedAt: new Date(at).toISOString(),
-  expiresAt: new Date(at + TRIAL_DAYS * DAY_MS).toISOString(),
-  graceUntil: null,
-  trial: {
-    startedAt: new Date(at).toISOString(),
-    endsAt: new Date(at + TRIAL_DAYS * DAY_MS).toISOString(),
-  },
-  allowance: EMPTY_ALLOWANCE(),
-  lastVerifiedAt: new Date(at).toISOString(),
-  nursery: true,
-});
-
 /**
  * Child-safe mode has no account and no purchases. Every learning activity is
  * open and the daily allowance never applies, so a child can play the whole
@@ -567,23 +548,6 @@ export function EntitlementProvider({
       }
     },
     [publish],
-  );
-
-  const applyLocalTrial = useCallback(
-    async (uid: string) => {
-      const raw = await AsyncStorage.getItem(localTrialKeyFor(uid)).catch(() => null);
-      const parsed = raw ? (JSON.parse(raw) as { startedAt?: string }) : null;
-      let startedAt = toMs(parsed?.startedAt);
-      if (!startedAt) {
-        startedAt = Date.now();
-        await AsyncStorage.setItem(
-          localTrialKeyFor(uid),
-          JSON.stringify({ startedAt: new Date(startedAt).toISOString() }),
-        ).catch(() => {});
-      }
-      applyRecord(localTrialRecord(uid, startedAt));
-    },
-    [applyRecord],
   );
 
   /**
@@ -785,17 +749,16 @@ export function EntitlementProvider({
 
       if (paymentServerUrl) {
         await refresh(false);
-      } else {
-        // A build without the payment server still gets a local trial, so the
-        // games are usable; there is nothing server-authoritative to read.
-        await applyLocalTrial(uid);
       }
+      // Without the payment server there is no authoritative trial record. The
+      // cached server record (if any) stays on screen, but no trial is ever
+      // started from local storage, so clearing app data cannot reset it.
     })();
 
     return () => {
       alive = false;
     };
-  }, [applyLocalTrial, applyRecord, childMode, owner, publish, refresh, uid]);
+  }, [applyRecord, childMode, owner, publish, refresh, uid]);
 
   // Live document updates: RTDN writes reach every signed-in device here.
   useEffect(() => {
