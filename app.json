@@ -2,7 +2,7 @@
   "expo": {
     "name": "kalquira",
     "slug": "KidsPlay",
-    "version": "1.0.4",
+    "version": "1.0.5",
     "orientation": "default",
     "icon": "./assets/icon.png",
     "userInterfaceStyle": "light",
@@ -10,7 +10,7 @@
       "supportsTablet": true
     },
     "android": {
-      "versionCode": 5,
+      "versionCode": 29942848,
       "adaptiveIcon": {
         "backgroundColor": "#EFE5F8",
         "foregroundImage": "./assets/adaptive-icon-foreground.png",
@@ -24,7 +24,8 @@
         "android.permission.SYSTEM_ALERT_WINDOW",
         "android.permission.NFC",
         "android.permission.READ_EXTERNAL_STORAGE",
-        "android.permission.WRITE_EXTERNAL_STORAGE"
+        "android.permission.WRITE_EXTERNAL_STORAGE",
+        "android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK"
       ],
       "package": "com.yourname.kidsplay",
       "googleServicesFile": "./google-services.json"
@@ -43,7 +44,10 @@
         "expo-build-properties",
         {
           "android": {
-            "usesCleartextTraffic": false
+            "usesCleartextTraffic": false,
+            "enableMinifyInReleaseBuilds": true,
+            "enableShrinkResourcesInReleaseBuilds": true,
+            "extraProguardRules": "# App-specific keep rules only. React Native, Hermes, Expo modules,\n# Reanimated, Worklets, Screens, Notifications and OpenIAP ship their own\n# consumer rules with the AARs.\n# KalquiraWidgetProvider is a manifest-declared BroadcastReceiver/AppWidgetProvider.\n-keep class com.kalquira.widget.KalquiraWidgetProvider { <init>(); public <methods>; }\n"
           }
         }
       ],
@@ -51,7 +55,9 @@
         "expo-audio",
         {
           "recordAudioAndroid": false,
-          "microphonePermission": false
+          "microphonePermission": false,
+          "enableBackgroundPlayback": false,
+          "enableBackgroundRecording": false
         }
       ],
       "expo-asset",
@@ -60,7 +66,9 @@
       "./plugins/withInstantLaunch",
       "expo-iap",
       "./plugins/withKalquiraWidget",
-      "expo-video"
+      "expo-video",
+      "./plugins/withNoMediaPlayback",
+      "./plugins/withAndroidEdgeToEdge"
     ],
     "scheme": "kalquira",
     "extra": {

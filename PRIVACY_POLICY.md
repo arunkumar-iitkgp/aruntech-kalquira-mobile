@@ -105,14 +105,20 @@ anyone else.
 
 ## 7. Children and parent checks
 
-The app opens with a **neutral age screen**. Someone under 18 cannot create an
-account: a child is told to fetch a parent, and an adult must pass an arithmetic
-**parental gate**. The **parent PIN** protects purchases, child profiles,
-sign-out and account deletion.
+The app opens with a **neutral age screen**. It starts empty and asks for a
+birth month and year, and it does not suggest which answer to give. The app acts
+on the **age group** only. A person aged 13 or under is shown the child version
+and is asked to fetch a parent or guardian. An account can only be created by
+someone who confirms they are 18 or over and passes an arithmetic **parental
+gate**. The **parent PIN** protects purchases, child profiles, sign-out and
+account deletion.
 
 - Your confirmation is saved as a consent receipt: time, notice version and
   scope only.
-- We do not ask for a child's date of birth or identity documents.
+- The age screen answer is turned into an age group on this device. The birth
+  date itself is not stored or sent anywhere.
+- We never ask for a child's name, photo, date of birth on a profile, or
+  identity documents.
 
 ## 8. How long we keep it
 

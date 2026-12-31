@@ -100,7 +100,48 @@ const ours = (purchase: Purchase) =>
   Boolean(purchase.purchaseToken) &&
   KNOWN_PRODUCTS.has(purchase.productId);
 
-export function BillingProvider({ children }: { children: ReactNode }) {
+/**
+ * Chooses the billing implementation. In child-safe mode Play Billing is never
+ * connected: no product query runs and no account identifier is passed to Play.
+ */
+export function BillingProvider({
+  children,
+  childMode = false,
+}: {
+  children: ReactNode;
+  childMode?: boolean;
+}) {
+  if (childMode) return <ChildModeBillingProvider>{children}</ChildModeBillingProvider>;
+  return <PlayBillingProvider>{children}</PlayBillingProvider>;
+}
+
+/** Child-safe mode: the store is closed, so nothing initialises or is bought. */
+function ChildModeBillingProvider({ children }: { children: ReactNode }) {
+  const value = useMemo<BillingContextValue>(
+    () => ({
+      available: false,
+      connected: false,
+      prices: {},
+      classPrices: {},
+      nurseryPrice: null,
+      loadingPrices: false,
+      busyTier: null,
+      restoring: false,
+      error: null,
+      clearError: () => {},
+      priceFor: () => null,
+      buy: async () => {
+        throw new BillingError('Purchases are made by a parent or guardian.');
+      },
+      restore: async () => 'unavailable',
+    }),
+    [],
+  );
+
+  return <BillingContext.Provider value={value}>{children}</BillingContext.Provider>;
+}
+
+function PlayBillingProvider({ children }: { children: ReactNode }) {
   const { user } = useAuth();
   const { refresh } = useEntitlement();
   const userRef = useRef(user);

@@ -13,25 +13,28 @@ import {
   View,
 } from 'react-native';
 import { AdultChallenge } from '@/components/AdultChallenge';
+import { useAgeMode } from '@/components/AgeGateGuard';
 import { APP_PREVIEW_ASPECT, AppPreview } from '@/components/AppPreview';
+import { NeutralAgeScreen, childHandoffText } from '@/components/NeutralAgeScreen';
 import { PageWrap, Screen } from '@/components/ui';
 import { privacyNoticeVersion, supportEmail } from '@/config/legal';
-import { readAgeGate, recordAdultConfirmation } from '@/lib/ageGate';
+import { readAgeGate, recordAgeBand, recordAdultConfirmation, type AgeBand } from '@/lib/ageGate';
 import { describeAuthError, useAuth } from '@/lib/auth';
 import { colors, shadow } from '@/theme';
 
 /**
- * `loading`  — reading the local age-gate record.
- * `ask`      — the neutral age screen; nothing has been collected yet.
- * `blocked`  — the person said they are under 18, so sign-up is refused.
- * `adult`    — a parent/guardian confirmed; the sign-in card is shown.
+ * `loading` — reading the local age-gate record.
+ * `ask`     — the neutral age screen; nothing has been collected yet.
+ * `child`   — the answer was not an adult, so a grown-up must set up the account.
+ * `adult`   — the answer was 18 or over; the sign-in card is shown.
  */
-type AgeStep = 'loading' | 'ask' | 'blocked' | 'adult';
+type AgeStep = 'loading' | 'ask' | 'child' | 'adult';
 
 type ChallengeIntent = { kind: 'adult-confirm' } | { kind: 'link'; url: string };
 
 export default function LoginScreen() {
   const router = useRouter();
+  const { setBand } = useAgeMode();
   const { signInWithGoogle, googleAvailable, accountDeleted } = useAuth();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -55,7 +58,8 @@ export default function LoginScreen() {
     let alive = true;
     readAgeGate()
       .then((record) => {
-        if (alive) setAgeStep(record ? 'adult' : 'ask');
+        if (!alive) return;
+        setAgeStep(!record ? 'ask' : record.ageBand === 'adult' ? 'adult' : 'child');
       })
       .catch(() => {
         if (alive) setAgeStep('ask');
@@ -68,6 +72,21 @@ export default function LoginScreen() {
   const confirmAdult = async () => {
     await recordAdultConfirmation();
     setAgeStep('adult');
+  };
+
+  /**
+   * The neutral screen only reports the age group. The birth date itself is
+   * thrown away here, so nothing more specific is ever stored.
+   */
+  const onAgeResult = async (band: AgeBand) => {
+    // A child answer moves the whole device to the child-safe tree: no account,
+    // no purchases and no outside links. An adult answer stays on this screen.
+    if (band === 'adult') {
+      await recordAgeBand(band);
+      setAgeStep('adult');
+      return;
+    }
+    await setBand(band);
   };
 
   const withGoogle = async () => {
@@ -114,50 +133,12 @@ export default function LoginScreen() {
       <View style={styles.ageCenter}>
         <ActivityIndicator color={colors.ink} />
       </View>
-    ) : ageStep === 'ask' ? (
-      <View style={styles.agePage}>
-        <View style={styles.card}>
-          <Text style={styles.ageEmoji}>🦉</Text>
-          <Text style={styles.cardTitle}>Before we begin</Text>
-          <Text style={styles.cardSub}>
-            kalquira is for children in Nursery to Class 5. An account and any purchase must be set
-            up by a parent or guardian aged 18 or over.
-          </Text>
-          <Pressable
-            accessibilityRole="button"
-            accessibilityLabel="I am the parent or guardian, 18 or older"
-            // Account creation is the point of no return for consent, so the
-            // adult check runs before the sign-in card appears — a child who
-            // taps through the age screen still cannot create the account.
-            onPress={() => setChallengeFor({ kind: 'adult-confirm' })}
-            style={({ pressed }) => [styles.googleButton, pressed && styles.pressed]}
-          >
-            <Text style={styles.googleText}>I am the parent or guardian (18+)</Text>
-          </Pressable>
-          <Pressable
-            accessibilityRole="button"
-            accessibilityLabel="I am under 18"
-            onPress={() => setAgeStep('blocked')}
-            style={({ pressed }) => [styles.secondaryButton, pressed && styles.pressed]}
-          >
-            <Text style={styles.secondaryText}>I am under 18</Text>
-          </Pressable>
-          <Text style={styles.ageNotice}>
-            Next, a short adult check confirms a grown-up is present. No child data is collected:
-            your child’s name, class and progress stay on this device, and signing in stores only
-            the parent’s email and plan. There is no advertising or behavioural tracking.
-          </Text>
-        </View>
-      </View>
-    ) : ageStep === 'blocked' ? (
+    ) : ageStep === 'child' ? (
       <View style={styles.agePage}>
         <View style={styles.card}>
           <Text style={styles.ageEmoji}>🙋</Text>
           <Text style={styles.cardTitle}>Ask a grown-up</Text>
-          <Text style={styles.cardSub}>
-            An account cannot be created by someone under 18. Please hand this phone to your parent
-            or guardian — they can set it up for you in a minute.
-          </Text>
+          <Text style={styles.cardSub}>{childHandoffText()}</Text>
           <Pressable
             accessibilityRole="button"
             accessibilityLabel="Parent or guardian: continue"
@@ -174,9 +155,6 @@ export default function LoginScreen() {
           >
             <Text style={styles.secondaryText}>Back</Text>
           </Pressable>
-          <Text style={styles.ageNotice}>
-            The parent check asks an arithmetic question a young child is unlikely to answer.
-          </Text>
         </View>
       </View>
     ) : (
@@ -295,10 +273,38 @@ export default function LoginScreen() {
                 with one Google Play payment — buy only what your child needs.
               </Text>
             </View>
+
+            {/* Returns this phone to the child-safe tree without an account. */}
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel="Use this phone for a child instead"
+              onPress={() => setAgeStep('ask')}
+              style={({ pressed }) => [styles.secondaryButton, pressed && styles.pressed]}
+            >
+              <Text style={styles.secondaryText}>Use this phone for a child</Text>
+            </Pressable>
           </PageWrap>
         </ScrollView>
       </KeyboardAvoidingView>
     );
+
+  // The neutral age screen paints its own Screen; it is shown on its own so
+  // that the sign-in card cannot appear behind it.
+  if (ageStep === 'ask') {
+    return (
+      <>
+        <NeutralAgeScreen onResult={(band) => void onAgeResult(band)} />
+        {challengeFor ? (
+          <AdultChallenge
+            visible
+            onPass={() => void onChallengePassed()}
+            onCancel={() => setChallengeFor(null)}
+            reason="Only a parent or guardian aged 18 or over can set up an account."
+          />
+        ) : null}
+      </>
+    );
+  }
 
   return (
     <Screen>
@@ -350,14 +356,6 @@ const styles = StyleSheet.create({
   },
   ageEmoji: {
     fontSize: 44,
-    textAlign: 'center',
-  },
-  ageNotice: {
-    marginTop: 14,
-    fontSize: 11,
-    lineHeight: 16,
-    fontWeight: '600',
-    color: colors.muted,
     textAlign: 'center',
   },
   card: {

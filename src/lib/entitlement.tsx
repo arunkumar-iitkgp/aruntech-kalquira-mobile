@@ -299,7 +299,6 @@ const readRequest = (
 
 const cacheKeyFor = (uid: string) => `${ENTITLEMENT_CACHE_KEY}.${uid}`;
 const allowanceKeyFor = (uid: string) => `kalquira.allowance.v1.${uid}`;
-const localTrialKeyFor = (uid: string) => `kalquira.trial.v2.${uid}`;
 
 type ResolvedMirror = EntitlementState;
 
@@ -454,36 +453,59 @@ function resolveMirror(
   };
 }
 
-const localTrialRecord = (uid: string, at: number): EntitlementRecord => ({
-  uid,
-  plan: 'trial',
-  status: 'trial',
+/**
+ * Child-safe mode has no account and no purchases. Every learning activity is
+ * open and the daily allowance never applies, so a child can play the whole
+ * pack while only local progress is stored.
+ */
+const childModeRecord = (at: number): EntitlementRecord => ({
+  uid: 'device-child',
+  plan: 'lifetime',
+  status: 'active',
   classes: [...CLASS_GRADES],
-  source: 'device-trial',
-  purchasedAt: new Date(at).toISOString(),
-  expiresAt: new Date(at + TRIAL_DAYS * DAY_MS).toISOString(),
+  source: 'child-mode',
+  purchasedAt: null,
+  expiresAt: null,
   graceUntil: null,
-  trial: {
-    startedAt: new Date(at).toISOString(),
-    endsAt: new Date(at + TRIAL_DAYS * DAY_MS).toISOString(),
-  },
+  trial: null,
   allowance: EMPTY_ALLOWANCE(),
   lastVerifiedAt: new Date(at).toISOString(),
   nursery: true,
 });
 
-export function EntitlementProvider({ children }: { children: ReactNode }) {
+let childStateCache: EntitlementState | null = null;
+
+/** Resolved once per launch: child mode has no time-based plan to re-check. */
+const childModeState = (): EntitlementState => {
+  if (!childStateCache) {
+    const at = Date.now();
+    childStateCache = resolveMirror(childModeRecord(at), at, []);
+  }
+  return childStateCache;
+};
+
+export function EntitlementProvider({
+  children,
+  childMode = false,
+}: {
+  children: ReactNode;
+  /** Child-safe mode: everything is open, and nothing talks to a server. */
+  childMode?: boolean;
+}) {
   const { user } = useAuth();
   const owner = isOwnerEmail(user?.email);
   // The resolved state is paired with the uid it was read for, so switching
   // accounts shows a clean slate on the very next render instead of an effect
   // that resets and re-renders.
+  // Child-safe mode opens with everything unlocked, so no screen paints a
+  // locked card before the effect below runs.
+  const initial = useMemo(() => (childMode ? childModeState() : EMPTY_STATE), [childMode]);
   const [snapshot, setSnapshot] = useState<{
     uid: string | null;
     state: EntitlementState;
-  }>({ uid: null, state: EMPTY_STATE });
+  }>({ uid: null, state: initial });
   const state = snapshot.state;
-  const stateRef = useRef<EntitlementState>(EMPTY_STATE);
+  const stateRef = useRef<EntitlementState>(initial);
   const userRef = useRef(user);
   // The account id drives the effects below; the User object changes identity
   // on every token refresh and must not restart them.
@@ -526,23 +548,6 @@ export function EntitlementProvider({ children }: { children: ReactNode }) {
       }
     },
     [publish],
-  );
-
-  const applyLocalTrial = useCallback(
-    async (uid: string) => {
-      const raw = await AsyncStorage.getItem(localTrialKeyFor(uid)).catch(() => null);
-      const parsed = raw ? (JSON.parse(raw) as { startedAt?: string }) : null;
-      let startedAt = toMs(parsed?.startedAt);
-      if (!startedAt) {
-        startedAt = Date.now();
-        await AsyncStorage.setItem(
-          localTrialKeyFor(uid),
-          JSON.stringify({ startedAt: new Date(startedAt).toISOString() }),
-        ).catch(() => {});
-      }
-      applyRecord(localTrialRecord(uid, startedAt));
-    },
-    [applyRecord],
   );
 
   /**
@@ -686,6 +691,12 @@ export function EntitlementProvider({ children }: { children: ReactNode }) {
     let alive = true;
     localKeysRef.current = { date: todayKey(), keys: [] };
 
+    // Child-safe mode never reads or writes an account entitlement.
+    if (childMode) {
+      publish(childModeState());
+      return;
+    }
+
     if (!uid) {
       // Signed out: the mirror below is what screens read, so only the
       // imperative refs need clearing here.
@@ -738,17 +749,16 @@ export function EntitlementProvider({ children }: { children: ReactNode }) {
 
       if (paymentServerUrl) {
         await refresh(false);
-      } else {
-        // A build without the payment server still gets a local trial, so the
-        // games are usable; there is nothing server-authoritative to read.
-        await applyLocalTrial(uid);
       }
+      // Without the payment server there is no authoritative trial record. The
+      // cached server record (if any) stays on screen, but no trial is ever
+      // started from local storage, so clearing app data cannot reset it.
     })();
 
     return () => {
       alive = false;
     };
-  }, [applyLocalTrial, applyRecord, owner, publish, refresh, uid]);
+  }, [applyRecord, childMode, owner, publish, refresh, uid]);
 
   // Live document updates: RTDN writes reach every signed-in device here.
   useEffect(() => {

@@ -49,7 +49,7 @@ The app has four bottom tabs: **Play**, **Progress**, **Rewards** and **Parent**
 - The dashboard shows every child side by side (stars, average best score, games) and, for the selected child: games played, average best score, time spent, stars, Nursery traced count, completion/accuracy/time per class, and strong (≥80%) and weak (<50%) areas.
 - Existing progress saved by an older build is migrated into the first profile on first launch, so nothing already earned is lost.
 - **Child data never leaves the device.** Names, classes, stars, scores and time are stored only in local storage, keyed per profile. No API route accepts or returns a child profile, and nothing about a child goes into Firestore, push payloads or crash reports.
-- **A neutral age screen and parental gate come first.** Someone under 18 cannot create an account: the app asks who is setting it up and tells a child to fetch a parent, who passes an arithmetic adult check. The Privacy Policy and Terms open as native screens before or after sign-in; the support email still needs that adult check because it leaves the app. Purchases, profile editing, sign-out and account deletion sit behind the parent PIN. The adult confirmation is stored locally with the privacy-notice version and sent to the server as a consent receipt (version, scope, time only).
+- **A neutral age screen and parental gate come first.** The app opens with a blank birth month/year screen and acts on the age group only. Someone under 18 cannot create an account: anyone who is not a confirmed adult is told to fetch a parent, who passes an arithmetic adult check. The Privacy Policy and Terms open as native screens before or after sign-in; the support email still needs that adult check because it leaves the app. Purchases, profile editing, sign-out and account deletion sit behind the parent PIN. The adult confirmation is stored locally with the privacy-notice version and sent to the server as a consent receipt (version, scope, time only).
 
 ## Run it
 
@@ -525,10 +525,12 @@ policies shape how this app handles data. The rules in code:
   route that accepts a child's name or class, and `resolve()` never returns one.
   A legacy `profiles` field on an old Firestore record is dropped on its next
   write.
-- **Consent before collection.** `src/lib/ageGate.ts` holds the neutral age
-  screen and the adult confirmation; `src/components/AdultChallenge.tsx` is the
-  arithmetic parental gate used for under-18 sign-up and for every external link
-  before sign-in. The receipt (notice version, scope, time — no email, no child
+- **Consent before collection.** `src/lib/ageGate.ts` holds the age-band logic
+  and the local answer; `src/components/NeutralAgeScreen.tsx` is the blank-start
+  birth month/year screen and `src/components/AgeGateGuard.tsx` keeps a restored
+  session behind it. `src/components/AdultChallenge.tsx` is the arithmetic
+  parental gate used for under-18 sign-up and for every external link before
+  sign-in. Only the age group is stored, never the birth date. The receipt (notice version, scope, time — no email, no child
   data) is posted once to `POST /api/consent` and stored in `consents/{uid}`.
 - **Legal screens.** `/privacy` and `/terms` render structured content from
   `src/content/privacyPolicy.ts` and `src/content/termsOfService.ts`, linked from

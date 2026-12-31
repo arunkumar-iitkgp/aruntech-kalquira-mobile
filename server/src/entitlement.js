@@ -21,6 +21,9 @@ import { firestore } from './lib/firestore.js';
 
 export const ENTITLEMENTS = 'entitlements';
 export const PURCHASE_LINKS = 'playPurchases';
+/** Persistent trial ledger, keyed by a hash of the account email, so a trial
+ * cannot be restarted by deleting/recreating an account or reinstalling. */
+export const TRIAL_LEDGER = 'trialLedger';
 
 export const PLAN = {
   FREE: 'free',
@@ -122,6 +125,17 @@ const newRecord = (uid, at, overrides = {}) => ({
 
 const db = () => firestore();
 const refFor = (uid) => db().collection(ENTITLEMENTS).doc(String(uid));
+const normaliseEmail = (email) =>
+  typeof email === 'string' ? email.trim().toLowerCase() : null;
+const emailHash = (email) => {
+  const value = normaliseEmail(email);
+  if (!value) return null;
+  return crypto.createHash('sha256').update(value).digest('hex');
+};
+const ledgerRefFor = (email) => {
+  const hash = emailHash(email);
+  return hash ? db().collection(TRIAL_LEDGER).doc(hash) : null;
+};
 
 /**
  * Entitlements are read on every content and purchase request, so the resolved
@@ -421,35 +435,121 @@ export function recordFromLegacyClaims(uid, claims = {}, at = Date.now()) {
 export async function ensureEntitlement({ uid, email = null, owner = false, claims = {} }) {
   const at = Date.now();
   const ref = refFor(uid);
+  const normalizedEmail = normaliseEmail(email);
   const created = await db().runTransaction(async (tx) => {
     const snapshot = await tx.get(ref);
-    const record = snapshot.exists
-      ? snapshot.data()
-      : owner
-        ? newRecord(uid, at, {
+    let ledgerSnapshot = null;
+    if (normalizedEmail) {
+      const ledgerRef = ledgerRefFor(normalizedEmail);
+      if (ledgerRef) ledgerSnapshot = await tx.get(ledgerRef);
+    }
+    const ledger = ledgerSnapshot?.exists ? ledgerSnapshot.data() : null;
+
+    let record;
+    if (snapshot.exists) {
+      record = snapshot.data();
+      // Keep the account email fresh. Never touch trialStartedAt/trial here:
+      // an existing record is authoritative, even after reinstall or sign-in.
+      if (email && record.email !== email) record.email = email;
+      // Backfill the persistent trial ledger for records created before it
+      // existed, so a later account deletion cannot restart the trial.
+      if (normalizedEmail && !ledger && record.trial) {
+        const ledgerRef = ledgerRefFor(normalizedEmail);
+        if (ledgerRef) {
+          tx.set(
+            ledgerRef,
+            {
+              emailHash: emailHash(normalizedEmail),
+              uid,
+              trial: record.trial,
+              startedAt: record.trial.startedAt ?? iso(at),
+              endsAt: record.trial.endsAt ?? iso(at + TRIAL_DAYS * DAY_MS),
+              createdAt: record.trial.startedAt ?? iso(at),
+              updatedAt: iso(at),
+            },
+            { merge: true },
+          );
+        }
+      }
+    } else if (owner) {
+      record = newRecord(uid, at, {
+        plan: PLAN.LIFETIME,
+        status: 'active',
+        source: 'owner',
+        purchasedAt: iso(at),
+        purchases: [
+          {
+            kind: 'owner',
             plan: PLAN.LIFETIME,
+            productId: null,
+            purchaseToken: `owner:${uid}:lifetime:${at}`,
+            orderId: null,
+            purchasedAt: iso(at),
+            expiresAt: null,
             status: 'active',
             source: 'owner',
-            purchasedAt: iso(at),
-            purchases: [
-              {
-                kind: 'owner',
-                plan: PLAN.LIFETIME,
-                productId: null,
-                purchaseToken: `owner:${uid}:lifetime:${at}`,
-                orderId: null,
-                purchasedAt: iso(at),
-                expiresAt: null,
-                status: 'active',
-                source: 'owner',
-                grade: null,
-              },
-            ],
-          })
-        : recordFromLegacyClaims(uid, claims, at);
-    // Persist the address the account signs in with. It used to be attached
-    // only to the returned object, so support could never see it.
-    if (email && record.email !== email) record.email = email;
+            grade: null,
+          },
+        ],
+      });
+      if (email && record.email !== email) record.email = email;
+    } else {
+      record = recordFromLegacyClaims(uid, claims, at);
+      if (email && record.email !== email) record.email = email;
+
+      // A genuinely new account may start the three-day trial. Reuse a prior
+      // trial record from the persistent ledger instead of creating a new one,
+      // so deleting/recreating the account cannot reset the trial.
+      if (normalizedEmail) {
+        const ledgerRef = ledgerRefFor(normalizedEmail);
+        if (ledger && ledgerRef) {
+          const hasPurchases =
+            Array.isArray(record.purchases) && record.purchases.length > 0;
+          if (!hasPurchases) {
+            const startedAt =
+              ledger.trial?.startedAt ?? ledger.startedAt ?? iso(at);
+            const endsAt =
+              ledger.trial?.endsAt ?? ledger.endsAt ?? iso(at + TRIAL_DAYS * DAY_MS);
+            record.trial = { startedAt: String(startedAt), endsAt: String(endsAt) };
+          } else {
+            // Paid history: no trial, and keep the ledger's expired marker.
+            record.trial = null;
+          }
+        } else if (record.trial && ledgerRef) {
+          // First time this identity is seen: persist the new trial window.
+          tx.set(
+            ledgerRef,
+            {
+              emailHash: emailHash(normalizedEmail),
+              uid,
+              trial: record.trial,
+              startedAt: record.trial.startedAt ?? iso(at),
+              endsAt: record.trial.endsAt ?? iso(at + TRIAL_DAYS * DAY_MS),
+              createdAt: record.trial.startedAt ?? iso(at),
+              updatedAt: iso(at),
+            },
+            { merge: true },
+          );
+        } else if (ledgerRef) {
+          // No trial (paid history): record a marker so a later recreation
+          // cannot claim a fresh trial.
+          tx.set(
+            ledgerRef,
+            {
+              emailHash: emailHash(normalizedEmail),
+              uid,
+              trial: null,
+              startedAt: null,
+              endsAt: null,
+              createdAt: iso(at),
+              updatedAt: iso(at),
+            },
+            { merge: true },
+          );
+        }
+      }
+    }
+
     return writeResolved(tx, ref, record, at);
   });
   await forgetEntitlement(uid);
@@ -850,7 +950,16 @@ export async function revokeAccess(uid, { grade = null } = {}) {
     } else {
       record.purchases = [];
       record.nurseryUntil = null;
-      record.trial = null;
+      // Keep the trial record but mark it expired: the three-day window must
+      // never be restarted by revoking and re-granting access.
+      if (record.trial) {
+        const started = toMs(record.trial.startedAt) ?? at;
+        const ends = toMs(record.trial.endsAt) ?? started + TRIAL_DAYS * DAY_MS;
+        record.trial = {
+          startedAt: iso(started),
+          endsAt: iso(Math.min(ends, at)),
+        };
+      }
     }
     record.lastVerifiedAt = iso(at);
     return writeResolved(tx, ref, record, at);
@@ -955,12 +1064,44 @@ export function adminView(entitlement) {
 }
 
 export async function deleteEntitlement(uid) {
+  const at = Date.now();
   const snapshot = await refFor(uid).get().catch(() => null);
   if (snapshot?.exists) {
-    const purchases = Array.isArray(snapshot.data().purchases)
-      ? snapshot.data().purchases
-      : [];
+    const data = snapshot.data();
+    const purchases = Array.isArray(data.purchases) ? data.purchases : [];
     await deletePurchaseLinks(uid, purchases);
+    // Keep the trial ledger so a recreated account with the same email cannot
+    // start a fresh three-day trial. Store the (possibly already expired) trial
+    // window; if there was no trial, store a null marker.
+    const email = normaliseEmail(data.email ?? null);
+    const trial = data.trial ?? null;
+    const ledgerRef = email ? ledgerRefFor(email) : null;
+    if (ledgerRef) {
+      const expiredTrial = trial
+        ? {
+            startedAt: trial.startedAt ?? iso(at),
+            endsAt: iso(
+              Math.min(
+                toMs(trial.endsAt) ?? (toMs(trial.startedAt) ?? at) + TRIAL_DAYS * DAY_MS,
+                at,
+              ),
+            ),
+          }
+        : null;
+      await ledgerRef
+        .set(
+          {
+            emailHash: emailHash(email),
+            uid,
+            trial: expiredTrial,
+            startedAt: expiredTrial?.startedAt ?? null,
+            endsAt: expiredTrial?.endsAt ?? null,
+            updatedAt: iso(at),
+          },
+          { merge: true },
+        )
+        .catch(() => {});
+    }
   }
   await refFor(uid).delete().catch(() => {});
   await forgetEntitlement(uid);

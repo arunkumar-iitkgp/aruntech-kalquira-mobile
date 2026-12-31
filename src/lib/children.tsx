@@ -111,8 +111,23 @@ function normalise(raw: unknown, uid: string): ChildrenState | null {
   return { uid, children, activeId };
 }
 
-export function ChildrenProvider({ children }: { children: ReactNode }) {
+/**
+ * The profile store used in child-safe mode, where no account exists. Keeping
+ * it under its own key means the profiles a child makes stay on the device and
+ * are never mixed with, or lost with, a parent account.
+ */
+const DEVICE_SCOPE = 'device-child';
+
+export function ChildrenProvider({
+  children,
+  deviceProfiles = false,
+}: {
+  children: ReactNode;
+  /** Child-safe mode: profiles belong to this device, not to an account. */
+  deviceProfiles?: boolean;
+}) {
   const { user } = useAuth();
+  const profileUid = deviceProfiles ? DEVICE_SCOPE : (user?.uid ?? null);
   const { maxProfiles } = useEntitlement();
   const [state, setState] = useState<ChildrenState>({
     uid: null,
@@ -123,7 +138,7 @@ export function ChildrenProvider({ children }: { children: ReactNode }) {
 
   useEffect(() => {
     let alive = true;
-    const uid = user?.uid ?? null;
+    const uid = profileUid;
 
     // Signed out: the provider renders an empty list without touching state,
     // so the last account's profiles never flash on the login screen.
@@ -146,7 +161,7 @@ export function ChildrenProvider({ children }: { children: ReactNode }) {
     return () => {
       alive = false;
     };
-  }, [user?.uid]);
+  }, [profileUid]);
 
   // Persist every change once the signed-in account's profiles are loaded.
   useEffect(() => {
@@ -228,7 +243,9 @@ export function ChildrenProvider({ children }: { children: ReactNode }) {
 
   const value = useMemo<ChildrenContextValue>(() => {
     const visible =
-      user && state.uid === user.uid ? state : { uid: null, children: [], activeId: null };
+      profileUid && state.uid === profileUid
+        ? state
+        : { uid: null, children: [], activeId: null };
     const lockedChildIds = visible.children.slice(maxProfiles).map((child) => child.id);
     const usable = visible.children.filter((child) => !lockedChildIds.includes(child.id));
     const activeChild =
@@ -238,7 +255,7 @@ export function ChildrenProvider({ children }: { children: ReactNode }) {
     return {
       ...visible,
       activeId: activeChild?.id ?? visible.activeId,
-      ready: Boolean(user && state.uid === user.uid && loadedUid === user.uid),
+      ready: Boolean(profileUid && state.uid === profileUid && loadedUid === profileUid),
       activeChild,
       maxProfiles,
       lockedChildIds,
@@ -248,7 +265,7 @@ export function ChildrenProvider({ children }: { children: ReactNode }) {
       switchChild,
       removeChild,
     };
-  }, [state, loadedUid, user, maxProfiles, addChild, updateChild, switchChild, removeChild]);
+  }, [state, loadedUid, profileUid, maxProfiles, addChild, updateChild, switchChild, removeChild]);
 
   return <ChildrenContext.Provider value={value}>{children}</ChildrenContext.Provider>;
 }
