@@ -51,6 +51,9 @@ export default function ClassScreen() {
           else if (activity === 'pictures') router.push(`/picture-match/${grade}`);
           else if (activity === 'sides-corners') router.push(`/sides-corners/${grade}`);
           else if (activity === 'shape-picker') router.push(`/shape-picker/${grade}`);
+          else if (activity === 'compare' && grade <= 2) router.push(`/compare/${grade}`);
+          else if (activity === 'hindi') router.push(`/hindi/${grade}`);
+          else if (activity === 'reading') router.push(`/reading/${grade}`);
           else router.push(`/quiz/${grade}/${activity}`);
         }}
         style={({ pressed }) => [
@@ -133,7 +136,7 @@ export default function ClassScreen() {
 
           {mathsActivities.map(renderActivity)}
 
-          <Text style={[styles.sectionTitle, styles.alphabetTitle]}>Alphabet games</Text>
+          <Text style={[styles.sectionTitle, styles.alphabetTitle]}>Language games</Text>
 
           {alphabetActivities.map(renderActivity)}
 

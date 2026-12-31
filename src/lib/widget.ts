@@ -120,6 +120,9 @@ export function activityRoute(grade: Grade, activity: ActivityId): string {
   if (activity === 'pictures') return `/picture-match/${grade}`;
   if (activity === 'sides-corners') return `/sides-corners/${grade}`;
   if (activity === 'shape-picker') return `/shape-picker/${grade}`;
+  if (activity === 'compare' && grade <= 2) return `/compare/${grade}`;
+  if (activity === 'hindi') return `/hindi/${grade}`;
+  if (activity === 'reading') return `/reading/${grade}`;
   return `/quiz/${grade}/${activity}`;
 }
 

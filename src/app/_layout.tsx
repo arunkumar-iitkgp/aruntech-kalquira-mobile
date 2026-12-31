@@ -161,6 +161,9 @@ function RootNavigator() {
           <Stack.Screen name="picture-match/[grade]" />
           <Stack.Screen name="sides-corners/[grade]" />
           <Stack.Screen name="shape-picker/[grade]" />
+          <Stack.Screen name="compare/[grade]" />
+          <Stack.Screen name="hindi/[grade]" />
+          <Stack.Screen name="reading/[grade]" />
           <Stack.Screen name="tracing" />
           <Stack.Screen name="nursery-match" />
         </Stack.Protected>

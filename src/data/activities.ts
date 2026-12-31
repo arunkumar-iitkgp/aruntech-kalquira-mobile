@@ -26,7 +26,9 @@ export type ActivityId =
   | 'number-names'
   | 'place-value'
   | 'ordering'
-  | 'who-solved';
+  | 'who-solved'
+  | 'hindi'
+  | 'reading';
 
 export const ACTIVITIES: Record<
   ActivityId,
@@ -214,6 +216,20 @@ export const ACTIVITIES: Record<
     color: '#C2255C',
     soft: '#FFE3EF',
   },
+  hindi: {
+    title: 'Hindi Varnamala',
+    emoji: 'अ',
+    description: 'Swar, Vyanjan, pictures, sounds and matras',
+    color: '#C2255C',
+    soft: '#FFE3EF',
+  },
+  reading: {
+    title: 'Reading Comprehension',
+    emoji: '📚',
+    description: 'Read a short passage and answer questions',
+    color: '#0B7285',
+    soft: '#E3F8FA',
+  },
 };
 
 export const CLASS_ACTIVITIES: Record<Grade, ActivityId[]> = {
@@ -238,6 +254,8 @@ export const CLASS_ACTIVITIES: Record<Grade, ActivityId[]> = {
     'place-value',
     'ordering',
     'who-solved',
+    'hindi',
+    'reading',
   ],
   2: [
     'addition',
@@ -256,6 +274,8 @@ export const CLASS_ACTIVITIES: Record<Grade, ActivityId[]> = {
     'pictures',
     'sides-corners',
     'shape-picker',
+    'hindi',
+    'reading',
   ],
   3: [
     'addition',
@@ -276,6 +296,8 @@ export const CLASS_ACTIVITIES: Record<Grade, ActivityId[]> = {
     'wordplay',
     'sides-corners',
     'shape-picker',
+    'hindi',
+    'reading',
   ],
   4: [
     'addition',
@@ -297,6 +319,8 @@ export const CLASS_ACTIVITIES: Record<Grade, ActivityId[]> = {
     'wordplay',
     'sides-corners',
     'shape-picker',
+    'hindi',
+    'reading',
   ],
   5: [
     'addition',
@@ -318,6 +342,8 @@ export const CLASS_ACTIVITIES: Record<Grade, ActivityId[]> = {
     'wordplay',
     'sides-corners',
     'shape-picker',
+    'hindi',
+    'reading',
   ],
 };
 
@@ -327,6 +353,8 @@ export const ALPHABET_ACTIVITIES: ActivityId[] = [
   'spelling',
   'pictures',
   'wordplay',
+  'hindi',
+  'reading',
 ];
 
 export const isAlphabetActivity = (activity: ActivityId): boolean =>
